@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import shutil
+import time
 import traceback
 from pathlib import Path
 from typing import Callable, Protocol
@@ -182,15 +183,19 @@ class Pipeline:
                 getattr(self, f"stage_{stage.value}")()
             job.status = JobStatus.COMPLETED.value
             job.current_stage = ""
-            job.save()
+            self._save_final()
             self.progress(1.0, "Completado")
             self.log("Trabajo completado.")
             return True
         except CancelledError:
             if current:
-                self._set_stage(current, StageState.CANCELLED, "Cancelado")
+                rec = job.stage(current)
+                rec.state = StageState.CANCELLED.value
+                rec.message = "Cancelado"
+                rec.finished_at = now_iso()
+                self.reporter.stage(job, current, StageState.CANCELLED, "Cancelado")
             job.status = JobStatus.CANCELLED.value
-            job.save()
+            self._save_final()
             self.log("Trabajo cancelado por el usuario.")
             return False
         except MISError as exc:
@@ -206,14 +211,34 @@ class Pipeline:
             return False
 
     def _fail(self, stage: Stage | None, exc: MISError) -> None:
+        """Registra el error. Nunca debe lanzar: si no, el trabajo quedaría «en curso»."""
+        job = self.job
         if stage:
-            self._set_stage(stage, StageState.ERROR, exc.message)
-        self.job.status = JobStatus.ERROR.value
-        self.job.error = {**exc.to_dict(), "stage": stage.value if stage else ""}
-        self.job.save()
+            rec = job.stage(stage)
+            rec.state = StageState.ERROR.value
+            rec.message = exc.message
+            rec.finished_at = now_iso()
+        job.status = JobStatus.ERROR.value
+        job.error = {**exc.to_dict(), "stage": stage.value if stage else ""}
+        self._save_final()
+        if stage:
+            try:
+                self.reporter.stage(job, stage, StageState.ERROR, exc.message)
+            except Exception:
+                log.exception("Error notificando el fallo")
         self.log(f"ERROR: {exc.message}" + (f" — {exc.hint}" if exc.hint else ""))
         if exc.detail:
             self.log("Detalle técnico:\n" + exc.detail.strip()[-6000:])
+
+    def _save_final(self) -> None:
+        """Guardado del estado final con reintentos adicionales."""
+        for attempt in range(3):
+            try:
+                self.job.save()
+                return
+            except OSError:
+                log.exception("No se pudo guardar el manifiesto (intento %d)", attempt + 1)
+                time.sleep(0.5)
 
     # ------------------------------------------------------------------
     # 1. Obtención de la fuente

@@ -22,7 +22,7 @@ from enum import Enum
 from pathlib import Path
 
 from mis import __version__
-from mis.core.config import atomic_write_text
+from mis.core.config import atomic_write_text, read_text_with_retry
 
 SCHEMA_VERSION = 1
 
@@ -286,5 +286,5 @@ class Job:
 
     @classmethod
     def load(cls, job_dir: Path) -> "Job":
-        data = json.loads((job_dir / "manifest.json").read_text(encoding="utf-8"))
+        data = json.loads(read_text_with_retry(job_dir / "manifest.json"))
         return cls.from_dict(data, job_dir)

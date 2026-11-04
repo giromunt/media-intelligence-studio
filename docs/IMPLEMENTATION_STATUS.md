@@ -6,7 +6,7 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026): Linux, Python 3.13, F
 
 ## Resultado de la suite
 
-`python -m pytest` → **75 pruebas superadas** (≈16 s).
+`python -m pytest` → **80 pruebas superadas** (≈19 s).
 
 | Archivo | Qué cubre |
 |---|---|
@@ -16,6 +16,7 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026): Linux, Python 3.13, F
 | `test_pipeline.py` | trabajos de extremo a extremo, reutilización de etapas, correcciones, VTT existente, solo audio, fallos comunes, cancelar y reanudar |
 | `test_ui.py` | ventana principal, diálogos, cola con dos trabajos secuenciales, edición y guardado, recuperación tras cierre |
 | `test_cli.py` | procesamiento sin interfaz |
+| `test_windows_locks.py` | bloqueos transitorios de archivos de Windows (simulados) y garantía de que un trabajo nunca queda «en curso» tras terminar |
 
 ## Criterios de aceptación del MVP (PROJECT_SPEC §8)
 
@@ -55,6 +56,8 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026): Linux, Python 3.13, F
 | Capturas, análisis visual, informes DOCX/PDF | pendiente (0.3) |
 
 ## Problemas conocidos y riesgos
+
+- **Corregido (4 nov 2026, primera prueba en Windows):** un trabajo de X se quedaba en «Preparando audio». Causa: en Windows, reemplazar `manifest.json` mientras la interfaz lo lee falla con «Acceso denegado»; el error se producía al iniciar la etapa de audio y otra vez al guardar el fallo, con lo que el estado final no llegaba al disco. Ahora escrituras y lecturas reintentan, el estado final se guarda con reintentos y la cola marca como error cualquier trabajo que termine de forma imprevista. Pendiente de confirmar en Windows.
 
 - **Velocidad**: Whisper `medium` en CPU tarda aproximadamente 1–3 veces la duración del audio; `faster-whisper` (int8) suele ser varias veces más rápido. Cambiable en Ajustes › Whisper.
 - **Calidad de `gemma3:4b`** para catalán: por evaluar con material real; las líneas sospechosas se marcan en la tabla.

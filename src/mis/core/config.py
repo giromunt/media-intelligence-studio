@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import tempfile
+import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -115,13 +116,48 @@ def load_settings(path: Path | None = None) -> Settings:
         return Settings()
 
 
+def replace_with_retry(src: str | Path, dst: str | Path, timeout: float = 5.0) -> None:
+    """``os.replace`` tolerante a bloqueos transitorios de Windows.
+
+    En Windows, reemplazar un archivo que otro hilo o proceso tiene abierto para
+    lectura (la interfaz leyendo ``manifest.json``, un antivirus, el indexador)
+    falla con «Acceso denegado» (WinError 5/32). El bloqueo dura milisegundos,
+    así que se reintenta con espera creciente en lugar de abortar el trabajo.
+    """
+    deadline = time.monotonic() + timeout
+    delay = 0.01
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
+
+
+def read_text_with_retry(path: Path, timeout: float = 3.0) -> str:
+    """Lectura tolerante al breve bloqueo de Windows durante un reemplazo."""
+    deadline = time.monotonic() + timeout
+    delay = 0.01
+    while True:
+        try:
+            return Path(path).read_text(encoding="utf-8")
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.2)
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-", suffix=path.suffix)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-        os.replace(tmp, path)
+        replace_with_retry(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

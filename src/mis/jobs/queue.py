@@ -138,6 +138,23 @@ class JobQueue(QObject):
                 pass
         self._worker.wait(timeout_ms)
 
+    def _mark_failed(self, job_id: str, exc: Exception) -> None:
+        """Último recurso: que un trabajo nunca se quede «en curso» tras terminar."""
+        try:
+            job = self.store.load(job_id)
+            if job.status == JobStatus.RUNNING.value:
+                job.status = JobStatus.ERROR.value
+                job.error = {
+                    "message": "El trabajo se detuvo por un error inesperado.",
+                    "hint": "Pulsa «Reintentar»: las etapas completadas se reutilizarán. "
+                    "Si se repite, revisa la pestaña Registro.",
+                    "detail": f"{type(exc).__name__}: {exc}",
+                    "stage": job.current_stage,
+                }
+                job.save()
+        except Exception:
+            log.exception("No se pudo marcar el trabajo %s como fallido", job_id)
+
     # --- Hilo de trabajo -------------------------------------------------
     def _next(self) -> str | None:
         with self._cond:
@@ -158,8 +175,9 @@ class JobQueue(QObject):
             settings: Settings = self.settings_provider()
             pipeline = Pipeline(job, settings, _QtReporter(self), self._cancel, self.engines_factory(settings))
             ok = pipeline.run()
-        except Exception:
+        except Exception as exc:
             log.exception("Fallo no controlado en el trabajo %s", job_id)
+            self._mark_failed(job_id, exc)
         finally:
             with self._cond:
                 self._current = None

@@ -11,7 +11,7 @@ from typing import Callable
 
 from mis.core import languages
 from mis.core.cancel import CancelToken
-from mis.core.config import Settings
+from mis.core.config import Settings, replace_with_retry
 from mis.core.errors import DependencyError, ExportError, MISError
 from mis.core.process import run_process, run_quick
 from mis.engines import tools
@@ -162,7 +162,7 @@ def extract_audio(
         if "matches no streams" in res.stderr_text():
             raise ExportError("El archivo no contiene ninguna pista de audio.", hint="Elige un vídeo con sonido.")
         raise _fail("No se ha podido extraer el audio.", res)
-    tmp.replace(dest)
+    replace_with_retry(tmp, dest)
     return dest
 
 
@@ -240,7 +240,7 @@ def burn_subtitles(
         if "No such filter: 'subtitles'" in res.stderr_text():
             hint = "Tu FFmpeg no incluye libass. Instala una compilación «full» de FFmpeg (p. ej. gyan.dev)."
         raise _fail("No se ha podido generar el vídeo con subtítulos incrustados.", res, hint)
-    tmp.replace(dest)
+    replace_with_retry(tmp, dest)
     return dest
 
 
@@ -305,7 +305,7 @@ def mux_soft_subtitles(
         if container == "mp4" and ("codec not currently supported in container" in res.stderr_text()):
             hint = "El contenedor MP4 no admite alguno de los códecs. Elige MKV en las opciones del trabajo."
         raise _fail("No se ha podido crear el vídeo con subtítulos seleccionables.", res, hint)
-    tmp.replace(dest)
+    replace_with_retry(tmp, dest)
     return dest
 
 
