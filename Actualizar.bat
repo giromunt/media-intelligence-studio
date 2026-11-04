@@ -23,6 +23,7 @@ if %errorlevel%==0 (
 echo Actualizando dependencias y yt-dlp (YouTube cambia con frecuencia) ...
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -e . || goto :fail
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q --upgrade "yt-dlp[default]" deno || goto :fail
+".venv\Scripts\python.exe" -m mis.cli dictionaries
 ".venv\Scripts\python.exe" -m mis.cli diagnose
 echo.
 echo Actualizacion terminada.

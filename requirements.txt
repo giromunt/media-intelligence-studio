@@ -4,3 +4,5 @@ PySide6>=6.6
 yt-dlp[default]>=2025.11.12
 # Runtime JavaScript que yt-dlp necesita para YouTube desde noviembre de 2025.
 deno>=2.5
+# Revisión ortográfica (Hunspell en Python puro) para las traducciones.
+spylls>=0.1.7

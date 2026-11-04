@@ -50,6 +50,9 @@ echo [3/4] Instalando dependencias (puede tardar unos minutos la primera vez) ..
 "%VPY%" -m pip install --disable-pip-version-check -q --upgrade pip || goto :fail
 "%VPY%" -m pip install --disable-pip-version-check -q -e . || goto :fail
 
+echo       Diccionarios ortograficos para revisar traducciones (unos 10 MB, LibreOffice):
+"%VPY%" -m mis.cli dictionaries
+
 rem --- 4. Accesos directos ---------------------------------------------------
 echo [4/4] Creando accesos directos en el Escritorio y el menu Inicio ...
 "%VPY%" scripts\create_shortcuts.py

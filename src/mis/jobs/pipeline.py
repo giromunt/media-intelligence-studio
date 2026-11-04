@@ -424,7 +424,8 @@ class Pipeline:
         rec = job.stage(Stage.TRANSLATE)
         prev_keys: dict = dict(rec.info.get("keys", {}))
         keys = {
-            lang: fingerprint("translate", file_sha(src_path), lang, s.ollama_model, glossary, s.translation_batch_size)
+            lang: fingerprint("translate", file_sha(src_path), lang, s.ollama_model, glossary, s.translation_batch_size,
+                              s.spellcheck_translations)
             for lang in targets
         }
         todo = [lang for lang in targets if prev_keys.get(lang) != keys[lang] or not docs.translation_path(job, lang).exists()]
@@ -447,6 +448,7 @@ class Pipeline:
                 context_lines=s.translation_context_lines,
                 temperature=s.translation_temperature,
                 glossary=glossary,
+                spellcheck=s.spellcheck_translations,
             )
 
             def prog(frac, text, n=n, lang=lang):

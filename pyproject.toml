@@ -12,6 +12,7 @@ dependencies = [
     "PySide6>=6.6",
     "yt-dlp[default]>=2025.11.12",
     "deno>=2.5",
+    "spylls>=0.1.7",
 ]
 
 [project.optional-dependencies]

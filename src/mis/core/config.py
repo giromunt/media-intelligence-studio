@@ -44,7 +44,8 @@ class Settings:
     ollama_model: str = "gemma3:4b"
     translation_batch_size: int = 10
     translation_context_lines: int = 3
-    translation_temperature: float = 0.2
+    translation_temperature: float = 0.1
+    spellcheck_translations: bool = True
     translation_timeout_s: int = 300
     glossary: str = ""  # una entrada por línea: término = traducción
 
@@ -69,9 +70,13 @@ class Settings:
     download_quality: str = "1080"  # best | 1080 | 720 | 480 | audio
     cookies_from_browser: str = ""  # vacío = no usar cookies del navegador
 
+    # --- Cola ---
+    resume_queue_on_start: bool = True
+
     # --- Interfaz / último trabajo ---
     last_options: dict = field(default_factory=dict)
     window_geometry: str = ""
+    settings_version: int = 2
 
     # ------------------------------------------------------------------
     def resolved_workspace(self) -> Path:
@@ -91,7 +96,13 @@ class Settings:
     def from_dict(cls, data: dict) -> "Settings":
         known = {f.name for f in fields(cls)}
         clean = {k: v for k, v in data.items() if k in known}
+        version = int(data.get("settings_version", 1))
         s = cls(**clean)
+        if version < 2:
+            # v0.2: temperatura más baja (menos palabras inventadas por el modelo).
+            if s.translation_temperature == 0.2:
+                s.translation_temperature = 0.1
+            s.settings_version = 2
         return s
 
 

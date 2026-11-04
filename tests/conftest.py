@@ -133,6 +133,9 @@ class FakeOllama:
         self.requests: list[dict] = []
         self.drop_first_item_times = 0  # simula respuestas con líneas de menos
         self.models = ["gemma3:4b"]
+        self.typos: dict[str, str] = {}  # texto origen -> traducción con errata
+        self.fixes: dict[str, str] = {}  # errata -> corrección que devolverá el modelo
+        self.fix_requests: list[dict] = []
 
     def handle_chat(self, payload: dict) -> dict:
         self.requests.append(payload)
@@ -142,7 +145,13 @@ class FakeOllama:
             if f"into {name}" in system:
                 target = code
         user = json.loads(payload["messages"][1]["content"])
-        items = [{"id": it["id"], "text": f"[{target}] {it['text']}"} for it in user["items"]]
+        if "non_existent_words" in user:  # corrección ortográfica dirigida
+            self.fix_requests.append(user)
+            fixed = user["current_translation"]
+            for bad, good in self.fixes.items():
+                fixed = fixed.replace(bad, good)
+            return {"message": {"role": "assistant", "content": json.dumps({"text": fixed}, ensure_ascii=False)}}
+        items = [{"id": it["id"], "text": self.typos.get(it["text"], f"[{target}] {it['text']}")} for it in user["items"]]
         if self.drop_first_item_times > 0 and len(items) > 1:
             self.drop_first_item_times -= 1
             items = items[1:]
@@ -190,3 +199,22 @@ def fake_ollama(settings):
     settings.ollama_url = f"http://127.0.0.1:{server.server_address[1]}"
     yield state
     server.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# Diccionario Hunspell mínimo (las pruebas no descargan nada)
+# ---------------------------------------------------------------------------
+
+MINI_ES_WORDS = ["lo", "amenazándolo", "están", "estaba", "él", "y", "le", "ha", "prometido", "todo", "hola", "a", "todos"]
+
+
+@pytest.fixture
+def es_dictionary():
+    from mis.engines import spelling
+
+    d = spelling.dictionaries_dir()
+    (d / "es_ES.aff").write_text("SET UTF-8\nTRY esianrtolcdugmpbhfvyqjzxkwáéíóúñü\n", encoding="utf-8")
+    (d / "es_ES.dic").write_text(f"{len(MINI_ES_WORDS)}\n" + "\n".join(MINI_ES_WORDS) + "\n", encoding="utf-8")
+    spelling.clear_cache()
+    yield d
+    spelling.clear_cache()
