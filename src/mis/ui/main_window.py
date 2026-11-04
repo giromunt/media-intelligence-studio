@@ -1,0 +1,468 @@
+"""Ventana principal."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mis import APP_NAME, __version__
+from mis.core.config import Settings, save_settings
+from mis.engines import diagnostics as diag
+from mis.jobs.model import STAGE_ACTIVITY, STATUS_LABELS, Job, JobStatus, SourceKind, Stage
+from mis.jobs.queue import JobQueue
+from mis.jobs.store import JobStore, classify_path
+from mis.ui.diagnostics_dialog import DiagnosticsDialog, DiagnosticsRunner
+from mis.ui.job_view import JobView
+from mis.ui.new_job_dialog import NewJobDialog, pick_media_files
+from mis.ui.settings_dialog import SettingsDialog
+from mis.ui.theme import C
+from mis.ui.widgets import JobRow
+
+log = logging.getLogger(__name__)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, settings: Settings, store: JobStore | None = None, queue: JobQueue | None = None,
+                 run_diagnostics: bool = True) -> None:
+        super().__init__()
+        self.settings = settings
+        self.store = store or JobStore(settings.resolved_workspace())
+        self.queue = queue or JobQueue(self.store, lambda: self.settings)
+        self.jobs: dict[str, Job] = {}
+        self.rows: dict[str, tuple[QListWidgetItem, JobRow]] = {}
+        self.live: dict[str, tuple[float, str]] = {}
+        self.checks: list = []
+
+        self.setWindowTitle(APP_NAME)
+        self.resize(1320, 840)
+        self.setMinimumSize(980, 640)
+        self.setAcceptDrops(True)
+
+        central = QWidget()
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_topbar())
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setHandleWidth(1)
+        split.addWidget(self._build_sidebar())
+        self.view = JobView()
+        self.view.run_requested.connect(self.run_job)
+        self.view.cancel_requested.connect(self.cancel_job)
+        self.view.remove_requested.connect(self.remove_job)
+        self.view.show_new_job.connect(lambda: self.new_job())
+        split.addWidget(self.view)
+        split.setStretchFactor(1, 1)
+        split.setSizes([330, 990])
+        root.addWidget(split, 1)
+        self.setCentralWidget(central)
+
+        self.status_label = QLabel()
+        self.statusBar().addWidget(self.status_label, 1)
+        self.statusBar().addPermanentWidget(QLabel(f"v{__version__} · procesamiento local"))
+
+        # Señales de la cola
+        q = self.queue
+        q.job_changed.connect(self.on_job_changed)
+        q.progress.connect(self.on_progress)
+        q.log.connect(self.on_log)
+        q.segment.connect(self.on_segment)
+        q.started.connect(self.on_started)
+        q.finished.connect(self.on_finished)
+        q.queue_changed.connect(self._update_status)
+
+        act = QAction("Nuevo trabajo", self)
+        act.setShortcut(QKeySequence.StandardKey.New)
+        act.triggered.connect(lambda: self.new_job())
+        self.addAction(act)
+        paste = QAction("Pegar enlace", self)
+        paste.setShortcut(QKeySequence("Ctrl+L"))
+        paste.triggered.connect(lambda: self.url_bar.setFocus())
+        self.addAction(paste)
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(1000)
+
+        if settings.window_geometry:
+            try:
+                self.restoreGeometry(QByteArray.fromBase64(settings.window_geometry.encode()))
+            except Exception:
+                pass
+
+        recovered = self.store.recover_interrupted()
+        self.reload_jobs()
+        if recovered:
+            self.status_label.setText(
+                f"{len(recovered)} trabajo(s) quedaron interrumpidos al cerrar. Pulsa «Reanudar» para continuar."
+            )
+        self.diag_runner = DiagnosticsRunner()
+        self.diag_runner.done.connect(self._on_diagnostics)
+        if run_diagnostics:
+            self.diag_runner.run(self.settings)
+
+    # ------------------------------------------------------------------
+    # Construcción
+    # ------------------------------------------------------------------
+    def _build_topbar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("TopBar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(10)
+        title = QLabel("Media Intelligence Studio")
+        title.setObjectName("AppTitle")
+        lay.addWidget(title)
+        lay.addSpacing(18)
+        self.url_bar = QLineEdit()
+        self.url_bar.setObjectName("UrlBar")
+        self.url_bar.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro  —  o arrastra archivos a la ventana")
+        self.url_bar.setClearButtonEnabled(True)
+        self.url_bar.returnPressed.connect(self._submit_url)
+        lay.addWidget(self.url_bar, 1)
+        files = QPushButton("Importar archivos…")
+        files.clicked.connect(self._import_files)
+        lay.addWidget(files)
+        new = QPushButton("Nuevo trabajo")
+        new.setProperty("kind", "primary")
+        new.clicked.connect(lambda: self.new_job())
+        lay.addWidget(new)
+        lay.addSpacing(10)
+        self.diag_btn = QPushButton("Comprobando…")
+        self.diag_btn.setToolTip("Estado de FFmpeg, yt-dlp, Whisper y Ollama")
+        self.diag_btn.clicked.connect(self.show_diagnostics)
+        lay.addWidget(self.diag_btn)
+        settings = QPushButton("Ajustes")
+        settings.clicked.connect(self.show_settings)
+        lay.addWidget(settings)
+        return bar
+
+    def _build_sidebar(self) -> QWidget:
+        side = QFrame()
+        side.setObjectName("Sidebar")
+        side.setMinimumWidth(260)
+        lay = QVBoxLayout(side)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.side_title = QLabel("Trabajos")
+        self.side_title.setObjectName("SidebarTitle")
+        lay.addWidget(self.side_title)
+        self.list = QListWidget()
+        self.list.setObjectName("JobList")
+        self.list.setSpacing(0)
+        self.list.setStyleSheet(
+            f"QListWidget::item {{ border-bottom: 1px solid {C['line']}; }}"
+            f"QListWidget::item:selected {{ background: {C['surface']}; border-left: 3px solid {C['primary']}; }}"
+            f"QListWidget::item:hover:!selected {{ background: #EEF1F4; }}"
+        )
+        self.list.currentItemChanged.connect(self._on_select)
+        lay.addWidget(self.list, 1)
+        return side
+
+    # ------------------------------------------------------------------
+    # Lista de trabajos
+    # ------------------------------------------------------------------
+    def reload_jobs(self, select: str | None = None) -> None:
+        current = select or self.current_id()
+        self.jobs = {j.id: j for j in self.store.list()}
+        self.list.clear()
+        self.rows.clear()
+        for job in self.jobs.values():
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, job.id)
+            row = JobRow()
+            self.list.addItem(item)
+            self.list.setItemWidget(item, row)
+            self.rows[job.id] = (item, row)
+            self._render_row(job)
+        if current and current in self.rows:
+            self.list.setCurrentItem(self.rows[current][0])
+        elif self.list.count():
+            self.list.setCurrentRow(0)
+        else:
+            self.view.set_job(None)
+        self._update_status()
+
+    def _render_row(self, job: Job) -> None:
+        if job.id not in self.rows:
+            return
+        item, row = self.rows[job.id]
+        status = job.status
+        text = STATUS_LABELS[JobStatus(status)]
+        frac, detail = None, ""
+        if status == JobStatus.RUNNING.value:
+            if job.current_stage:
+                text = STAGE_ACTIVITY[Stage(job.current_stage)]
+            frac, detail = self.live.get(job.id, (None, ""))
+            if frac is not None and frac >= 0:
+                detail = f"{int(frac * 100)} %"
+            else:
+                detail = ""
+        elif status == JobStatus.ERROR.value:
+            detail = (job.error or {}).get("message", "")
+        elif status == JobStatus.COMPLETED.value:
+            detail = f"{len(job.outputs)} archivos"
+        else:
+            kind = {"url": "Enlace", "file": "Archivo", "subtitles": "Subtítulos"}.get(job.source_kind, "")
+            detail = kind
+        row.update_from(job, text, detail, frac)
+        item.setSizeHint(row.sizeHint().expandedTo(row.minimumSizeHint()))
+
+    def current_id(self) -> str | None:
+        item = self.list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _on_select(self, item, _prev=None) -> None:
+        if not item:
+            self.view.set_job(None)
+            return
+        job = self.jobs.get(item.data(Qt.ItemDataRole.UserRole))
+        self.view.set_job(job, self.queue.is_active(job.id) if job else False)
+        if job and job.id in self.live and job.status == JobStatus.RUNNING.value:
+            frac, text = self.live[job.id]
+            self.view.on_progress(-1 if frac is None else frac, text)
+
+    # ------------------------------------------------------------------
+    # Altas de trabajos
+    # ------------------------------------------------------------------
+    def _submit_url(self) -> None:
+        text = self.url_bar.text().strip()
+        if text:
+            self.new_job([text])
+            self.url_bar.clear()
+
+    def _import_files(self) -> None:
+        files = pick_media_files(self)
+        if files:
+            self.new_job(files)
+
+    def new_job(self, sources: list[str] | None = None) -> None:
+        dlg = NewJobDialog(self.settings, sources, self)
+        if dlg.exec() != NewJobDialog.DialogCode.Accepted or not dlg.result_options:
+            return
+        self.settings.last_options = dlg.result_options.to_dict()
+        self._save_settings()
+        last = None
+        for kind, src in dlg.result_sources:
+            title = src if kind == SourceKind.URL else Path(src).stem
+            try:
+                job = self.store.create(kind, src, dlg.result_options, title)
+            except OSError as exc:
+                QMessageBox.critical(self, "No se puede crear el trabajo",
+                                     f"No se puede escribir en la carpeta de trabajo.\n{exc}\n\nElige otra en Ajustes.")
+                return
+            last = job.id
+            self.queue.enqueue(job.id)
+        self.reload_jobs(select=last)
+
+    # ------------------------------------------------------------------
+    # Acciones
+    # ------------------------------------------------------------------
+    def run_job(self, job_id: str) -> None:
+        if self.view.job and self.view.job.id == job_id and self.view.editor.has_unsaved():
+            if not self.view.editor.save():
+                return
+        self.queue.enqueue(job_id)
+
+    def cancel_job(self, job_id: str) -> None:
+        self.queue.cancel(job_id)
+        self.status_label.setText("Cancelando… se detendrá el proceso en curso.")
+
+    def remove_job(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        if not job or self.queue.is_active(job_id):
+            return
+        ok = QMessageBox.question(
+            self, "Quitar de la lista",
+            f"«{job.title}» se moverá a la carpeta «papelera» del espacio de trabajo, con todos sus resultados.\n"
+            "Los archivos originales que importaste no se tocan.\n\n¿Continuar?",
+        )
+        if ok != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.store.move_to_trash(job)
+        except OSError as exc:
+            QMessageBox.warning(self, "No se pudo mover", f"Cierra los archivos del trabajo que estén abiertos.\n{exc}")
+            return
+        self.reload_jobs()
+
+    def show_settings(self) -> None:
+        dlg = SettingsDialog(self.settings, self)
+        if dlg.exec() == SettingsDialog.DialogCode.Accepted:
+            old_ws = self.settings.resolved_workspace()
+            self.settings = dlg.settings
+            self._save_settings()
+            new_ws = self.settings.resolved_workspace()
+            if new_ws != old_ws and not self.queue.busy():
+                self.store = JobStore(new_ws)
+                self.queue.store = self.store
+                self.reload_jobs()
+            self.diag_btn.setText("Comprobando…")
+            self.diag_runner.run(self.settings)
+
+    def show_diagnostics(self) -> None:
+        dlg = DiagnosticsDialog(self.settings, self)
+        dlg.runner.done.connect(self._on_diagnostics)
+        dlg.exec()
+
+    def _on_diagnostics(self, checks: list) -> None:
+        self.checks = checks
+        errors = [c for c in checks if c.status == diag.ERROR]
+        warns = [c for c in checks if c.status == diag.WARN]
+        if errors:
+            self.diag_btn.setText(f"{len(errors)} problema{'s' if len(errors) > 1 else ''}")
+            self.diag_btn.setStyleSheet(f"color:{C['error']}; font-weight:600;")
+            self.diag_btn.setToolTip("Falta o falla: " + ", ".join(c.name for c in errors) + ". Pulsa para ver cómo resolverlo.")
+        else:
+            self.diag_btn.setText("Herramientas listas" if not warns else f"Listo · {len(warns)} aviso{'s' if len(warns) > 1 else ''}")
+            self.diag_btn.setStyleSheet(f"color:{C['ok']}; font-weight:600;")
+            self.diag_btn.setToolTip(diag.summary(checks))
+
+    # ------------------------------------------------------------------
+    # Eventos de la cola
+    # ------------------------------------------------------------------
+    def _refresh_job(self, job_id: str) -> Job | None:
+        try:
+            job = self.store.load(job_id)
+        except (OSError, ValueError, KeyError):
+            return None
+        self.jobs[job_id] = job
+        return job
+
+    def on_job_changed(self, job_id: str) -> None:
+        job = self._refresh_job(job_id)
+        if not job:
+            return
+        if job_id not in self.rows:
+            self.reload_jobs()
+            return
+        self._render_row(job)
+        if self.current_id() == job_id:
+            self.view.set_job(job, self.queue.is_active(job_id))
+
+    def on_progress(self, job_id: str, fraction: float, text: str) -> None:
+        self.live[job_id] = (None if fraction < 0 else fraction, text)
+        job = self.jobs.get(job_id)
+        if job:
+            self._render_row(job)
+        if self.current_id() == job_id:
+            self.view.on_progress(fraction, text)
+
+    def on_log(self, job_id: str, message: str) -> None:
+        if self.current_id() == job_id:
+            self.view.on_log(message)
+
+    def on_segment(self, job_id: str, start: float, end: float, text: str) -> None:
+        if self.current_id() == job_id:
+            self.view.on_segment(start, end, text)
+
+    def on_started(self, job_id: str) -> None:
+        self.live[job_id] = (None, "Preparando")
+        if self.current_id() == job_id:
+            self.view.on_started()
+
+    def on_finished(self, job_id: str, ok: bool) -> None:
+        self.live.pop(job_id, None)
+        job = self._refresh_job(job_id)
+        if job:
+            self._render_row(job)
+            if self.current_id() == job_id:
+                self.view.set_job(job, self.queue.is_active(job_id))
+                self.view.on_finished(ok)
+            if ok:
+                self.status_label.setText(f"Terminado: {job.title}")
+            elif job.status == JobStatus.ERROR.value:
+                self.status_label.setText(f"Error en «{job.title}»: {(job.error or {}).get('message', '')}")
+
+    def _update_status(self) -> None:
+        n = len(self.jobs)
+        pending = len(self.queue.pending())
+        cur = self.queue.current
+        parts = [f"{n} trabajo{'s' if n != 1 else ''}"]
+        if cur:
+            parts.append("1 en curso")
+        if pending:
+            parts.append(f"{pending} en cola")
+        self.side_title.setText("Trabajos  ·  " + ", ".join(parts[1:]) if len(parts) > 1 else "Trabajos")
+        if not cur and not pending and not self.status_label.text():
+            self.status_label.setText("Listo")
+
+    def _tick(self) -> None:
+        if self.queue.current and self.current_id() == self.queue.current:
+            self.view._tick()
+
+    # ------------------------------------------------------------------
+    # Arrastrar y soltar
+    # ------------------------------------------------------------------
+    def dragEnterEvent(self, e) -> None:
+        md = e.mimeData()
+        if md.hasUrls() or md.hasText():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e) -> None:
+        md = e.mimeData()
+        sources: list[str] = []
+        if md.hasUrls():
+            for url in md.urls():
+                if url.isLocalFile():
+                    p = Path(url.toLocalFile())
+                    if p.is_file() and classify_path(p):
+                        sources.append(str(p))
+                elif url.scheme() in ("http", "https"):
+                    sources.append(url.toString())
+        elif md.hasText() and md.text().strip().startswith("http"):
+            sources.append(md.text().strip())
+        if sources:
+            self.new_job(sources)
+        else:
+            self.status_label.setText("No se reconoce lo que has soltado: usa vídeos, audios, VTT/SRT o enlaces.")
+
+    # ------------------------------------------------------------------
+    def _save_settings(self) -> None:
+        try:
+            save_settings(self.settings)
+        except OSError:
+            log.exception("No se pudieron guardar los ajustes")
+
+    def closeEvent(self, e) -> None:
+        if self.view.editor.has_unsaved():
+            r = QMessageBox.question(self, "Correcciones sin guardar", "Hay correcciones sin guardar. ¿Guardarlas antes de salir?",
+                                     QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                                     | QMessageBox.StandardButton.Cancel)
+            if r == QMessageBox.StandardButton.Cancel:
+                e.ignore()
+                return
+            if r == QMessageBox.StandardButton.Save and not self.view.editor.save():
+                e.ignore()
+                return
+        if self.queue.busy():
+            r = QMessageBox.question(
+                self, "Hay trabajos en marcha",
+                "Si sales ahora se detendrá el trabajo en curso. Podrás reanudarlo al volver a abrir la aplicación "
+                "y se reutilizará lo ya procesado.\n\n¿Salir?",
+            )
+            if r != QMessageBox.StandardButton.Yes:
+                e.ignore()
+                return
+        self.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode()
+        self._save_settings()
+        self.queue.shutdown()
+        e.accept()

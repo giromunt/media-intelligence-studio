@@ -1,0 +1,317 @@
+"""Ajustes de la aplicación."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mis.core.config import Settings
+from mis.core.netpolicy import is_local_url
+from mis.engines import tools
+from mis.engines.downloader import QUALITY_LABELS
+from mis.engines.transcriber import MODEL_HINTS, WHISPER_MODELS
+
+
+class PathField(QWidget):
+    def __init__(self, value: str, placeholder: str, mode: str = "file", file_filter: str = "") -> None:
+        super().__init__()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.edit = QLineEdit(value)
+        self.edit.setPlaceholderText(placeholder)
+        btn = QPushButton("Examinar…")
+        btn.clicked.connect(self._browse)
+        lay.addWidget(self.edit, 1)
+        lay.addWidget(btn)
+        self.mode = mode
+        self.filter = file_filter
+
+    def _browse(self) -> None:
+        if self.mode == "dir":
+            p = QFileDialog.getExistingDirectory(self, "Elegir carpeta", self.edit.text())
+        else:
+            p, _ = QFileDialog.getOpenFileName(self, "Elegir archivo", self.edit.text(), self.filter)
+        if p:
+            self.edit.setText(str(Path(p)))
+
+    def text(self) -> str:
+        return self.edit.text().strip()
+
+
+class ColorButton(QPushButton):
+    def __init__(self, color: str) -> None:
+        super().__init__()
+        self.color = color
+        self.clicked.connect(self._pick)
+        self._paint()
+
+    def _paint(self) -> None:
+        self.setText(self.color.upper())
+        fg = "#000" if QColor(self.color).lightness() > 128 else "#fff"
+        self.setStyleSheet(f"background:{self.color}; color:{fg}; border:1px solid #99A; border-radius:6px; padding:5px 12px;")
+
+    def _pick(self) -> None:
+        c = QColorDialog.getColor(QColor(self.color), self, "Elegir color")
+        if c.isValid():
+            self.color = c.name()
+            self._paint()
+
+
+def _hint(text: str) -> QLabel:
+    lab = QLabel(text)
+    lab.setObjectName("Muted")
+    lab.setWordWrap(True)
+    return lab
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, settings: Settings, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Ajustes")
+        self.setMinimumWidth(680)
+        self.settings = copy.deepcopy(settings)
+        s = self.settings
+        exe = "Ejecutables (*.exe);;Todos los archivos (*)"
+
+        root = QVBoxLayout(self)
+        tabs = QTabWidget()
+        root.addWidget(tabs)
+
+        # General
+        g = QWidget()
+        gf = QFormLayout(g)
+        self.workspace = PathField(s.workspace_dir, str(s.resolved_workspace()), "dir")
+        gf.addRow("Carpeta de trabajo", self.workspace)
+        gf.addRow("", _hint("Aquí se guardan los trabajos (descargas, transcripciones y resultados). "
+                            "Los archivos originales que importas no se modifican."))
+        self.copy_sources = QCheckBox("Copiar los archivos importados dentro del trabajo")
+        self.copy_sources.setChecked(s.copy_local_sources)
+        gf.addRow("", self.copy_sources)
+        gf.addRow("", _hint("Desactivado: se usan en su ubicación original (ahorra espacio). "
+                            "Actívalo si los originales están en un disco extraíble."))
+        tabs.addTab(g, "General")
+
+        # Herramientas
+        t = QWidget()
+        tf = QFormLayout(t)
+        self.ffmpeg = PathField(s.ffmpeg_path, str(tools.find_ffmpeg(s) or "Detección automática"), "file", exe)
+        self.ffprobe = PathField(s.ffprobe_path, str(tools.find_ffprobe(s) or "Detección automática"), "file", exe)
+        self.ytdlp = PathField(s.ytdlp_path, "yt-dlp incluido en la aplicación", "file", exe)
+        self.search_root = PathField(s.tools_search_root, str(s.search_root()), "dir")
+        tf.addRow("FFmpeg", self.ffmpeg)
+        tf.addRow("ffprobe", self.ffprobe)
+        tf.addRow("yt-dlp", self.ytdlp)
+        tf.addRow("Buscar herramientas en", self.search_root)
+        tf.addRow("", _hint("Si dejas un campo vacío se busca en el PATH y, después, dentro de esta carpeta "
+                            "(solo lectura; nunca se modifica su contenido)."))
+        tabs.addTab(t, "Herramientas")
+
+        # Whisper
+        w = QWidget()
+        wf = QFormLayout(w)
+        cands = tools.whisper_python_candidates(s)
+        self.whisper_python = PathField(s.whisper_python, str(cands[0]) if cands else "python.exe con Whisper", "file", exe)
+        wf.addRow("Python con Whisper", self.whisper_python)
+        wf.addRow("", _hint("Por defecto se usa el entorno existente D:\\Whisper\\.venv si está presente."))
+        self.backend = QComboBox()
+        for k, v in (("auto", "Automático"), ("openai-whisper", "openai-whisper"), ("faster-whisper", "faster-whisper (más rápido en CPU)")):
+            self.backend.addItem(v, k)
+        self.backend.setCurrentIndex(max(0, self.backend.findData(s.whisper_backend)))
+        wf.addRow("Motor", self.backend)
+        self.model = QComboBox()
+        for m in WHISPER_MODELS:
+            self.model.addItem(f"{m} — {MODEL_HINTS.get(m, '')}", m)
+        self.model.setCurrentIndex(max(0, self.model.findData(s.whisper_model)))
+        wf.addRow("Modelo por defecto", self.model)
+        self.model_dir = PathField(s.whisper_model_dir, str(tools.default_whisper_cache()), "dir")
+        wf.addRow("Carpeta de modelos", self.model_dir)
+        self.allow_dl = QCheckBox("Permitir descargar modelos que falten")
+        self.allow_dl.setChecked(s.whisper_allow_download)
+        wf.addRow("", self.allow_dl)
+        wf.addRow("", _hint("La descarga de modelos es una conexión externa (servidores de OpenAI o Hugging Face) "
+                            "y puede ocupar varios GB. Desactivada por defecto."))
+        self.threads = QSpinBox()
+        self.threads.setRange(0, 64)
+        self.threads.setSpecialValueText("Automático")
+        self.threads.setValue(s.whisper_threads)
+        wf.addRow("Hilos de CPU", self.threads)
+        tabs.addTab(w, "Whisper")
+
+        # Traducción
+        tr = QWidget()
+        trf = QFormLayout(tr)
+        self.ollama_url = QLineEdit(s.ollama_url)
+        trf.addRow("Dirección de Ollama", self.ollama_url)
+        self.ollama_model = QLineEdit(s.ollama_model)
+        trf.addRow("Modelo", self.ollama_model)
+        self.batch = QSpinBox()
+        self.batch.setRange(1, 40)
+        self.batch.setValue(s.translation_batch_size)
+        trf.addRow("Segmentos por petición", self.batch)
+        self.context = QSpinBox()
+        self.context.setRange(0, 10)
+        self.context.setValue(s.translation_context_lines)
+        trf.addRow("Líneas de contexto", self.context)
+        self.temp = QDoubleSpinBox()
+        self.temp.setRange(0, 1.5)
+        self.temp.setSingleStep(0.1)
+        self.temp.setValue(s.translation_temperature)
+        trf.addRow("Temperatura", self.temp)
+        self.glossary = QPlainTextEdit(s.glossary)
+        self.glossary.setPlaceholderText("Una entrada por línea, p. ej.:\nauditoría = audit\nBDO = BDO")
+        self.glossary.setMaximumHeight(110)
+        trf.addRow("Glosario", self.glossary)
+        trf.addRow("", _hint("Solo se admiten direcciones de este equipo (localhost). "
+                             "La transcripción nunca se envía a servicios externos."))
+        tabs.addTab(tr, "Traducción")
+
+        # Subtítulos
+        st = QWidget()
+        sf = QFormLayout(st)
+        self.max_chars = QSpinBox()
+        self.max_chars.setRange(20, 80)
+        self.max_chars.setValue(s.max_line_chars)
+        sf.addRow("Caracteres por línea", self.max_chars)
+        self.max_lines = QSpinBox()
+        self.max_lines.setRange(1, 3)
+        self.max_lines.setValue(s.max_lines)
+        sf.addRow("Líneas por subtítulo", self.max_lines)
+        self.split = QCheckBox("Dividir subtítulos demasiado largos")
+        self.split.setChecked(s.split_long_segments)
+        sf.addRow("", self.split)
+        self.max_secs = QDoubleSpinBox()
+        self.max_secs.setRange(2, 20)
+        self.max_secs.setValue(s.max_segment_seconds)
+        self.max_secs.setSuffix(" s")
+        sf.addRow("Duración máxima", self.max_secs)
+        sf.addRow(QLabel(" "))
+        self.font = QLineEdit(s.burn_font)
+        sf.addRow("Fuente (incrustados)", self.font)
+        self.font_size = QSpinBox()
+        self.font_size.setRange(10, 72)
+        self.font_size.setValue(s.burn_font_size)
+        sf.addRow("Tamaño", self.font_size)
+        colors = QHBoxLayout()
+        self.color_text = ColorButton(s.burn_primary_color)
+        self.color_outline = ColorButton(s.burn_outline_color)
+        colors.addWidget(QLabel("Texto"))
+        colors.addWidget(self.color_text)
+        colors.addSpacing(12)
+        colors.addWidget(QLabel("Contorno/fondo"))
+        colors.addWidget(self.color_outline)
+        colors.addStretch(1)
+        sf.addRow("Colores", colors)
+        self.outline = QSpinBox()
+        self.outline.setRange(0, 6)
+        self.outline.setValue(s.burn_outline)
+        sf.addRow("Grosor del contorno", self.outline)
+        self.box = QCheckBox("Caja de fondo en lugar de contorno")
+        self.box.setChecked(s.burn_box_background)
+        sf.addRow("", self.box)
+        self.margin = QSpinBox()
+        self.margin.setRange(0, 200)
+        self.margin.setValue(s.burn_margin_v)
+        sf.addRow("Margen inferior", self.margin)
+        self.crf = QSpinBox()
+        self.crf.setRange(14, 30)
+        self.crf.setValue(s.burn_crf)
+        sf.addRow("Calidad (CRF)", self.crf)
+        sf.addRow("", _hint("CRF más bajo = más calidad y archivos más grandes. 18–22 es un buen equilibrio."))
+        tabs.addTab(st, "Subtítulos")
+
+        # Descargas
+        d = QWidget()
+        df = QFormLayout(d)
+        self.quality = QComboBox()
+        for k, v in QUALITY_LABELS.items():
+            self.quality.addItem(v, k)
+        self.quality.setCurrentIndex(max(0, self.quality.findData(s.download_quality)))
+        df.addRow("Calidad por defecto", self.quality)
+        self.cookies = QComboBox()
+        for k, v in (("", "No usar"), ("chrome", "Chrome"), ("edge", "Edge"), ("firefox", "Firefox"), ("brave", "Brave")):
+            self.cookies.addItem(v, k)
+        self.cookies.setCurrentIndex(max(0, self.cookies.findData(s.cookies_from_browser)))
+        df.addRow("Sesión del navegador", self.cookies)
+        df.addRow("", _hint("Solo para contenido al que ya tienes acceso legítimo con tu cuenta (p. ej. publicaciones de X "
+                            "que exigen iniciar sesión). yt-dlp leerá las cookies de ese navegador en este equipo; "
+                            "no se guardan en la aplicación."))
+        tabs.addTab(d, "Descargas")
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel = QPushButton("Cancelar")
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton("Guardar")
+        ok.setProperty("kind", "primary")
+        ok.clicked.connect(self._save)
+        btns.addWidget(cancel)
+        btns.addWidget(ok)
+        root.addLayout(btns)
+
+    def _save(self) -> None:
+        if not is_local_url(self.ollama_url.text().strip()):
+            QMessageBox.warning(
+                self, "Dirección no permitida",
+                "La dirección de Ollama debe ser de este equipo (p. ej. http://127.0.0.1:11434).\n"
+                "El envío de datos a servicios externos está desactivado en esta versión.",
+            )
+            return
+        s = self.settings
+        s.workspace_dir = self.workspace.text()
+        s.copy_local_sources = self.copy_sources.isChecked()
+        s.ffmpeg_path = self.ffmpeg.text()
+        s.ffprobe_path = self.ffprobe.text()
+        s.ytdlp_path = self.ytdlp.text()
+        s.tools_search_root = self.search_root.text()
+        s.whisper_python = self.whisper_python.text()
+        s.whisper_backend = self.backend.currentData()
+        s.whisper_model = self.model.currentData()
+        s.whisper_model_dir = self.model_dir.text()
+        s.whisper_allow_download = self.allow_dl.isChecked()
+        s.whisper_threads = self.threads.value()
+        s.ollama_url = self.ollama_url.text().strip()
+        s.ollama_model = self.ollama_model.text().strip() or "gemma3:4b"
+        s.translation_batch_size = self.batch.value()
+        s.translation_context_lines = self.context.value()
+        s.translation_temperature = self.temp.value()
+        s.glossary = self.glossary.toPlainText()
+        s.max_line_chars = self.max_chars.value()
+        s.max_lines = self.max_lines.value()
+        s.split_long_segments = self.split.isChecked()
+        s.max_segment_seconds = self.max_secs.value()
+        s.burn_font = self.font.text().strip() or "Arial"
+        s.burn_font_size = self.font_size.value()
+        s.burn_primary_color = self.color_text.color
+        s.burn_outline_color = self.color_outline.color
+        s.burn_outline = self.outline.value()
+        s.burn_box_background = self.box.isChecked()
+        s.burn_margin_v = self.margin.value()
+        s.burn_crf = self.crf.value()
+        s.download_quality = self.quality.currentData()
+        s.cookies_from_browser = self.cookies.currentData()
+        for path in (s.ffmpeg_path, s.ffprobe_path, s.ytdlp_path, s.whisper_python):
+            if path and not Path(path).is_file():
+                QMessageBox.warning(self, "Ruta no encontrada", f"No existe el archivo:\n{path}")
+                return
+        self.accept()

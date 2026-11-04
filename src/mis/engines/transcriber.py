@@ -27,9 +27,9 @@ MODEL_HINTS = {
     "tiny": "muy rápido, calidad baja",
     "base": "rápido, calidad básica",
     "small": "equilibrado",
-    "medium": "recomendado (calidad alta, lento en CPU)",
-    "large-v3": "máxima calidad, muy lento en CPU y ~10 GB de RAM",
-    "turbo": "rápido y preciso; no traduce",
+    "medium": "recomendado",
+    "large-v3": "máxima calidad, muy lento",
+    "turbo": "rápido y preciso",
 }
 
 ProgressCb = Callable[[float | None, str], None]
