@@ -14,6 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, QSizeF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
+    QStyleOptionSlider,
     QGraphicsItem,
     QGraphicsScene,
     QGraphicsView,
@@ -75,6 +76,36 @@ class _Overlay(QGraphicsItem):
             paint_caption(p, self.rect, text, self.player.settings)
 
 
+class TrimSlider(QSlider):
+    """Barra de tiempo que muestra en amarillo el tramo marcado para recortar."""
+
+    def __init__(self, *a) -> None:
+        super().__init__(*a)
+        self.range_ms: tuple[int, int] | None = None
+
+    def set_range_ms(self, rng: tuple[int, int] | None) -> None:
+        self.range_ms = rng
+        self.update()
+
+    def paintEvent(self, e) -> None:
+        if self.range_ms and self.maximum() > 0:
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            groove = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                                 QStyle.SubControl.SC_SliderGroove, self)
+            span = max(1, self.maximum() - self.minimum())
+            x0 = groove.left() + groove.width() * (self.range_ms[0] - self.minimum()) / span
+            x1 = groove.left() + groove.width() * (self.range_ms[1] - self.minimum()) / span
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            band = QRectF(x0, groove.center().y() - 5, max(2.0, x1 - x0), 10)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(C["signal"]))
+            p.drawRoundedRect(band, 4, 4)
+            p.end()
+        super().paintEvent(e)
+
+
 class _View(QGraphicsView):
     resized = Signal()
 
@@ -85,6 +116,7 @@ class _View(QGraphicsView):
 
 class Player(QWidget):
     position_changed = Signal(float)  # segundos
+    duration_changed = Signal(float)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -127,7 +159,7 @@ class Player(QWidget):
         self.back_btn.clicked.connect(lambda: self.seek(self._position - 5))
         self.fwd_btn = QPushButton("+5 s")
         self.fwd_btn.clicked.connect(lambda: self.seek(self._position + 5))
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = TrimSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 0)
         self.slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
         self.slider.sliderReleased.connect(self._slider_released)
@@ -199,6 +231,19 @@ class Player(QWidget):
             return self.override_text
         return self.cues.text_at(self._position)
 
+    def set_trim_range(self, start: float | None, end: float | None) -> None:
+        """Tramo a resaltar, en segundos del archivo que se reproduce (None = sin recorte)."""
+        if start is None and end is None:
+            self.slider.set_range_ms(None)
+            return
+        s = int((start or 0.0) * 1000)
+        e = int((end if end is not None else self._duration) * 1000)
+        self.slider.set_range_ms((s, max(s, e)))
+
+    @property
+    def duration(self) -> float:
+        return self._duration
+
     @property
     def position(self) -> float:
         return self._position
@@ -241,6 +286,7 @@ class Player(QWidget):
     def _on_duration(self, ms: int) -> None:
         self._duration = ms / 1000
         self.slider.setRange(0, ms)
+        self.duration_changed.emit(self._duration)
         self._set_time_label(self._position)
 
     def _on_state(self, state) -> None:

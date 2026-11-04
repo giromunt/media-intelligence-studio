@@ -58,9 +58,15 @@ def describe_source(job: Job) -> str:
         bits.append(f"{info.get('width')}×{info.get('height')}")
     elif info.get("has_audio"):
         bits.append("solo audio")
-    lang = job.original_language()
-    if lang:
-        bits.append(languages.name(lang))
+    clip = job.clip_info()
+    if clip:
+        bits.append(f"recorte {format_clock(clip['start'])}–{format_clock(clip['end'])}")
+    if job.options.media_only:
+        bits.append(f"solo {'audio' if job.options.is_audio_format else 'vídeo'} · {job.options.output_format.upper()}")
+    else:
+        lang = job.original_language()
+        if lang:
+            bits.append(languages.name(lang))
     return "  ·  ".join(str(b) for b in bits if b)
 
 
@@ -71,6 +77,7 @@ class JobView(QWidget):
     show_new_job = Signal()
     options_requested = Signal(str)
     redo_requested = Signal(str, str)  # id, etapa
+    trim_requested = Signal(str, object, object)  # id, inicio, fin
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -166,6 +173,7 @@ class JobView(QWidget):
         menu = QMenu(self.redo_btn)
         for stage, label in (
             ("acquire", "Volver a descargar o importar"),
+            ("clip", "Volver a recortar"),
             ("transcribe", "Volver a transcribir"),
             ("translate", "Volver a traducir"),
             ("video", "Volver a generar el vídeo"),
@@ -238,6 +246,7 @@ class JobView(QWidget):
         self.tabs.setDocumentMode(True)
         self.editor = SegmentEditor()
         self.editor.regenerate_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
+        self.editor.trim_requested.connect(lambda a, b: self.job and self.trim_requested.emit(self.job.id, a, b))
         self.tabs.addTab(self.editor, "Editor")
 
         files = QWidget()
@@ -417,8 +426,10 @@ class JobView(QWidget):
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.files.addItem(item)
             return
-        order = {"mp4": 0, "mkv": 0, "srt": 1, "vtt": 2, "txt": 3, "json": 4}
-        for o in sorted(job.outputs, key=lambda o: (order.get(o.kind, 9), o.language or "")):
+        order = {"srt": 1, "vtt": 2, "txt": 3, "json": 4}
+        video_variants = ("plain", "soft", "burned")
+        for o in sorted(job.outputs, key=lambda o: (0 if o.variant in video_variants else order.get(o.kind, 9),
+                                                    o.language or "")):
             p = job.path(o.path)
             exists = p.exists()
             size = f"{p.stat().st_size / 1e6:.1f} MB" if exists and p.stat().st_size > 1e6 else (
@@ -458,12 +469,22 @@ class JobView(QWidget):
         add("Creado", job.created_at.replace("T", " "))
         add("Idioma del audio", languages.name(o.source_language) if o.source_language else "Detección automática"
             + (f" → {languages.name(job.detected_language)}" if job.detected_language else ""))
-        add("Modelo Whisper", o.whisper_model if not o.subtitle_path and job.source_kind != "subtitles" else "No se usa")
+        add("Modelo Whisper", "No se usa" if (o.subtitle_path or job.source_kind == "subtitles" or o.media_only)
+            else o.whisper_model)
         add("Subtítulos importados", o.subtitle_path)
-        add("Traducir a", ", ".join(languages.name(t) for t in o.target_languages) or "Sin traducción")
-        add("Formatos", ", ".join(f.upper() for f in o.formats))
-        add("Vídeo", {"none": "No", "soft": f"Pistas seleccionables ({o.soft_container.upper()})",
-                      "burn": "Incrustados", "both": "Incrustados y pistas"}.get(o.video_mode))
+        if not o.media_only:
+            add("Traducir a", ", ".join(languages.name(t) for t in o.target_languages) or "Sin traducción")
+            add("Archivos de texto", ", ".join(f.upper() for f in o.formats))
+        if o.media_only:
+            add("Tipo", "Solo vídeo o audio")
+        else:
+            names = {"plain": "sin subtítulos", "soft": "pistas seleccionables", "burn": "incrustados"}
+            add("Vídeos", ", ".join(names[v] for v in o.video_outputs if v in names) or "No")
+        add("Formato", o.output_format.upper())
+        if o.trimmed:
+            add("Recorte", f"{format_clock(o.trim_start or 0)} – "
+                f"{format_clock(o.trim_end) if o.trim_end is not None else 'final'}"
+                f" · {'exacto' if o.trim_exact else 'rápido'}")
         if job.source_kind == SourceKind.URL.value:
             add("Calidad", QUALITY_LABELS.get(o.download_quality, o.download_quality))
         info = job.source_info

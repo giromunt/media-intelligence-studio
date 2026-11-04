@@ -1,4 +1,4 @@
-"""Diálogo para crear uno o varios trabajos con las mismas opciones."""
+"""Diálogo para crear uno o varios trabajos con las mismas opciones (o editar uno)."""
 
 from __future__ import annotations
 
@@ -30,9 +30,12 @@ from mis.core import languages
 from mis.core.config import Settings
 from mis.core.errors import DownloadError
 from mis.engines.downloader import QUALITY_LABELS, site_name, validate_url
+from mis.engines.ffmpeg import FORMATS
 from mis.engines.transcriber import MODEL_HINTS, WHISPER_MODELS
-from mis.jobs.model import JobOptions, SourceKind
+from mis.jobs.model import AUDIO_FORMATS, VIDEO_FORMATS, JobOptions, SourceKind
 from mis.jobs.store import MEDIA_EXTENSIONS, SUBTITLE_EXTENSIONS, classify_path
+from mis.subtitles.formats import format_clock_precise, parse_clock_input
+from mis.ui.theme import C
 
 TARGET_CHOICES = ["es", "ca", "en", "fr", "de", "it", "pt"]
 
@@ -40,6 +43,11 @@ MEDIA_FILTER = (
     "Vídeo y audio (" + " ".join(f"*{e}" for e in sorted(MEDIA_EXTENSIONS)) + ");;"
     "Subtítulos (*.srt *.vtt);;Todos los archivos (*)"
 )
+
+MODE_TEXT = {
+    "subtitles": ("Subtítulos y transcripción", "Transcribe, traduce y subtitula"),
+    "media": ("Solo vídeo o audio", "Descarga, convierte o recorta, sin subtítulos"),
+}
 
 
 def pick_media_files(parent) -> list[str]:
@@ -54,12 +62,32 @@ class NewJobDialog(QDialog):
         self.settings = settings
         self.edit_job = edit_job
         self.setWindowTitle("Nuevo trabajo" if edit_job is None else "Opciones del trabajo")
-        self.setMinimumWidth(720)
+        self.setMinimumWidth(800)
         self.result_sources: list[tuple[SourceKind, str]] = []
         self.result_options: JobOptions | None = None
 
         root = QVBoxLayout(self)
         root.setSpacing(12)
+
+        # --- Modo ------------------------------------------------------------
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(10)
+        self.mode_group = QButtonGroup(self)
+        self.mode_buttons: dict[str, QPushButton] = {}
+        for key, (title, desc) in MODE_TEXT.items():
+            b = QPushButton(f"{title}\n{desc}")
+            b.setCheckable(True)
+            b.setMinimumHeight(64)
+            b.setStyleSheet(
+                f"QPushButton {{ text-align: left; padding: 8px 14px; min-height: 46px; border-radius: 10px; background:{C['surface']};"
+                f" border:1px solid {C['line']}; color:{C['muted']}; }}"
+                f"QPushButton:checked {{ border:2px solid {C['primary']}; color:{C['ink']}; background:{C['primary_soft']}; }}"
+            )
+            self.mode_group.addButton(b)
+            self.mode_buttons[key] = b
+            b.toggled.connect(self._refresh_mode)
+            mode_row.addWidget(b, 1)
+        root.addLayout(mode_row)
 
         # --- Fuentes ---------------------------------------------------------
         src_box = QGroupBox("Qué quieres procesar")
@@ -68,30 +96,31 @@ class NewJobDialog(QDialog):
         self.url_edit = QLineEdit()
         self.url_edit.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro")
         self.url_edit.returnPressed.connect(self._add_url)
-        add_url = QPushButton("Añadir enlace")
-        add_url.clicked.connect(self._add_url)
-        add_files = QPushButton("Elegir archivos…")
-        add_files.clicked.connect(self._add_files)
+        self.add_url_btn = QPushButton("Añadir enlace")
+        self.add_url_btn.clicked.connect(self._add_url)
+        self.add_files_btn = QPushButton("Elegir archivos…")
+        self.add_files_btn.clicked.connect(self._add_files)
         url_row.addWidget(self.url_edit, 1)
-        url_row.addWidget(add_url)
-        url_row.addWidget(add_files)
+        url_row.addWidget(self.add_url_btn)
+        url_row.addWidget(self.add_files_btn)
         sl.addLayout(url_row)
         self.sources = QListWidget()
-        self.sources.setMaximumHeight(110)
+        self.sources.setMaximumHeight(96)
         self.sources.setAlternatingRowColors(True)
         sl.addWidget(self.sources)
         rm_row = QHBoxLayout()
         self.src_hint = QLabel()
         self.src_hint.setObjectName("Muted")
         self.src_hint.setWordWrap(True)
-        rm = QPushButton("Quitar seleccionado")
-        rm.setProperty("kind", "flat")
-        rm.clicked.connect(self._remove_selected)
+        self.rm_btn = QPushButton("Quitar seleccionado")
+        self.rm_btn.setProperty("kind", "flat")
+        self.rm_btn.clicked.connect(self._remove_selected)
         rm_row.addWidget(self.src_hint, 1)
-        rm_row.addWidget(rm)
+        rm_row.addWidget(self.rm_btn)
         sl.addLayout(rm_row)
-
-        sub_row = QHBoxLayout()
+        self.subs_row = QWidget()
+        sub_row = QHBoxLayout(self.subs_row)
+        sub_row.setContentsMargins(0, 0, 0, 0)
         self.use_subs = QCheckBox("Usar subtítulos existentes (VTT/SRT) en lugar de transcribir")
         self.subs_path = QLineEdit()
         self.subs_path.setPlaceholderText("Archivo VTT o SRT")
@@ -104,11 +133,13 @@ class NewJobDialog(QDialog):
         sub_row.addWidget(self.use_subs)
         sub_row.addWidget(self.subs_path, 1)
         sub_row.addWidget(self.subs_btn)
-        sl.addLayout(sub_row)
+        sl.addWidget(self.subs_row)
         root.addWidget(src_box)
 
-        # --- Transcripción y traducción -------------------------------------
-        mid = QHBoxLayout()
+        # --- Transcripción y traducción (solo modo subtítulos) ---------------
+        self.sub_panel = QWidget()
+        mid = QHBoxLayout(self.sub_panel)
+        mid.setContentsMargins(0, 0, 0, 0)
         tr_box = QGroupBox("Transcripción")
         tf = QFormLayout(tr_box)
         self.lang = QComboBox()
@@ -124,13 +155,7 @@ class NewJobDialog(QDialog):
         tf.addRow("Idioma del audio", self.lang)
         tf.addRow("", lang_hint)
         tf.addRow("Modelo Whisper", self.model)
-        self.quality = QComboBox()
-        for k, v in QUALITY_LABELS.items():
-            self.quality.addItem(v, k)
-        self.quality_label = QLabel("Calidad de descarga")
-        tf.addRow(self.quality_label, self.quality)
         mid.addWidget(tr_box, 1)
-
         tl_box = QGroupBox("Traducir a")
         tg = QGridLayout(tl_box)
         self.target_checks: dict[str, QCheckBox] = {}
@@ -144,53 +169,93 @@ class NewJobDialog(QDialog):
         note.setWordWrap(True)
         tg.addWidget(note, 4, 0, 1, 2)
         mid.addWidget(tl_box, 1)
-        root.addLayout(mid)
+        root.addWidget(self.sub_panel)
 
-        # --- Salidas -----------------------------------------------------------
+        # --- Resultados --------------------------------------------------------
         out_box = QGroupBox("Resultados")
         ol = QVBoxLayout(out_box)
-        fmt_row = QHBoxLayout()
-        fmt_row.addWidget(QLabel("Archivos:"))
+        self.files_row = QWidget()
+        fmt_row = QHBoxLayout(self.files_row)
+        fmt_row.setContentsMargins(0, 0, 0, 0)
+        fmt_row.addWidget(QLabel("Archivos de texto:"))
         self.fmt_checks: dict[str, QCheckBox] = {}
-        for k, label in (("txt", "TXT (texto limpio)"), ("srt", "SRT"), ("vtt", "VTT"), ("json", "JSON con tiempos")):
+        for k, label in (("txt", "TXT"), ("srt", "SRT"), ("vtt", "VTT"), ("json", "JSON con tiempos")):
             cb = QCheckBox(label)
             self.fmt_checks[k] = cb
             fmt_row.addWidget(cb)
         fmt_row.addStretch(1)
-        ol.addLayout(fmt_row)
+        ol.addWidget(self.files_row)
 
-        vid_row = QHBoxLayout()
-        vid_row.addWidget(QLabel("Vídeo:"))
-        self.video_group = QButtonGroup(self)
-        self.video_radios: dict[str, QRadioButton] = {}
-        for k, label in (("none", "No generar"), ("soft", "Pistas seleccionables"), ("burn", "Incrustados"), ("both", "Ambos")):
-            rb = QRadioButton(label)
-            self.video_group.addButton(rb)
-            self.video_radios[k] = rb
-            rb.toggled.connect(self._refresh_video_hint)
-            vid_row.addWidget(rb)
+        self.video_row = QWidget()
+        vid_row = QHBoxLayout(self.video_row)
+        vid_row.setContentsMargins(0, 0, 0, 0)
+        vid_row.addWidget(QLabel("Vídeos:"))
+        self.video_checks: dict[str, QCheckBox] = {}
+        for k, label in (("plain", "Sin subtítulos"), ("soft", "Con pistas seleccionables"), ("burn", "Con subtítulos incrustados")):
+            cb = QCheckBox(label)
+            cb.toggled.connect(self._refresh_video_hint)
+            self.video_checks[k] = cb
+            vid_row.addWidget(cb)
         vid_row.addStretch(1)
-        ol.addLayout(vid_row)
+        ol.addWidget(self.video_row)
 
-        opts_row = QHBoxLayout()
-        self.burn_lang_label = QLabel("Idioma incrustado")
+        opts = QFormLayout()
+        self.format = QComboBox()
+        self.format.currentIndexChanged.connect(self._refresh_video_hint)
+        opts.addRow("Formato", self.format)
         self.burn_lang = QComboBox()
-        self.container_label = QLabel("Contenedor")
-        self.container = QComboBox()
-        self.container.addItem("MP4 (compatible con todo)", "mp4")
-        self.container.addItem("MKV (admite cualquier códec)", "mkv")
-        opts_row.addWidget(self.burn_lang_label)
-        opts_row.addWidget(self.burn_lang)
-        opts_row.addSpacing(16)
-        opts_row.addWidget(self.container_label)
-        opts_row.addWidget(self.container)
-        opts_row.addStretch(1)
-        ol.addLayout(opts_row)
+        self.burn_lang_label = QLabel("Idioma incrustado")
+        opts.addRow(self.burn_lang_label, self.burn_lang)
+        self.quality = QComboBox()
+        for k, v in QUALITY_LABELS.items():
+            self.quality.addItem(v, k)
+        self.quality_label = QLabel("Calidad de descarga")
+        opts.addRow(self.quality_label, self.quality)
+        ol.addLayout(opts)
         self.video_hint = QLabel()
         self.video_hint.setObjectName("Muted")
         self.video_hint.setWordWrap(True)
         ol.addWidget(self.video_hint)
         root.addWidget(out_box)
+
+        # --- Recorte -----------------------------------------------------------
+        trim_box = QGroupBox("Recorte")
+        trl = QVBoxLayout(trim_box)
+        trow = QHBoxLayout()
+        self.trim = QCheckBox("Quedarme solo con un tramo")
+        self.trim.toggled.connect(self._refresh_trim)
+        self.trim_from = QLineEdit()
+        self.trim_from.setPlaceholderText("inicio")
+        self.trim_from.setMaximumWidth(110)
+        self.trim_to = QLineEdit()
+        self.trim_to.setPlaceholderText("final")
+        self.trim_to.setMaximumWidth(110)
+        trow.addWidget(self.trim)
+        trow.addSpacing(12)
+        trow.addWidget(QLabel("desde"))
+        trow.addWidget(self.trim_from)
+        trow.addWidget(QLabel("hasta"))
+        trow.addWidget(self.trim_to)
+        trow.addStretch(1)
+        trl.addLayout(trow)
+        crow = QHBoxLayout()
+        self.cut_exact = QRadioButton("Corte exacto (recodifica el tramo)")
+        self.cut_fast = QRadioButton("Corte rápido (sin recodificar; empieza en el fotograma clave anterior)")
+        self.cut_group = QButtonGroup(self)
+        self.cut_group.addButton(self.cut_exact)
+        self.cut_group.addButton(self.cut_fast)
+        crow.addWidget(self.cut_exact)
+        crow.addWidget(self.cut_fast)
+        crow.addStretch(1)
+        trl.addLayout(crow)
+        self.section_dl = QCheckBox("Con enlaces, descargar solo ese tramo (mucho más rápido en vídeos largos)")
+        trl.addWidget(self.section_dl)
+        self.trim_hint = QLabel("Escribe los tiempos como 1:23, 01:02:03 o en segundos. Deja «hasta» vacío para llegar al final. "
+                                "También puedes marcar el tramo después, viendo el vídeo, en la pestaña Editor.")
+        self.trim_hint.setObjectName("Muted")
+        self.trim_hint.setWordWrap(True)
+        trl.addWidget(self.trim_hint)
+        root.addWidget(trim_box)
 
         # --- Botones -----------------------------------------------------------
         btns = QHBoxLayout()
@@ -213,17 +278,19 @@ class NewJobDialog(QDialog):
                 self._add_source(s)
             self._refresh()
 
+    # ------------------------------------------------------------------
+    def mode(self) -> str:
+        return "media" if self.mode_buttons["media"].isChecked() else "subtitles"
+
     def _setup_edit(self, job) -> None:
-        """Modo edición: la fuente es fija; se cambian idiomas, modelo y salidas."""
-        self.url_edit.setVisible(False)
-        for w in self.findChildren(QPushButton):
-            if w.text() in ("Añadir enlace", "Elegir archivos…", "Quitar seleccionado"):
-                w.setVisible(False)
+        """Modo edición: la fuente es fija; se cambian idiomas, modelo, salidas y recorte."""
+        for w in (self.url_edit, self.add_url_btn, self.add_files_btn, self.rm_btn):
+            w.setVisible(False)
         item = QListWidgetItem(job.title)
         item.setToolTip(job.source)
         item.setData(Qt.ItemDataRole.UserRole, (job.source_kind, job.source))
         self.sources.addItem(item)
-        self.sources.setMaximumHeight(44)
+        self.sources.setMaximumHeight(40)
         self._apply_last(job.options.to_dict())
         if job.options.subtitle_path:
             self.use_subs.setChecked(True)
@@ -232,23 +299,39 @@ class NewJobDialog(QDialog):
         self.src_hint.setText("Al guardar se volverá a procesar: solo se repetirán las etapas afectadas por los cambios.")
         self.ok_btn.setText("Guardar y procesar")
 
-    # ------------------------------------------------------------------
     def _apply_last(self, d: dict) -> None:
         opts = JobOptions.from_dict(d) if d else JobOptions(whisper_model=self.settings.whisper_model)
-        idx = self.lang.findData(opts.source_language)
-        self.lang.setCurrentIndex(max(0, idx))
-        idx = self.model.findData(opts.whisper_model or self.settings.whisper_model)
-        self.model.setCurrentIndex(max(0, idx))
+        self.mode_buttons["media" if opts.media_only else "subtitles"].setChecked(True)
+        self.lang.setCurrentIndex(max(0, self.lang.findData(opts.source_language)))
+        self.model.setCurrentIndex(max(0, self.model.findData(opts.whisper_model or self.settings.whisper_model)))
         for code, cb in self.target_checks.items():
             cb.setChecked(code in opts.target_languages)
         for k, cb in self.fmt_checks.items():
             cb.setChecked(k in opts.formats)
-        self.video_radios.get(opts.video_mode, self.video_radios["none"]).setChecked(True)
-        self.container.setCurrentIndex(max(0, self.container.findData(opts.soft_container)))
+        for k, cb in self.video_checks.items():
+            cb.setChecked(k in opts.video_outputs)
+        self._fill_formats(opts.output_format)
         self.quality.setCurrentIndex(max(0, self.quality.findData(opts.download_quality or self.settings.download_quality)))
         self._refresh_burn_choices()
         if opts.burn_language:
             self.burn_lang.setCurrentIndex(max(0, self.burn_lang.findData(opts.burn_language)))
+        editing = self.edit_job is not None  # el recorte no se arrastra de un trabajo a otro
+        self.trim.setChecked(opts.trimmed and editing)
+        self.trim_from.setText(format_clock_precise(opts.trim_start) if editing and opts.trim_start is not None else "")
+        self.trim_to.setText(format_clock_precise(opts.trim_end) if editing and opts.trim_end is not None else "")
+        (self.cut_exact if opts.trim_exact else self.cut_fast).setChecked(True)
+        self.section_dl.setChecked(opts.section_download)
+        self._refresh_trim()
+
+    def _fill_formats(self, current: str) -> None:
+        current = current or self.format.currentData() or "mp4"
+        self.format.blockSignals(True)
+        self.format.clear()
+        allowed = list(VIDEO_FORMATS) + (list(AUDIO_FORMATS) if self.mode() == "media" else [])
+        for k in allowed:
+            self.format.addItem(FORMATS[k].label, k)
+        self.format.setCurrentIndex(max(0, self.format.findData(current)))
+        self.format.blockSignals(False)
 
     def _add_source(self, text: str) -> None:
         text = text.strip()
@@ -261,8 +344,7 @@ class NewJobDialog(QDialog):
                 QMessageBox.warning(self, "Enlace no válido", f"{exc.message}\n{exc.hint}")
                 return
             site = site_name(url)
-            label = f"{site or 'Web'} · {url}"
-            item = QListWidgetItem(label)
+            item = QListWidgetItem(f"{site or 'Web'} · {url}")
             item.setData(Qt.ItemDataRole.UserRole, (SourceKind.URL.value, url))
             if not site:
                 item.setToolTip("Sitio no probado: yt-dlp lo intentará, pero la compatibilidad no está garantizada.")
@@ -303,13 +385,30 @@ class NewJobDialog(QDialog):
     def _items(self) -> list[tuple[str, str]]:
         return [self.sources.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.sources.count())]
 
+    # ------------------------------------------------------------------
+    def _refresh_mode(self) -> None:
+        if not hasattr(self, "format"):
+            return
+        media = self.mode() == "media"
+        self.sub_panel.setVisible(not media)
+        self.files_row.setVisible(not media)
+        self.video_row.setVisible(not media)
+        self.subs_row.setVisible(not media)
+        self._fill_formats(self.format.currentData())
+        self._refresh()
+        self._refresh_video_hint()
+        self.adjustSize()
+
     def _refresh(self) -> None:
+        if not hasattr(self, "quality"):
+            return
         items = self._items()
         n = len(items)
         has_url = any(k == SourceKind.URL.value for k, _ in items)
         media = [i for i in items if i[0] != SourceKind.SUBTITLES.value]
         self.quality.setVisible(has_url)
         self.quality_label.setVisible(has_url)
+        self.section_dl.setVisible(has_url)
         single_media = len(media) == 1 and n == 1
         self.use_subs.setEnabled(single_media)
         if not single_media:
@@ -324,6 +423,11 @@ class NewJobDialog(QDialog):
         if self.edit_job is None:
             self.ok_btn.setText("Añadir a la cola" if n <= 1 else f"Añadir {n} trabajos a la cola")
 
+    def _refresh_trim(self) -> None:
+        on = self.trim.isChecked()
+        for w in (self.trim_from, self.trim_to, self.cut_exact, self.cut_fast, self.section_dl):
+            w.setEnabled(on)
+
     def _refresh_burn_choices(self) -> None:
         current = self.burn_lang.currentData()
         self.burn_lang.clear()
@@ -332,57 +436,86 @@ class NewJobDialog(QDialog):
             if cb.isChecked():
                 self.burn_lang.addItem(languages.name(code), code)
         self.burn_lang.addItem("Original", "original")
-        idx = self.burn_lang.findData(current)
-        self.burn_lang.setCurrentIndex(max(0, idx))
+        self.burn_lang.setCurrentIndex(max(0, self.burn_lang.findData(current)))
 
-    def _video_mode(self) -> str:
-        for k, rb in self.video_radios.items():
-            if rb.isChecked():
-                return k
-        return "none"
+    def _video_outputs(self) -> list[str]:
+        return [k for k, cb in self.video_checks.items() if cb.isChecked()]
 
     def _refresh_video_hint(self) -> None:
-        mode = self._video_mode()
-        burn = mode in ("burn", "both")
-        soft = mode in ("soft", "both")
-        self.burn_lang.setVisible(burn)
-        self.burn_lang_label.setVisible(burn)
-        self.container.setVisible(soft)
-        self.container_label.setVisible(soft)
-        texts = {
-            "none": "Solo se generarán los archivos de subtítulos y texto.",
-            "soft": "Pistas seleccionables: el vídeo se copia sin recodificar (sin pérdida y rápido); "
-                    "cada idioma es una pista que se activa en el reproductor.",
-            "burn": "Incrustados: el texto queda grabado en la imagen. Exige recodificar el vídeo, "
-                    "lo que tarda y supone una pequeña pérdida de calidad.",
-            "both": "Se generan los dos vídeos: uno con pistas seleccionables (sin recodificar) y otro con el texto incrustado.",
-        }
-        self.video_hint.setText(texts[mode])
+        if not hasattr(self, "video_hint"):
+            return
+        media = self.mode() == "media"
+        outs = ["plain"] if media else self._video_outputs()
+        burn = "burn" in outs
+        self.burn_lang.setVisible(burn and not media)
+        self.burn_lang_label.setVisible(burn and not media)
+        fmt = self.format.currentData() or "mp4"
+        texts = []
+        if FORMATS[fmt].audio_only:
+            texts.append("Se extrae solo el audio.")
+        elif media:
+            texts.append("El vídeo se copia sin recodificar siempre que el formato lo admita (sin pérdida y rápido).")
+        if not media:
+            if not outs:
+                texts.append("Solo se generarán archivos de subtítulos y texto.")
+            if "plain" in outs:
+                texts.append("«Sin subtítulos»: el vídeo tal cual, en el formato elegido.")
+            if "soft" in outs:
+                texts.append("«Pistas seleccionables»: cada idioma es una pista que se activa en el reproductor; no se recodifica.")
+            if burn:
+                texts.append("«Incrustados»: el texto queda grabado en la imagen; exige recodificar y tarda más.")
+        if fmt == "webm" and outs:
+            texts.append("WebM recodifica a VP9 si el original no lo es: puede ser lento.")
+        self.video_hint.setText(" ".join(texts))
 
     def _accept(self) -> None:
         items = self._items()
         if not items:
             return
+        media_mode = self.mode() == "media"
+        if media_mode and any(k == SourceKind.SUBTITLES.value for k, _ in items):
+            QMessageBox.warning(self, "Solo vídeo o audio", "Un archivo de subtítulos no tiene vídeo que descargar o convertir. "
+                                "Quítalo o elige «Subtítulos y transcripción».")
+            return
         subs = ""
-        if self.use_subs.isChecked():
+        if not media_mode and self.use_subs.isChecked():
             subs = self.subs_path.text().strip()
             if not subs or Path(subs).suffix.lower() not in SUBTITLE_EXTENSIONS or not Path(subs).is_file():
                 QMessageBox.warning(self, "Subtítulos", "Elige un archivo VTT o SRT existente.")
                 return
         formats = [k for k, cb in self.fmt_checks.items() if cb.isChecked()]
-        if not formats and self._video_mode() == "none":
-            QMessageBox.warning(self, "Resultados", "Elige al menos un formato de archivo o un tipo de vídeo.")
+        outs = self._video_outputs()
+        if not media_mode and not formats and not outs:
+            QMessageBox.warning(self, "Resultados", "Elige al menos un archivo de texto o un tipo de vídeo.")
             return
+        t_start = t_end = None
+        if self.trim.isChecked():
+            try:
+                t_start = parse_clock_input(self.trim_from.text())
+                t_end = parse_clock_input(self.trim_to.text())
+            except ValueError as exc:
+                QMessageBox.warning(self, "Recorte", f"{exc}\nEscribe, por ejemplo, 1:23 o 01:02:03.")
+                return
+            if t_start is not None and t_end is not None and t_end - t_start < 0.5:
+                QMessageBox.warning(self, "Recorte", "El final debe ser al menos medio segundo posterior al inicio.")
+                return
+            if t_start == 0:
+                t_start = None
         self.result_options = JobOptions(
+            mode="media" if media_mode else "subtitles",
             source_language=self.lang.currentData(),
             whisper_model=self.model.currentData(),
             target_languages=[k for k, cb in self.target_checks.items() if cb.isChecked()],
             formats=formats,
-            video_mode=self._video_mode(),
+            video_outputs=outs,
+            output_format=self.format.currentData() or "mp4",
             burn_language=self.burn_lang.currentData() or "",
-            soft_container=self.container.currentData(),
             download_quality=self.quality.currentData(),
             subtitle_path=subs,
+            trim_start=t_start,
+            trim_end=t_end,
+            trim_exact=self.cut_exact.isChecked(),
+            section_download=self.section_dl.isChecked(),
         )
         self.result_sources = [(SourceKind(k), v) for k, v in items]
         self.accept()

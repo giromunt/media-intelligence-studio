@@ -91,6 +91,7 @@ class _SetCell(QUndoCommand):
 class SegmentEditor(QWidget):
     saved = Signal()
     regenerate_requested = Signal()
+    trim_requested = Signal(object, object)  # inicio, fin en segundos del original (None = sin límite)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -102,6 +103,9 @@ class SegmentEditor(QWidget):
         self._dirty_tr = False
         self._loading = False
         self._current_row = -1
+        self.offset = 0.0  # subtítulos → archivo reproducido (por recorte)
+        self.mark_in: float | None = None  # en segundos del archivo reproducido
+        self.mark_out: float | None = None
         self.undo = QUndoStack(self)
         self.undo.cleanChanged.connect(lambda _c: self._update_buttons())
 
@@ -120,7 +124,8 @@ class SegmentEditor(QWidget):
         ll.addWidget(self.player, 1)
         self._player_col = ll
         prow = QHBoxLayout()
-        prow.addWidget(QLabel("Subtítulo en pantalla"))
+        self.show_lang_label = QLabel("Subtítulo en pantalla")
+        prow.addWidget(self.show_lang_label)
         self.show_lang = QComboBox()
         self.show_lang.addItem("Traducción", "tr")
         self.show_lang.addItem("Original", "orig")
@@ -134,7 +139,46 @@ class SegmentEditor(QWidget):
         hint = QLabel("El subtítulo se muestra con el estilo de incrustación configurado en Ajustes › Subtítulos.")
         hint.setObjectName("Faint")
         hint.setWordWrap(True)
+        self.sub_hint = hint
         ll.addWidget(hint)
+
+        trim_box = QFrame()
+        trim_box.setObjectName("TrimBox")
+        trim_box.setStyleSheet(f"#TrimBox {{ background:{C['surface']}; border:1px solid {C['line']}; border-radius:8px; }}")
+        tb = QVBoxLayout(trim_box)
+        tb.setContentsMargins(10, 8, 10, 8)
+        trow1 = QHBoxLayout()
+        tt = QLabel("Recorte")
+        tt.setStyleSheet("font-weight:600;")
+        trow1.addWidget(tt)
+        self.trim_label = QLabel("Vídeo completo")
+        self.trim_label.setObjectName("Muted")
+        trow1.addWidget(self.trim_label, 1)
+        tb.addLayout(trow1)
+        trow2 = QHBoxLayout()
+        trow2.setSpacing(6)
+        self.in_btn = QPushButton("Entrada = ahora")
+        self.in_btn.setToolTip("Marca el inicio del tramo en el instante actual del vídeo (I)")
+        self.in_btn.clicked.connect(lambda: self.set_mark("in"))
+        self.out_btn = QPushButton("Salida = ahora")
+        self.out_btn.setToolTip("Marca el final del tramo en el instante actual del vídeo (O)")
+        self.out_btn.clicked.connect(lambda: self.set_mark("out"))
+        self.clear_trim_btn = QPushButton("Vídeo completo")
+        self.clear_trim_btn.setProperty("kind", "flat")
+        self.clear_trim_btn.clicked.connect(self.clear_marks)
+        self.apply_trim_btn = QPushButton("Aplicar recorte")
+        self.apply_trim_btn.setProperty("kind", "primary")
+        self.apply_trim_btn.clicked.connect(self._apply_trim)
+        for w in (self.in_btn, self.out_btn, self.clear_trim_btn):
+            _fit(w)
+            trow2.addWidget(w)
+        trow2.addStretch(1)
+        _fit(self.apply_trim_btn)
+        trow2.addWidget(self.apply_trim_btn)
+        tb.addLayout(trow2)
+        ll.addWidget(trim_box)
+        self.trim_box = trim_box
+        self.player.duration_changed.connect(lambda _d: self._refresh_trim())
         split.addWidget(left)
 
         # --- Tabla y herramientas -------------------------------------------
@@ -213,6 +257,7 @@ class SegmentEditor(QWidget):
         timing.setSpacing(6)
         tl = QLabel("Segmento")
         tl.setObjectName("Muted")
+        self._timing_label = tl
         timing.addWidget(tl)
         for w in (self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn):
             _fit(w)
@@ -269,6 +314,7 @@ class SegmentEditor(QWidget):
         foot.addWidget(self.regen_btn)
         lay.addLayout(foot)
         split.addWidget(right)
+        self.right = right
         split.setSizes([430, 790])
         split.setStretchFactor(1, 1)
 
@@ -280,6 +326,8 @@ class SegmentEditor(QWidget):
             (QKeySequence("Ctrl+Space"), self.player.toggle),
             (QKeySequence("Ctrl+["), lambda: self.set_time_now(COL_START)),
             (QKeySequence("Ctrl+]"), lambda: self.set_time_now(COL_END)),
+            (QKeySequence("Ctrl+I"), lambda: self.set_mark("in")),
+            (QKeySequence("Ctrl+O"), lambda: self.set_mark("out")),
         ):
             sc = QShortcut(keys, self)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -303,8 +351,9 @@ class SegmentEditor(QWidget):
             return
         if not same:
             media = job.media_file() if job and job.has_media() else None
-            self.player.load(media if (media and job.source_info.get("has_audio", True)) else None)
+            self.player.load(media)
         self.job = job
+        self._load_marks()
         self._loading = True
         current_lang = self.lang.currentData() if same else None
         self.lang.blockSignals(True)
@@ -320,6 +369,86 @@ class SegmentEditor(QWidget):
         self.orig = docs.load_transcript(job) if job else None
         self._loading = False
         self._load_translation()
+
+    # ------------------------------------------------------------------
+    # Recorte
+    # ------------------------------------------------------------------
+    def _load_marks(self) -> None:
+        job = self.job
+        self.offset = job.player_offset() if job else 0.0
+        media_only = bool(job and job.options.media_only)
+        self.right.setVisible(not media_only)
+        self.show_lang.setVisible(not media_only)
+        self.show_lang_label.setVisible(not media_only)
+        self.follow.setVisible(not media_only)
+        self.sub_hint.setVisible(not media_only)
+        self.trim_box.setVisible(bool(job and job.has_media()))
+        self._timing_row_visible(not media_only)
+        self.mark_in = self.mark_out = None
+        if job and job.options.trimmed:
+            off = job.media_offset()
+            self.mark_in = max(0.0, (job.options.trim_start or 0.0) - off) if job.options.trim_start is not None else None
+            self.mark_out = (job.options.trim_end - off) if job.options.trim_end is not None else None
+        self._refresh_trim()
+
+    def _timing_row_visible(self, on: bool) -> None:
+        for w in (self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn, self._timing_label):
+            w.setVisible(on)
+
+    def set_mark(self, which: str) -> None:
+        t = self.player.position
+        if which == "in":
+            if self.mark_out is not None and t >= self.mark_out - 0.5:
+                QMessageBox.information(self, "Recorte", "La entrada debe quedar antes de la salida.")
+                return
+            self.mark_in = t
+        else:
+            if t <= (self.mark_in or 0.0) + 0.5:
+                QMessageBox.information(self, "Recorte", "La salida debe quedar después de la entrada.")
+                return
+            self.mark_out = t
+        self._refresh_trim()
+
+    def clear_marks(self) -> None:
+        self.mark_in = self.mark_out = None
+        self._refresh_trim()
+
+    def _marks_changed(self) -> bool:
+        job = self.job
+        if not job:
+            return False
+        off = job.media_offset()
+        cur_in = None if self.mark_in is None or self.mark_in < 0.05 else round(self.mark_in + off, 2)
+        cur_out = None if self.mark_out is None else round(self.mark_out + off, 2)
+        o = job.options
+        old_in = None if not o.trim_start else round(o.trim_start, 2)
+        old_out = None if o.trim_end is None else round(o.trim_end, 2)
+        return (cur_in, cur_out) != (old_in, old_out)
+
+    def _refresh_trim(self) -> None:
+        from mis.subtitles.formats import format_clock
+
+        if self.mark_in is None and self.mark_out is None:
+            self.trim_label.setText("Vídeo completo. Marca la entrada y la salida mientras lo ves.")
+            self.player.set_trim_range(None, None)
+        else:
+            a = self.mark_in or 0.0
+            b = self.mark_out if self.mark_out is not None else self.player.duration
+            off = self.job.media_offset() if self.job else 0.0
+            self.trim_label.setText(f"{format_clock(a + off)} – {format_clock(b + off) if b else 'final'}"
+                                    + (f"  ({format_clock(max(0.0, b - a))})" if b else ""))
+            self.player.set_trim_range(a, b if b else None)
+        changed = self._marks_changed()
+        self.apply_trim_btn.setEnabled(changed)
+        self.clear_trim_btn.setVisible(self.mark_in is not None or self.mark_out is not None)
+
+    def _apply_trim(self) -> None:
+        if not self.job:
+            return
+        off = self.job.media_offset()
+        start = None if self.mark_in is None or self.mark_in < 0.05 else self.mark_in + off
+        end = None if self.mark_out is None else self.mark_out + off
+        self.trim_requested.emit(start, end)
 
     def _load_translation(self) -> None:
         job = self.job
@@ -450,7 +579,10 @@ class SegmentEditor(QWidget):
         row = self.selected_row()
         if row < 0:
             return
-        t = self.player.position
+        t = self.player.position - self.offset
+        if t < 0:
+            QMessageBox.information(self, "Tiempo", "El vídeo está antes del tramo recortado.")
+            return
         start = parse_timestamp(self.model.item(row, COL_START).text())
         end = parse_timestamp(self.model.item(row, COL_END).text())
         if (col == COL_START and t >= end) or (col == COL_END and t <= start):
@@ -506,7 +638,7 @@ class SegmentEditor(QWidget):
                 e = parse_timestamp(self.model.item(r, COL_END).text())
             except ValueError:
                 continue
-            items.append((s, e, self.model.item(r, col).text()))
+            items.append((s + self.offset, e + self.offset, self.model.item(r, col).text()))
         return items
 
     def _push_cues(self) -> None:
@@ -524,9 +656,10 @@ class SegmentEditor(QWidget):
             t = parse_timestamp(self.model.item(index.row(), COL_START).text())
         except ValueError:
             return
-        self.player.seek(t)
+        self.player.seek(t + self.offset)
 
     def _on_position(self, t: float) -> None:
+        t -= self.offset
         row = -1
         for r in range(self.model.rowCount()):
             try:

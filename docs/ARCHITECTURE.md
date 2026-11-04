@@ -20,11 +20,12 @@ La interfaz solo habla con `jobs.queue.JobQueue`, que ejecuta `jobs.pipeline.Pip
 | Etapa | Entrada | Salida | Huella (reutilización) |
 |---|---|---|---|
 | Obtención | URL o archivo | `source/…` o ruta original + metadatos ffprobe/yt-dlp | URL + calidad / ruta + tamaño + fecha |
-| Audio | medio | `work/audio.wav` (16 kHz mono) | identidad del medio |
+| Recorte | medio | `work/clip.*` (o nada si se descargó solo el tramo) | medio + inicio + fin + exacto/rápido |
+| Audio | medio de trabajo (recorte o fuente) | `work/audio.wav` (16 kHz mono) | identidad del medio |
 | Transcripción | WAV o VTT/SRT | `work/transcript.json` | audio + modelo + idioma + motor / hash del VTT |
 | Traducción | transcripción efectiva | `work/translations/<idioma>.json` | hash de la transcripción + modelo + glosario, por idioma |
 | Exportación | documentos efectivos | `outputs/*.txt/srt/vtt/json` | se regenera siempre (es inmediata) |
-| Vídeo | medio + SRT | `outputs/*.subtitulado-xx.mp4`, `*.pistas.mp4/mkv` | medio + contenido de los SRT + estilo |
+| Vídeo y audio | medio de trabajo + SRT | `outputs/<título>[.recorte …].<formato>`, `*.pistas.*`, `*.subtitulado-xx.*` | medio + SRT + estilo + formato |
 
 «Efectivo» significa la versión corregida (`*.edited.json`) si existe.
 
@@ -46,3 +47,7 @@ La interfaz solo habla con `jobs.queue.JobQueue`, que ejecuta `jobs.pipeline.Pip
 14. **Rehacer etapas** mediante `force_stages` en el manifiesto: la etapa ignora su caché una vez y el resto se sigue reutilizando.
 15. **Cola persistente**: al cerrar, el trabajo en curso y los pendientes quedan «En cola»; al abrir se reanudan en orden de creación (desactivable en Ajustes).
 16. **Escrituras resistentes a bloqueos de Windows** (`replace_with_retry`): el reemplazo atómico de archivos reintenta si otro hilo o un antivirus tiene el archivo abierto.
+17. **Modo «solo vídeo o audio»** (`options.mode = "media"`): las etapas de audio, transcripción, traducción y exportación se marcan como no aplicables y la de vídeo produce una copia o conversión en el formato elegido. Un único conjunto de etapas evita duplicar lógica de descarga, recorte y cola.
+18. **Formatos** (`engines/ffmpeg.FORMATS`): cada formato declara qué códecs admite sin recodificar y con qué recodificar si no. Copiar es siempre la primera opción (sin pérdida, rápido).
+19. **Recorte como etapa de entrada** (`Stage.CLIP`): el tramo se aplica antes de transcribir, de modo que solo se procesa la parte que interesa. Exacto (H.264 CRF 18, visualmente sin pérdida) o rápido (copia, inicio en el fotograma clave anterior). Con enlaces, `--download-sections` evita bajar el vídeo entero. Los tiempos del recorte se guardan en segundos del original; el editor reproduce la fuente y desplaza los subtítulos (`Job.player_offset`) para que todo coincida.
+20. **Compatibilidad de manifiestos**: `JobOptions.from_dict` convierte los campos de v0.1/v0.2 (`video_mode`, `soft_container`) a los nuevos (`video_outputs`, `output_format`).

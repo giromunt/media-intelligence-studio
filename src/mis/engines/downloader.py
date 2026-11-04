@@ -125,6 +125,12 @@ _ERROR_PATTERNS: list[tuple[str, str, str]] = [
 ]
 
 
+def section_args(start: float, end: float | None, exact: bool) -> list[str]:
+    """Argumentos de yt-dlp para descargar solo un tramo (útil para pruebas)."""
+    args = ["--download-sections", f"*{start:.3f}-{'inf' if end is None else f'{end:.3f}'}"]
+    return args + (["--force-keyframes-at-cuts"] if exact else [])
+
+
 def explain_error(stderr: str) -> DownloadError:
     errors = [ln for ln in stderr.splitlines() if "ERROR" in ln] or stderr.splitlines()[-3:]
     text = "\n".join(errors)
@@ -188,6 +194,8 @@ class Downloader:
         quality: str = "1080",
         cancel: CancelToken | None = None,
         progress: ProgressCb | None = None,
+        section: tuple[float, float | None] | None = None,
+        exact_cuts: bool = True,
     ) -> DownloadResult:
         url = validate_url(url)
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +219,8 @@ class Downloader:
             "--no-simulate",
             "-o", template,
         ]
+        if section is not None:
+            args += section_args(section[0], section[1], exact_cuts)
         if quality == "audio":
             args += ["-x", "--audio-format", "m4a"]
         else:

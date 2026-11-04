@@ -46,10 +46,11 @@ def test_new_job_dialog_builds_options(qtbot, settings, tmp_path):
     assert not dlg.use_subs.isEnabled()  # solo con un único medio
     dlg.lang.setCurrentIndex(dlg.lang.findData("es"))
     dlg.target_checks["en"].setChecked(True)
-    dlg.video_radios["both"].setChecked(True)
+    dlg.video_checks["soft"].setChecked(True)
+    dlg.video_checks["burn"].setChecked(True)
     dlg._accept()
     o = dlg.result_options
-    assert o.source_language == "es" and o.target_languages == ["en"] and o.video_mode == "both"
+    assert o.source_language == "es" and o.target_languages == ["en"] and o.video_outputs == ["soft", "burn"]
     assert [k.value for k, _ in dlg.result_sources] == ["file", "url", "url"]
 
 

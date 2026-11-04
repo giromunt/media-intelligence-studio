@@ -20,9 +20,6 @@ log = logging.getLogger(__name__)
 
 ProgressCb = Callable[[float | None, str], None]
 
-# Códecs que pueden ir en MP4 sin recodificar y que Windows reproduce bien.
-MP4_AUDIO_COPY = {"aac", "mp3", "alac", "ac3", "eac3"}
-MP4_VIDEO_COPY = {"h264", "hevc", "mpeg4", "av1", "vp9"}
 
 
 @dataclass
@@ -217,6 +214,162 @@ def build_force_style(settings: Settings) -> str:
     return ",".join(parts)
 
 
+# ---------------------------------------------------------------------------
+# Formatos de salida
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FormatSpec:
+    label: str
+    video_copy: frozenset  # códecs de vídeo que caben sin recodificar
+    audio_copy: frozenset
+    video_encode: tuple  # argumentos si hay que recodificar vídeo
+    audio_encode: tuple
+    subtitle_codec: str | None  # códec para pistas seleccionables
+    extra: tuple = ()
+    audio_only: bool = False
+
+
+_X264 = ("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p")
+_VP9 = ("-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4")
+
+FORMATS: dict[str, FormatSpec] = {
+    "mp4": FormatSpec("MP4 (H.264/AAC, compatible con todo)", frozenset({"h264", "hevc", "av1", "mpeg4"}),
+                      frozenset({"aac", "mp3", "alac", "ac3", "eac3"}), _X264, ("-c:a", "aac", "-b:a", "192k"),
+                      "mov_text", ("-movflags", "+faststart")),
+    "mov": FormatSpec("MOV (QuickTime, para edición en Mac)", frozenset({"h264", "hevc", "mpeg4", "prores"}),
+                      frozenset({"aac", "mp3", "alac", "pcm_s16le"}), _X264, ("-c:a", "aac", "-b:a", "192k"),
+                      "mov_text", ("-movflags", "+faststart")),
+    "mkv": FormatSpec("MKV (admite cualquier códec, sin recodificar)", frozenset({"*"}), frozenset({"*"}),
+                      _X264, ("-c:a", "aac", "-b:a", "192k"), "srt"),
+    "webm": FormatSpec("WebM (VP9/Opus, para la web)", frozenset({"vp8", "vp9", "av1"}), frozenset({"opus", "vorbis"}),
+                       _VP9, ("-c:a", "libopus", "-b:a", "128k"), "webvtt"),
+    "mp3": FormatSpec("MP3 (solo audio)", frozenset(), frozenset({"mp3"}), (), ("-c:a", "libmp3lame", "-q:a", "2"),
+                      None, audio_only=True),
+    "m4a": FormatSpec("M4A (solo audio, AAC)", frozenset(), frozenset({"aac", "alac"}), (), ("-c:a", "aac", "-b:a", "192k"),
+                      None, ("-movflags", "+faststart"), audio_only=True),
+    "wav": FormatSpec("WAV (solo audio, sin compresión)", frozenset(), frozenset({"pcm_s16le"}), (),
+                      ("-c:a", "pcm_s16le"), None, audio_only=True),
+}
+
+
+def _can_copy(allowed: frozenset, codec: str | None) -> bool:
+    return "*" in allowed or (codec or "") in allowed
+
+
+def codec_args(fmt: str, video_codec: str | None, audio_codec: str | None, *, reencode_video: bool = False,
+               has_video: bool = True) -> tuple[list[str], bool]:
+    """Argumentos de códec para ``fmt`` y si implica recodificar el vídeo."""
+    spec = FORMATS[fmt]
+    args: list[str] = []
+    reenc = False
+    if spec.audio_only or not has_video:
+        args += ["-vn"]
+    elif reencode_video or not _can_copy(spec.video_copy, video_codec):
+        args += list(spec.video_encode)
+        reenc = True
+    else:
+        args += ["-c:v", "copy"]
+    args += ["-c:a", "copy"] if _can_copy(spec.audio_copy, audio_codec) else list(spec.audio_encode)
+    return args, reenc
+
+
+def convert_media(
+    t: FFmpegTools,
+    src: Path,
+    dest: Path,
+    fmt: str,
+    duration: float,
+    video_codec: str | None,
+    audio_codec: str | None,
+    has_video: bool,
+    cancel: CancelToken | None = None,
+    progress: ProgressCb | None = None,
+) -> tuple[Path, bool]:
+    """Copia o convierte el medio al formato pedido. Devuelve (ruta, se_recodificó_vídeo)."""
+    spec = FORMATS[fmt]
+    if not spec.audio_only and not has_video:
+        raise ExportError(
+            f"La fuente no tiene imagen: no se puede crear un {fmt.upper()}.",
+            hint="Elige un formato de audio (MP3, M4A o WAV).",
+        )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + ".partial" + dest.suffix)
+    cargs, reenc = codec_args(fmt, video_codec, audio_codec, has_video=has_video)
+    label = "Convirtiendo" if reenc or spec.audio_only else "Copiando sin recodificar"
+    args = [t.ffmpeg, "-hide_banner", "-nostdin", "-y", "-i", src, "-map", "0:v:0?", "-map", "0:a?",
+            "-sn", "-dn", *cargs, *spec.extra, "-progress", "pipe:1", "-nostats", tmp]
+    res = run_process(args, on_stdout=_ProgressParser(duration, progress, label), cancel=cancel)
+    if not res.ok:
+        tmp.unlink(missing_ok=True)
+        raise _fail(f"No se ha podido crear el archivo {fmt.upper()}.", res, _encoder_hint(res.stderr_text()))
+    replace_with_retry(tmp, dest)
+    return dest, reenc
+
+
+def _encoder_hint(stderr: str) -> str:
+    if "Unknown encoder" in stderr or "Encoder not found" in stderr:
+        return "Tu FFmpeg no incluye el codificador necesario. Instala una compilación «full» (p. ej. gyan.dev)."
+    if "No such filter: 'subtitles'" in stderr:
+        return "Tu FFmpeg no incluye libass. Instala una compilación «full» de FFmpeg (p. ej. gyan.dev)."
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Recorte
+# ---------------------------------------------------------------------------
+
+
+def cut_media(
+    t: FFmpegTools,
+    src: Path,
+    dest_dir: Path,
+    start: float,
+    end: float,
+    exact: bool,
+    has_video: bool,
+    video_codec: str | None,
+    audio_codec: str | None,
+    cancel: CancelToken | None = None,
+    progress: ProgressCb | None = None,
+) -> Path:
+    """Extrae el tramo [start, end) del medio.
+
+    - Exacto: recodifica (H.264 CRF 18 + AAC, visualmente sin pérdida) y corta en el fotograma exacto.
+    - Rápido: copia los flujos sin recodificar; el inicio se ajusta al fotograma clave anterior.
+    """
+    dur = max(0.05, end - start)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if exact:
+        ext = ".mp4" if has_video else ".m4a"
+        codec = (["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p"] if has_video else ["-vn"])
+        codec += ["-c:a", "aac", "-b:a", "192k"]
+        seek = ["-ss", f"{start:.3f}", "-i", src, "-t", f"{dur:.3f}"]
+    else:
+        ext = src.suffix.lower() or ".mkv"
+        codec = ["-c", "copy", "-avoid_negative_ts", "make_zero"]
+        seek = ["-ss", f"{start:.3f}", "-i", src, "-t", f"{dur:.3f}"]
+    dest = dest_dir / f"clip{ext}"
+    tmp = dest.with_name("clip.partial" + ext)
+    args = [t.ffmpeg, "-hide_banner", "-nostdin", "-y", *seek, "-map", "0:v:0?", "-map", "0:a?", "-sn", "-dn",
+            *codec, "-progress", "pipe:1", "-nostats", tmp]
+    res = run_process(args, on_stdout=_ProgressParser(dur, progress, "Recortando"), cancel=cancel)
+    if not res.ok:
+        tmp.unlink(missing_ok=True)
+        raise _fail("No se ha podido recortar el vídeo.", res, _encoder_hint(res.stderr_text()))
+    for old in dest_dir.glob("clip.*"):
+        if old != tmp and old.name != dest.name and ".partial" not in old.name:
+            old.unlink(missing_ok=True)
+    replace_with_retry(tmp, dest)
+    return dest
+
+
+# ---------------------------------------------------------------------------
+# Subtítulos incrustados (burn-in)
+# ---------------------------------------------------------------------------
+
+
 def burn_subtitles(
     t: FFmpegTools,
     settings: Settings,
@@ -227,6 +380,7 @@ def burn_subtitles(
     audio_codec: str | None,
     cancel: CancelToken | None = None,
     progress: ProgressCb | None = None,
+    fmt: str = "mp4",
 ) -> Path:
     """Incrusta los subtítulos en la imagen. Requiere recodificar el vídeo.
 
@@ -235,6 +389,7 @@ def burn_subtitles(
     con un nombre ASCII sencillo y FFmpeg se ejecuta con esa carpeta como
     directorio de trabajo, de modo que el filtro solo ve ``burn.srt``.
     """
+    spec = FORMATS[fmt if fmt in FORMATS and not FORMATS[fmt].audio_only else "mp4"]
     dest.parent.mkdir(parents=True, exist_ok=True)
     work = dest.parent / ".burn_tmp"
     work.mkdir(exist_ok=True)
@@ -242,12 +397,14 @@ def burn_subtitles(
     shutil.copyfile(srt, local_srt)
     tmp = dest.with_name(dest.stem + ".partial" + dest.suffix)
     vf = f"subtitles=burn.srt:charenc=UTF-8:force_style='{build_force_style(settings)}'"
-    audio_args = ["-c:a", "copy"] if (audio_codec or "") in MP4_AUDIO_COPY else ["-c:a", "aac", "-b:a", "192k"]
+    if spec.video_encode[1] == "libx264":
+        venc = ["-c:v", "libx264", "-preset", settings.burn_preset, "-crf", str(int(settings.burn_crf)), "-pix_fmt", "yuv420p"]
+    else:
+        venc = list(spec.video_encode)
+    aenc = ["-c:a", "copy"] if _can_copy(spec.audio_copy, audio_codec) else list(spec.audio_encode)
     args = [
         t.ffmpeg, "-hide_banner", "-nostdin", "-y", "-i", video.resolve(),
-        "-map", "0:v:0", "-map", "0:a?", "-vf", vf,
-        "-c:v", "libx264", "-preset", settings.burn_preset, "-crf", str(int(settings.burn_crf)),
-        "-pix_fmt", "yuv420p", *audio_args, "-movflags", "+faststart",
+        "-map", "0:v:0", "-map", "0:a?", "-vf", vf, *venc, *aenc, *spec.extra,
         "-progress", "pipe:1", "-nostats", tmp.resolve(),
     ]
     try:
@@ -258,16 +415,13 @@ def burn_subtitles(
         shutil.rmtree(work, ignore_errors=True)
     if not res.ok:
         tmp.unlink(missing_ok=True)
-        hint = ""
-        if "No such filter: 'subtitles'" in res.stderr_text():
-            hint = "Tu FFmpeg no incluye libass. Instala una compilación «full» de FFmpeg (p. ej. gyan.dev)."
-        raise _fail("No se ha podido generar el vídeo con subtítulos incrustados.", res, hint)
+        raise _fail("No se ha podido generar el vídeo con subtítulos incrustados.", res, _encoder_hint(res.stderr_text()))
     replace_with_retry(tmp, dest)
     return dest
 
 
 # ---------------------------------------------------------------------------
-# Subtítulos seleccionables (soft subs, sin recodificar vídeo)
+# Subtítulos seleccionables (soft subs, sin recodificar vídeo si el formato lo admite)
 # ---------------------------------------------------------------------------
 
 
@@ -291,13 +445,17 @@ def mux_soft_subtitles(
     cancel: CancelToken | None = None,
     progress: ProgressCb | None = None,
 ) -> Path:
-    """Añade pistas de subtítulos seleccionables copiando vídeo (sin pérdida).
+    """Añade pistas de subtítulos seleccionables.
 
-    - MP4: pistas ``mov_text`` (compatibles con el reproductor de Windows, VLC, etc.).
+    - MP4/MOV: pistas ``mov_text`` (reproductor de Windows, VLC, QuickTime).
     - MKV: pistas SRT; admite cualquier códec de vídeo y audio.
+    - WebM: pistas WebVTT (requiere vídeo VP8/VP9/AV1; si no, se recodifica).
     """
     if not tracks:
         raise ExportError("No hay subtítulos para añadir al vídeo.")
+    spec = FORMATS.get(container) or FORMATS["mp4"]
+    if spec.audio_only or not spec.subtitle_codec:
+        raise ExportError(f"El formato {container.upper()} no admite pistas de subtítulos.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.stem + ".partial" + dest.suffix)
     args: list = [t.ffmpeg, "-hide_banner", "-nostdin", "-y", "-i", video]
@@ -306,13 +464,8 @@ def mux_soft_subtitles(
     args += ["-map", "0:v?", "-map", "0:a?"]
     for i in range(len(tracks)):
         args += ["-map", f"{i + 1}:0"]
-    if container == "mp4":
-        vcodec_ok = (video_codec or "h264") in MP4_VIDEO_COPY
-        args += ["-c:v", "copy" if vcodec_ok else "libx264"]
-        args += ["-c:a", "copy"] if (audio_codec or "") in MP4_AUDIO_COPY else ["-c:a", "aac", "-b:a", "192k"]
-        args += ["-c:s", "mov_text", "-movflags", "+faststart"]
-    else:
-        args += ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"]
+    cargs, _ = codec_args(container, video_codec, audio_codec)
+    args += [*cargs, "-c:s", spec.subtitle_codec, *spec.extra]
     for i, tr in enumerate(tracks):
         args += [
             f"-metadata:s:s:{i}", f"language={languages.iso639_2(tr.language)}",
@@ -323,9 +476,9 @@ def mux_soft_subtitles(
     res = run_process(args, on_stdout=_ProgressParser(duration, progress, "Añadiendo pistas de subtítulos"), cancel=cancel)
     if not res.ok:
         tmp.unlink(missing_ok=True)
-        hint = ""
-        if container == "mp4" and ("codec not currently supported in container" in res.stderr_text()):
-            hint = "El contenedor MP4 no admite alguno de los códecs. Elige MKV en las opciones del trabajo."
+        hint = _encoder_hint(res.stderr_text())
+        if not hint and "codec not currently supported in container" in res.stderr_text():
+            hint = "Este contenedor no admite alguno de los códecs. Elige MKV en las opciones del trabajo."
         raise _fail("No se ha podido crear el vídeo con subtítulos seleccionables.", res, hint)
     replace_with_retry(tmp, dest)
     return dest

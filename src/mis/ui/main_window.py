@@ -71,6 +71,7 @@ class MainWindow(QMainWindow):
         self.view.show_new_job.connect(lambda: self.new_job())
         self.view.options_requested.connect(self.edit_job_options)
         self.view.redo_requested.connect(self.redo_stage)
+        self.view.trim_requested.connect(self.apply_trim)
         self.view.editor.set_settings(self.settings)
         split.addWidget(self.view)
         split.setStretchFactor(1, 1)
@@ -237,7 +238,8 @@ class MainWindow(QMainWindow):
         elif status == JobStatus.ERROR.value:
             detail = (job.error or {}).get("message", "")
         elif status == JobStatus.COMPLETED.value:
-            detail = f"{len(job.outputs)} archivos"
+            n = len(job.outputs)
+            detail = f"{n} archivo{'s' if n != 1 else ''}"
         else:
             kind = {"url": "Enlace", "file": "Archivo", "subtitles": "Subtítulos"}.get(job.source_kind, "")
             detail = kind
@@ -309,6 +311,24 @@ class MainWindow(QMainWindow):
             return
         job = self.store.load(job_id)
         job.options = dlg.result_options
+        job.save()
+        self.queue.enqueue(job_id)
+
+    def apply_trim(self, job_id: str, start, end) -> None:
+        if self.queue.is_active(job_id):
+            return
+        job = self.store.load(job_id)
+        if not job.options.media_only and job.stage(Stage.TRANSCRIBE).state == "done":
+            r = QMessageBox.question(
+                self, "Aplicar recorte",
+                "Al cambiar el tramo se volverá a transcribir y traducir solo esa parte, y los vídeos y subtítulos "
+                "se generarán a partir de ella. Las correcciones actuales no se borran: se guardan como copia (.bak).\n\n"
+                "¿Continuar?",
+            )
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        job.options.trim_start = start
+        job.options.trim_end = end
         job.save()
         self.queue.enqueue(job_id)
 

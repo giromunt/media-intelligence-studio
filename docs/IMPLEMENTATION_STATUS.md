@@ -1,12 +1,12 @@
-# Estado de implementación — v0.2
+# Estado de implementación — v0.3
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
-Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 el mismo día): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8. Sin acceso a YouTube/X, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
+Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 y v0.3 el mismo día): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8. Sin acceso a YouTube/X, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
 
 ## Resultado de la suite
 
-`python -m pytest` → **102 pruebas superadas** (≈31 s).
+`python -m pytest` → **123 pruebas superadas** (≈41 s).
 
 | Archivo | Qué cubre |
 |---|---|
@@ -17,6 +17,7 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 el mismo día): L
 | `test_ui.py` | ventana principal, diálogos, cola con dos trabajos secuenciales, edición y guardado, recuperación tras cierre |
 | `test_cli.py` | procesamiento sin interfaz |
 | `test_spelling.py` | revisión ortográfica: detección, corrección dirigida, marca con sugerencia; **diccionarios reales de LibreOffice** (es, ca) con el caso «amenándolo» |
+| `test_v03.py` | modo «solo vídeo o audio» en los 7 formatos (códecs verificados con ffprobe), copia sin recodificar, recorte exacto y rápido, recorte fuera de rango, recorte con transcripción, cambiar/quitar recorte reutilizando la descarga, descarga de solo un tramo con yt-dlp, migración de manifiestos antiguos, diálogo, marcas de entrada/salida en el editor de extremo a extremo, CLI |
 | `test_v02.py` | miniaturas, rehacer etapas, tiempos sin retraducir, editor (deshacer, reemplazar, Inicio/Fin = ahora, ±0,1 s, clic para saltar), reproductor con vídeo real, cola reanudada tras cerrar, logo, vista previa de estilo |
 | `test_windows_locks.py` | bloqueos transitorios de archivos de Windows (simulados) y garantía de que un trabajo nunca queda «en curso» tras terminar |
 
@@ -57,6 +58,21 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 el mismo día): L
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | pendiente (0.3) |
 
+## Novedades v0.3
+
+El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y formatos antes que el análisis multimodal. El trabajo empezado de análisis multimodal (capturas, visión, informe) está guardado sin terminar en la rama `wip/analisis-multimodal`; `PROJECT_SPEC.md` no se ha modificado.
+
+| Función | Estado |
+|---|---|
+| Modo «Solo vídeo o audio»: descargar/convertir sin transcribir ni subtitular | probado |
+| Formato de salida: MP4, MKV, MOV, WebM, MP3, M4A, WAV; copia sin recodificar cuando el códec cabe | probado (FFmpeg real) |
+| «Vídeo sin subtítulos» también en el modo subtítulos (junto a pistas e incrustados, combinables) | probado |
+| Recorte desde/hasta en el diálogo, exacto (recodifica) o rápido (sin recodificar) | probado |
+| Recorte visual en el editor: Entrada/Salida = ahora, tramo resaltado en la barra, Aplicar recorte | probado |
+| Descargar solo el tramo con yt-dlp (`--download-sections`) | probado con yt-dlp simulado · validar con YouTube/X reales |
+| Cambiar el recorte de un trabajo con subtítulos: retranscribe solo el tramo; las correcciones previas se apartan (.bak) | probado |
+| Varios tramos o montaje de cortes | pendiente |
+
 ## Novedades v0.2
 
 | Función | Estado |
@@ -75,6 +91,9 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 el mismo día): L
 | Ejecutable empaquetado (PyInstaller) | pendiente |
 
 ## Problemas conocidos y riesgos
+
+- **WebM** recodifica a VP9 cuando el original no lo es: es lento en CPU (del orden de tiempo real o más).
+- **Corte rápido**: el tramo empieza en el fotograma clave anterior al inicio pedido (puede adelantarse unos segundos); para precisión usar el corte exacto.
 
 - **Corregido (4 nov 2026, primera prueba en Windows):** un trabajo de X se quedaba en «Preparando audio». Causa: en Windows, reemplazar `manifest.json` mientras la interfaz lo lee falla con «Acceso denegado»; el error se producía al iniciar la etapa de audio y otra vez al guardar el fallo, con lo que el estado final no llegaba al disco. Ahora escrituras y lecturas reintentan, el estado final se guarda con reintentos y la cola marca como error cualquier trabajo que termine de forma imprevista. Pendiente de confirmar en Windows.
 

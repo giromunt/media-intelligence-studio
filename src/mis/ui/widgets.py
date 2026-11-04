@@ -21,6 +21,7 @@ STATE_STYLE = {
 
 SHORT_STAGE = {
     "acquire": "Fuente",
+    "clip": "Recorte",
     "audio": "Audio",
     "transcribe": "Transcripción",
     "translate": "Traducción",
@@ -42,10 +43,16 @@ class StageStrip(QWidget):
     def set_job(self, job: Job | None) -> None:
         self.states = []
         if job:
+            from mis.jobs.model import SUBTITLE_STAGES
+
             for st in STAGE_ORDER:
+                if job.options.media_only and st in SUBTITLE_STAGES:
+                    continue  # en «solo vídeo» no hay transcripción ni subtítulos
                 rec = job.stage(st)
                 self.states.append((st.value, rec.state, rec.message))
-        tips = [f"{STAGE_LABELS[STAGE_ORDER[i]]}: {m or s}" for i, (_k, s, m) in enumerate(self.states)]
+        from mis.jobs.model import Stage as _Stage
+
+        tips = [f"{STAGE_LABELS[_Stage(k)]}: {m or s}" for (k, s, m) in self.states]
         self.setToolTip("\n".join(tips))
         self.update()
 
@@ -62,6 +69,8 @@ class StageStrip(QWidget):
         margin = 40
         step = (w - 2 * margin) / max(1, n - 1)
         y = 16
+        if n == 1:
+            step = 0
         # línea base
         p.setPen(QPen(QColor(C["line"]), 2))
         p.drawLine(int(margin), y, int(w - margin), y)

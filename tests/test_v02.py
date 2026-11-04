@@ -204,7 +204,7 @@ def test_edit_options_dialog_keeps_source(qtbot, settings, tmp_path):
     from mis.ui.new_job_dialog import NewJobDialog
 
     job = Job("x", "Charla", "file", str(tmp_path / "a.mp4"),
-              JobOptions(source_language="ca", target_languages=["es"], video_mode="soft"))
+              JobOptions(source_language="ca", target_languages=["es"], video_outputs=["soft"]))
     dlg = NewJobDialog(settings, edit_job=job)
     qtbot.addWidget(dlg)
     assert dlg.lang.currentData() == "ca" and dlg.target_checks["es"].isChecked()

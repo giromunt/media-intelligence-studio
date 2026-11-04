@@ -40,7 +40,7 @@ def outputs(job, kind=None):
 def test_full_pipeline_local_video(sample_video, settings, fake_whisper, fake_ollama):
     store = JobStore(settings.resolved_workspace())
     opts = JobOptions(source_language="es", whisper_model="medium", target_languages=["en", "es"],
-                      formats=["txt", "srt", "vtt", "json"], video_mode="both")
+                      formats=["txt", "srt", "vtt", "json"], video_outputs=["soft", "burn"])
     job = store.create(SourceKind.FILE, str(sample_video), opts)
     rec = Recorder()
     assert Pipeline(job, settings, rec).run(), job.error
@@ -70,7 +70,7 @@ def test_full_pipeline_local_video(sample_video, settings, fake_whisper, fake_ol
 def test_rerun_reuses_completed_stages(sample_video, settings, fake_whisper, fake_ollama):
     store = JobStore(settings.resolved_workspace())
     job = store.create(SourceKind.FILE, str(sample_video),
-                       JobOptions(source_language="es", target_languages=["en"], video_mode="soft"))
+                       JobOptions(source_language="es", target_languages=["en"], video_outputs=["soft"]))
     assert Pipeline(job, settings).run()
     n_requests = len(fake_ollama.requests)
     rec = Recorder()
@@ -131,7 +131,7 @@ def test_existing_subtitles_skip_whisper(sample_video, settings, fake_ollama, tm
     store = JobStore(settings.resolved_workspace())
     settings.whisper_python = "/no/existe/python"  # demostrar que Whisper no se usa
     job = store.create(SourceKind.FILE, str(sample_video),
-                       JobOptions(target_languages=["es"], subtitle_path=str(vtt), video_mode="burn"))
+                       JobOptions(target_languages=["es"], subtitle_path=str(vtt), video_outputs=["burn"]))
     assert Pipeline(job, settings).run(), job.error
     job = store.load(job.id)
     assert job.stage(Stage.AUDIO).state == StageState.SKIPPED.value
@@ -146,7 +146,7 @@ def test_subtitle_only_job(settings, fake_ollama, tmp_path):
     store = JobStore(settings.resolved_workspace())
     assert classify_path(srt) == SourceKind.SUBTITLES
     job = store.create(SourceKind.SUBTITLES, str(srt),
-                       JobOptions(source_language="en", target_languages=["es"], video_mode="both"))
+                       JobOptions(source_language="en", target_languages=["es"], video_outputs=["soft", "burn"]))
     assert Pipeline(job, settings).run(), job.error
     job = store.load(job.id)
     assert job.stage(Stage.VIDEO).state == StageState.SKIPPED.value
@@ -159,7 +159,7 @@ def test_subtitle_only_job(settings, fake_ollama, tmp_path):
 def test_audio_only_source(settings, fake_whisper, tmp_path):
     mp3 = make_video(tmp_path / "entrevista.mp3", 4, with_video=False)
     store = JobStore(settings.resolved_workspace())
-    job = store.create(SourceKind.FILE, str(mp3), JobOptions(source_language="es", video_mode="burn"))
+    job = store.create(SourceKind.FILE, str(mp3), JobOptions(source_language="es", video_outputs=["burn"]))
     assert Pipeline(job, settings).run(), job.error
     job = store.load(job.id)
     assert job.stage(Stage.VIDEO).message == "La fuente es solo audio"
