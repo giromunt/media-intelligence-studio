@@ -1,12 +1,12 @@
-# Estado de implementación — v0.1
+# Estado de implementación — v0.2
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
-Entorno de desarrollo usado para las pruebas (4 nov 2026): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8. Sin acceso a YouTube/X, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
+Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 el mismo día): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8. Sin acceso a YouTube/X, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
 
 ## Resultado de la suite
 
-`python -m pytest` → **80 pruebas superadas** (≈19 s).
+`python -m pytest` → **102 pruebas superadas** (≈31 s).
 
 | Archivo | Qué cubre |
 |---|---|
@@ -16,6 +16,8 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026): Linux, Python 3.13, F
 | `test_pipeline.py` | trabajos de extremo a extremo, reutilización de etapas, correcciones, VTT existente, solo audio, fallos comunes, cancelar y reanudar |
 | `test_ui.py` | ventana principal, diálogos, cola con dos trabajos secuenciales, edición y guardado, recuperación tras cierre |
 | `test_cli.py` | procesamiento sin interfaz |
+| `test_spelling.py` | revisión ortográfica: detección, corrección dirigida, marca con sugerencia; **diccionarios reales de LibreOffice** (es, ca) con el caso «amenándolo» |
+| `test_v02.py` | miniaturas, rehacer etapas, tiempos sin retraducir, editor (deshacer, reemplazar, Inicio/Fin = ahora, ±0,1 s, clic para saltar), reproductor con vídeo real, cola reanudada tras cerrar, logo, vista previa de estilo |
 | `test_windows_locks.py` | bloqueos transitorios de archivos de Windows (simulados) y garantía de que un trabajo nunca queda «en curso» tras terminar |
 
 ## Criterios de aceptación del MVP (PROJECT_SPEC §8)
@@ -55,12 +57,29 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026): Linux, Python 3.13, F
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | pendiente (0.3) |
 
+## Novedades v0.2
+
+| Función | Estado |
+|---|---|
+| Revisión ortográfica de traducciones (Hunspell/LibreOffice) con corrección dirigida y sugerencias | probado (con el modelo simulado; diccionarios reales es/ca probados) · validar con `gemma3:4b` |
+| Temperatura de traducción 0,1 (migración automática de ajustes) | probado |
+| Logo e icono (ventana, barra de tareas, accesos directos) | probado en Linux · validar icono del acceso directo en Windows |
+| Miniaturas de vídeo, cabecera con póster, barra superior con marca | probado |
+| Reproductor integrado (QtMultimedia) con subtítulo superpuesto con el estilo de incrustación | probado con vídeo real (backend FFmpeg de Qt) · validar audio y reproducción en Windows |
+| Editor sincronizado: clic para saltar, seguimiento, Inicio/Fin = ahora, ±0,1 s, deshacer/rehacer, buscar y reemplazar | probado |
+| Los tiempos de las traducciones siguen a la transcripción; corregir tiempos no retraduce | probado |
+| Opciones del trabajo editables y «Rehacer» por etapa | probado |
+| Cola persistente: se reanuda sola al abrir | probado |
+| Vista previa del estilo de subtítulos en Ajustes | probado |
+| Glosarios por trabajo, estilos avanzados (posición, fuentes por idioma) | pendiente |
+| Ejecutable empaquetado (PyInstaller) | pendiente |
+
 ## Problemas conocidos y riesgos
 
 - **Corregido (4 nov 2026, primera prueba en Windows):** un trabajo de X se quedaba en «Preparando audio». Causa: en Windows, reemplazar `manifest.json` mientras la interfaz lo lee falla con «Acceso denegado»; el error se producía al iniciar la etapa de audio y otra vez al guardar el fallo, con lo que el estado final no llegaba al disco. Ahora escrituras y lecturas reintentan, el estado final se guarda con reintentos y la cola marca como error cualquier trabajo que termine de forma imprevista. Pendiente de confirmar en Windows.
 
 - **Velocidad**: Whisper `medium` en CPU tarda aproximadamente 1–3 veces la duración del audio; `faster-whisper` (int8) suele ser varias veces más rápido. Cambiable en Ajustes › Whisper.
-- **Calidad de `gemma3:4b`** para catalán: por evaluar con material real; las líneas sospechosas se marcan en la tabla.
+- **Calidad de `gemma3:4b`**: inventa palabras ocasionalmente (caso real: «amenándolo»). Desde v0.2 se detectan con diccionario y se corrigen o marcan; los errores de sentido (palabras que existen pero no corresponden) no se detectan automáticamente. Si se repiten, valorar `gemma3:12b` (más lento, ~8 GB de RAM).
 - **YouTube** cambia con frecuencia: si una descarga falla con un mensaje de «protección», ejecutar `Actualizar.bat`.
 - La versión de openai-whisper sin `clip_timestamps` (anterior a 2023-11) no puede reanudar: repetirá la transcripción desde el principio.
 - Los archivos `.bat` deben conservar finales de línea CRLF (lo garantiza `.gitattributes`).
