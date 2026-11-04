@@ -119,6 +119,7 @@ def test_jobs_survive_restart(qtbot, settings, sample_video):
     job = store.create(SourceKind.FILE, str(sample_video), JobOptions())
     job.status = JobStatus.RUNNING.value
     job.save()
+    settings.resume_queue_on_start = False
     queue = JobQueue(store, lambda: settings)
     w = MainWindow(settings, store, queue, run_diagnostics=False)
     qtbot.addWidget(w)

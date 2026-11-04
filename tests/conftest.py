@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# En Linux sin sesión de audio, el backend PipeWire de Qt falla al crear la salida
+# de audio; ALSA funciona sin dispositivo. (En Windows, Qt usa WASAPI.)
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("QT_AUDIO_BACKEND", "alsa")
 
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="FFmpeg no disponible")

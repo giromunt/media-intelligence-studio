@@ -27,6 +27,7 @@ def main() -> int:
         args = "-m mis"
     else:
         args = ""
+    icon = root / "src" / "mis" / "ui" / "assets" / "app.ico"
     desktop = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
     onedrive_desktop = Path(os.environ.get("OneDrive", "")) / "Desktop" if os.environ.get("OneDrive") else None
     if onedrive_desktop and onedrive_desktop.is_dir():
@@ -44,6 +45,7 @@ def main() -> int:
             f's.Arguments = "{args}"',
             f's.WorkingDirectory = "{root}"',
             f's.Description = "{NAME}"',
+            f's.IconLocation = "{icon},0"',
             "s.Save",
         ])
         with tempfile.NamedTemporaryFile("w", suffix=".vbs", delete=False, encoding="utf-16") as fh:

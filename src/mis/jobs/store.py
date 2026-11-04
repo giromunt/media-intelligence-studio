@@ -66,9 +66,12 @@ class JobStore:
         return jobs
 
     def recover_interrupted(self) -> list[Job]:
-        """Marca como interrumpidos los trabajos que estaban en curso al cerrar."""
+        """Marca como interrumpidos los trabajos que estaban en curso o en cola al cerrar.
+
+        Se devuelven en el orden en que se crearon, para reanudar la cola tal cual.
+        """
         recovered = []
-        for job in self.list():
+        for job in sorted(self.list(), key=lambda j: j.created_at):
             if job.status in (JobStatus.RUNNING.value, JobStatus.QUEUED.value):
                 job.status = JobStatus.INTERRUPTED.value
                 for rec in job.stages.values():

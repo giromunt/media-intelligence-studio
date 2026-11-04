@@ -129,13 +129,8 @@ class JobQueue(QObject):
             if self._cancel:
                 self._cancel.cancel()
             self._cond.notify_all()
-        for jid in pending:  # vuelven a «pendiente» para relanzarlos más tarde
-            try:
-                job = self.store.load(jid)
-                job.status = JobStatus.INTERRUPTED.value
-                job.save()
-            except Exception:
-                pass
+        # Los pendientes conservan el estado «En cola» para reanudarse al abrir.
+        del pending
         self._worker.wait(timeout_ms)
 
     def _mark_failed(self, job_id: str, exc: Exception) -> None:
@@ -179,6 +174,15 @@ class JobQueue(QObject):
             log.exception("Fallo no controlado en el trabajo %s", job_id)
             self._mark_failed(job_id, exc)
         finally:
+            if self._stopping:
+                # Se cerró la aplicación: el trabajo queda marcado para reanudarse.
+                try:
+                    job = self.store.load(job_id)
+                    if job.status in (JobStatus.CANCELLED.value, JobStatus.RUNNING.value):
+                        job.status = JobStatus.QUEUED.value
+                        job.save()
+                except Exception:
+                    log.exception("No se pudo marcar %s para reanudar", job_id)
             with self._cond:
                 self._current = None
                 self._cancel = None

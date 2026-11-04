@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
 
 from mis.jobs.model import STAGE_LABELS, STAGE_ORDER, Job, JobStatus, StageState
@@ -178,13 +178,88 @@ class StatusPill(QLabel):
         )
 
 
+_THUMB_CACHE: dict[tuple, QPixmap] = {}
+
+
+def job_thumbnail(job: Job, w: int, h: int, radius: float = 8) -> QPixmap:
+    """Miniatura redondeada del trabajo o, si no hay imagen, un marcador del tipo de fuente."""
+    thumb = job.work_dir / "thumb.jpg" if job.dir else None
+    stamp = thumb.stat().st_mtime_ns if thumb and thumb.exists() else 0
+    key = (job.id, stamp, w, h, job.source_kind, bool(job.source_info.get("has_video")))
+    if key in _THUMB_CACHE:
+        return _THUMB_CACHE[key]
+    ratio = 2
+    pm = QPixmap(w * ratio, h * ratio)
+    pm.setDevicePixelRatio(ratio)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    rect = QRectF(0, 0, w, h)
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, radius, radius)
+    p.setClipPath(clip)
+    src = QPixmap(str(thumb)) if stamp else QPixmap()
+    if not src.isNull():
+        scaled = src.scaled(int(w * ratio), int(h * ratio), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                            Qt.TransformationMode.SmoothTransformation)
+        scaled.setDevicePixelRatio(ratio)
+        sx = (scaled.width() / ratio - w) / 2
+        sy = (scaled.height() / ratio - h) / 2
+        p.drawPixmap(QPointF(-sx, -sy), scaled)
+    else:
+        g = QLinearGradient(0, 0, w, h)
+        g.setColorAt(0, QColor("#2B5C88"))
+        g.setColorAt(1, QColor(C["tile"]))
+        p.fillRect(rect, g)
+        p.setPen(Qt.PenStyle.NoPen)
+        cx, cy = w / 2, h / 2
+        unit = min(w, h) / 6
+        if job.source_kind == "subtitles":
+            p.setBrush(QColor(C["signal"]))
+            p.drawRoundedRect(QRectF(cx - 2.2 * unit, cy - 0.8 * unit, 4.4 * unit, 0.8 * unit), 0.4 * unit, 0.4 * unit)
+            p.setBrush(QColor(255, 255, 255, 110))
+            p.drawRoundedRect(QRectF(cx - 1.4 * unit, cy + 0.4 * unit, 2.8 * unit, 0.7 * unit), 0.35 * unit, 0.35 * unit)
+        elif job.source_info and not job.source_info.get("has_video"):
+            p.setBrush(QColor(255, 255, 255, 220))
+            heights = [0.8, 1.8, 2.8, 1.6, 2.4, 1.0, 1.9]
+            bw = 0.42 * unit
+            x0 = cx - (len(heights) * bw * 1.6) / 2
+            for i, hh in enumerate(heights):
+                p.drawRoundedRect(QRectF(x0 + i * bw * 1.6, cy - hh * unit / 2, bw, hh * unit), bw / 2, bw / 2)
+        else:
+            p.setBrush(QColor(255, 255, 255, 230))
+            tri = QPolygonF([QPointF(cx - unit, cy - 1.3 * unit), QPointF(cx - unit, cy + 1.3 * unit),
+                             QPointF(cx + 1.4 * unit, cy)])
+            p.drawPolygon(tri)
+    p.setClipping(False)
+    p.setPen(QPen(QColor(0, 0, 0, 30), 1))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+    p.end()
+    if len(_THUMB_CACHE) > 300:
+        _THUMB_CACHE.clear()
+    _THUMB_CACHE[key] = pm
+    return pm
+
+
 class JobRow(QWidget):
-    """Fila de la lista de trabajos."""
+    """Fila de la lista de trabajos: miniatura, título, estado y progreso."""
+
+    THUMB_W, THUMB_H = 76, 43
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 9, 14, 9)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setSpacing(11)
+        self.thumb = QLabel()
+        self.thumb.setFixedSize(self.THUMB_W, self.THUMB_H)
+        outer.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignTop)
+        col = QWidget()
+        outer.addWidget(col, 1)
+        lay = QVBoxLayout(col)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         self.title = QLabel()
         self.title.setStyleSheet("font-weight:600;")
@@ -212,9 +287,11 @@ class JobRow(QWidget):
 
     def _elide(self) -> None:
         fm = QFontMetrics(self.title.font())
-        self.title.setText(fm.elidedText(self._full_title, Qt.TextElideMode.ElideRight, max(60, self.width() - 30)))
+        self.title.setText(fm.elidedText(self._full_title, Qt.TextElideMode.ElideRight,
+                                         max(60, self.width() - self.THUMB_W - 40)))
 
     def update_from(self, job: Job, status_text: str, detail: str, fraction: float | None) -> None:
+        self.thumb.setPixmap(job_thumbnail(job, self.THUMB_W, self.THUMB_H, 6))
         self._full_title = job.title
         self._elide()
         self.setToolTip(job.title)

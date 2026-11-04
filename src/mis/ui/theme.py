@@ -7,8 +7,41 @@ amarillo de subtítulo (#F2C230), reservado para lo que está ocurriendo ahora
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
+
+ASSETS = Path(__file__).with_name("assets")
+
+
+def app_icon() -> QIcon:
+    icon = QIcon()
+    for name in ("app.ico", "logo-256.png", "logo-64.png"):
+        f = ASSETS / name
+        if f.exists():
+            icon.addFile(str(f))
+    return icon
+
+
+def logo_pixmap(size: int) -> QPixmap:
+    """Logo nítido a cualquier tamaño (renderizado desde el SVG)."""
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtSvg import QSvgRenderer
+
+    ratio = 2.0
+    img = QImage(int(size * ratio), int(size * ratio), QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    r = QSvgRenderer(str(ASSETS / "logo.svg"))
+    if r.isValid():
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r.render(p)
+        p.end()
+    pm = QPixmap.fromImage(img)
+    pm.setDevicePixelRatio(ratio)
+    return pm
 
 C = {
     "bg": "#E9ECF0",  # fondo de la ventana
@@ -28,6 +61,7 @@ C = {
     "error": "#A8322D",
     "error_soft": "#F6DEDC",
     "frame": "#15191F",  # fondo de la vista previa tipo pantalla
+    "tile": "#183552",  # azul del logo (barra superior)
 }
 
 UI_FONTS = ["Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"]
@@ -55,12 +89,25 @@ QWidget {{ color: {c['ink']}; font-size: 10pt; }}
 QMainWindow, QDialog {{ background: {c['bg']}; }}
 QToolTip {{ background: {c['ink']}; color: white; border: none; padding: 6px 8px; }}
 
-#TopBar {{ background: {c['surface']}; border-bottom: 1px solid {c['line']}; }}
-#AppTitle {{ font-size: 12pt; font-weight: 600; }}
+#TopBar {{ background: {c['tile']}; border-bottom: 1px solid #0E1F31; }}
+#TopBar QLabel#AppTitle {{ color: white; font-size: 12pt; font-weight: 600; }}
+#TopBar QLabel#AppSub {{ color: #9FB4C8; font-size: 9pt; }}
+#TopBar QLineEdit#UrlBar {{
+    background: rgba(255,255,255,0.10); color: white; border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 18px; padding: 7px 16px; selection-background-color: {c['signal']}; selection-color: {c['ink']};
+}}
+#TopBar QLineEdit#UrlBar:focus {{ background: rgba(255,255,255,0.16); border: 1px solid {c['signal']}; }}
+#TopBar QPushButton {{
+    background: transparent; color: #DCE6F0; border: 1px solid rgba(255,255,255,0.22); border-radius: 17px; padding: 6px 14px;
+}}
+#TopBar QPushButton:hover {{ background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.4); }}
+#TopBar QPushButton[kind="primary"] {{ background: {c['signal']}; color: {c['ink']}; border: none; font-weight: 700; }}
+#TopBar QPushButton[kind="primary"]:hover {{ background: #F6CF52; }}
 #Sidebar {{ background: {c['panel']}; border-right: 1px solid {c['line']}; }}
 #SidebarTitle {{ color: {c['muted']}; font-weight: 600; padding: 12px 14px 4px 14px; }}
 #DetailHeader {{ background: {c['surface']}; border-bottom: 1px solid {c['line']}; }}
 #JobTitle {{ font-size: 15pt; font-weight: 600; }}
+#Poster {{ border-radius: 10px; }}
 #Muted {{ color: {c['muted']}; }}
 #Faint {{ color: {c['faint']}; }}
 #SectionTitle {{ font-size: 11pt; font-weight: 600; }}
@@ -75,6 +122,7 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QComboBo
 }}
 #UrlBar {{ font-size: 10.5pt; padding: 7px 10px; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 0; border: none; }}
 
 QPushButton {{
     background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 6px;

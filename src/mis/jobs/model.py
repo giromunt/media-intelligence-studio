@@ -173,6 +173,7 @@ class Job:
     stages: dict[str, StageRecord] = field(default_factory=dict)
     outputs: list[OutputFile] = field(default_factory=list)
     engines: dict = field(default_factory=dict)
+    force_stages: list[str] = field(default_factory=list)  # etapas a rehacer en la próxima ejecución
     app_version: str = __version__
     dir: Path | None = None  # no se serializa
 
@@ -252,6 +253,7 @@ class Job:
             "stages": {k: asdict(v) for k, v in self.stages.items()},
             "outputs": [asdict(o) for o in self.outputs],
             "engines": self.engines,
+            "force_stages": self.force_stages,
             "app_version": self.app_version,
         }
 
@@ -274,6 +276,7 @@ class Job:
             stages={k: StageRecord.from_dict(v) for k, v in (d.get("stages") or {}).items()},
             outputs=[OutputFile.from_dict(o) for o in d.get("outputs", [])],
             engines=d.get("engines", {}) or {},
+            force_stages=list(d.get("force_stages", []) or []),
             app_version=d.get("app_version", __version__),
         )
         job.dir = job_dir

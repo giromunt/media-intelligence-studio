@@ -52,12 +52,13 @@ def main(argv: list[str] | None = None) -> int:
 
     from mis.core.config import load_settings
     from mis.ui.main_window import MainWindow
-    from mis.ui.theme import apply_theme
+    from mis.ui.theme import app_icon, apply_theme
 
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_ID)
     app.setApplicationVersion(__version__)
+    app.setWindowIcon(app_icon())
     apply_theme(app)
     _install_excepthook()
 

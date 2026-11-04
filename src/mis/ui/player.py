@@ -1,0 +1,281 @@
+"""Reproductor integrado con subtítulo superpuesto.
+
+Se usa QGraphicsView + QGraphicsVideoItem en lugar de QVideoWidget porque en
+Windows QVideoWidget es una ventana nativa y no admite superponer widgets
+encima. Así el subtítulo se dibuja sobre el vídeo con el mismo estilo que tendrá
+al incrustarse (ver ``ui/caption.py``).
+"""
+
+from __future__ import annotations
+
+import bisect
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, QSizeF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (
+    QGraphicsItem,
+    QGraphicsScene,
+    QGraphicsView,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QSlider,
+    QStyle,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mis.core.config import Settings
+from mis.subtitles.formats import format_clock
+from mis.ui.caption import paint_caption
+from mis.ui.theme import C, mono_font
+
+try:  # QtMultimedia puede faltar en instalaciones mínimas de Qt
+    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+    from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
+
+    HAS_MULTIMEDIA = True
+except Exception:  # pragma: no cover
+    HAS_MULTIMEDIA = False
+
+
+class Cues:
+    """Índice ordenado de subtítulos para buscar el activo en O(log n)."""
+
+    def __init__(self, items: list[tuple[float, float, str]] | None = None) -> None:
+        self.items = sorted(items or [], key=lambda c: c[0])
+        self.starts = [c[0] for c in self.items]
+
+    def index_at(self, t: float) -> int:
+        i = bisect.bisect_right(self.starts, t) - 1
+        if 0 <= i < len(self.items) and self.items[i][0] <= t < self.items[i][1]:
+            return i
+        return -1
+
+    def text_at(self, t: float) -> str:
+        i = self.index_at(t)
+        return self.items[i][2] if i >= 0 else ""
+
+
+class _Overlay(QGraphicsItem):
+    def __init__(self, player: "Player") -> None:
+        super().__init__()
+        self.player = player
+        self.rect = QRectF()
+        self.setZValue(10)
+
+    def boundingRect(self) -> QRectF:
+        return self.rect
+
+    def paint(self, p: QPainter, _opt, _w=None) -> None:
+        text = self.player.current_text()
+        if text and self.player.settings is not None:
+            paint_caption(p, self.rect, text, self.player.settings)
+
+
+class _View(QGraphicsView):
+    resized = Signal()
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.resized.emit()
+
+
+class Player(QWidget):
+    position_changed = Signal(float)  # segundos
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.settings: Settings | None = None
+        self.cues = Cues()
+        self.override_text: str | None = None
+        self._duration = 0.0
+        self._position = 0.0
+        self._seeking = False
+        self._video_size = QSizeF(16, 9)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        self.scene = QGraphicsScene(self)
+        self.scene.setBackgroundBrush(QColor(C["frame"]))
+        self.view = _View(self.scene)
+        self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view.setFrameShape(QGraphicsView.Shape.NoFrame)
+        self.view.setStyleSheet(f"background:{C['frame']}; border-radius: 8px;")
+        self.view.setMinimumSize(280, 158)
+        self.view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.view.resized.connect(self._layout)
+        lay.addWidget(self.view, 1)
+
+        self.message = QLabel("", self.view)
+        self.message.setStyleSheet("color:#8C96A3; background: transparent;")
+        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        self.play_btn = QPushButton()
+        self.play_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
+        self.play_btn.setToolTip("Reproducir / pausa (Ctrl+Espacio)")
+        self.play_btn.setFixedWidth(42)
+        self.play_btn.clicked.connect(self.toggle)
+        self.back_btn = QPushButton("−5 s")
+        self.back_btn.clicked.connect(lambda: self.seek(self._position - 5))
+        self.fwd_btn = QPushButton("+5 s")
+        self.fwd_btn.clicked.connect(lambda: self.seek(self._position + 5))
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 0)
+        self.slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
+        self.slider.sliderReleased.connect(self._slider_released)
+        self.slider.sliderMoved.connect(lambda v: self._set_time_label(v / 1000))
+        self.time = QLabel("0:00 / 0:00")
+        self.time.setFont(mono_font(9))
+        self.time.setObjectName("Muted")
+        controls.addWidget(self.play_btn)
+        controls.addWidget(self.back_btn)
+        controls.addWidget(self.fwd_btn)
+        controls.addWidget(self.slider, 1)
+        controls.addWidget(self.time)
+        lay.addLayout(controls)
+
+        self.media = None
+        self.video_item = None
+        if HAS_MULTIMEDIA:
+            self.media = QMediaPlayer(self)
+            self.audio = QAudioOutput(self)
+            self.media.setAudioOutput(self.audio)
+            self.video_item = QGraphicsVideoItem()
+            self.video_item.nativeSizeChanged.connect(self._native_size)
+            self.scene.addItem(self.video_item)
+            self.media.setVideoOutput(self.video_item)
+            self.media.positionChanged.connect(self._on_position)
+            self.media.durationChanged.connect(self._on_duration)
+            self.media.playbackStateChanged.connect(self._on_state)
+            self.media.errorOccurred.connect(self._on_error)
+            self.media.mediaStatusChanged.connect(self._on_status)
+        self.overlay = _Overlay(self)
+        self.scene.addItem(self.overlay)
+        self.set_enabled(False, "Sin vídeo")
+
+    # ------------------------------------------------------------------
+    def set_settings(self, settings: Settings) -> None:
+        self.settings = settings
+        self.overlay.update()
+
+    def set_enabled(self, enabled: bool, message: str = "") -> None:
+        for w in (self.play_btn, self.back_btn, self.fwd_btn, self.slider):
+            w.setEnabled(enabled)
+        self.message.setText(message)
+        self.message.setVisible(bool(message))
+        self._layout()
+
+    def load(self, path: Path | None) -> None:
+        self.stop()
+        self._duration = self._position = 0.0
+        self.slider.setRange(0, 0)
+        self._set_time_label(0)
+        if path is None or not Path(path).exists():
+            self.set_enabled(False, "Este trabajo no tiene vídeo que reproducir" if path is None
+                             else "No se encuentra el archivo de vídeo")
+            if self.media:
+                self.media.setSource(QUrl())
+            return
+        if not self.media:
+            self.set_enabled(False, "El reproductor no está disponible en esta instalación de Qt")
+            return
+        self.media.setSource(QUrl.fromLocalFile(str(path)))
+        self.set_enabled(True, "")
+
+    def set_cues(self, items: list[tuple[float, float, str]]) -> None:
+        self.cues = Cues(items)
+        self.overlay.update()
+
+    def current_text(self) -> str:
+        if self.override_text is not None:
+            return self.override_text
+        return self.cues.text_at(self._position)
+
+    @property
+    def position(self) -> float:
+        return self._position
+
+    def seek(self, seconds: float) -> None:
+        seconds = max(0.0, min(seconds, self._duration or seconds))
+        self._position = seconds
+        if self.media:
+            self.media.setPosition(int(seconds * 1000))
+        self._set_time_label(seconds)
+        if not self.slider.isSliderDown():
+            self.slider.setValue(int(seconds * 1000))
+        self.overlay.update()
+
+    def toggle(self) -> None:
+        if not self.media or not self.play_btn.isEnabled():
+            return
+        if self.media.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.media.pause()
+        else:
+            self.media.play()
+
+    def stop(self) -> None:
+        if self.media:
+            self.media.stop()
+
+    # ------------------------------------------------------------------
+    def _slider_released(self) -> None:
+        self._seeking = False
+        self.seek(self.slider.value() / 1000)
+
+    def _on_position(self, ms: int) -> None:
+        self._position = ms / 1000
+        if not self._seeking:
+            self.slider.setValue(ms)
+            self._set_time_label(self._position)
+        self.overlay.update()
+        self.position_changed.emit(self._position)
+
+    def _on_duration(self, ms: int) -> None:
+        self._duration = ms / 1000
+        self.slider.setRange(0, ms)
+        self._set_time_label(self._position)
+
+    def _on_state(self, state) -> None:
+        playing = state == QMediaPlayer.PlaybackState.PlayingState
+        icon = QStyle.StandardPixmap.SP_MediaPause if playing else QStyle.StandardPixmap.SP_MediaPlay
+        self.play_btn.setIcon(self.style().standardIcon(icon))
+
+    def _on_status(self, status) -> None:
+        # Mostrar el primer fotograma en cuanto se carga, sin reproducir.
+        if status == QMediaPlayer.MediaStatus.LoadedMedia and self.media.playbackState() == QMediaPlayer.PlaybackState.StoppedState:
+            self.media.pause()
+
+    def _on_error(self, _err, text: str) -> None:
+        self.set_enabled(False, f"No se puede reproducir: {text}")
+
+    def _native_size(self, size) -> None:
+        if size.width() > 0 and size.height() > 0:
+            self._video_size = QSizeF(size)
+        self._layout()
+
+    def _set_time_label(self, t: float) -> None:
+        self.time.setText(f"{format_clock(t)} / {format_clock(self._duration)}")
+
+    def _layout(self) -> None:
+        vw, vh = self.view.viewport().width(), self.view.viewport().height()
+        self.scene.setSceneRect(0, 0, vw, vh)
+        ar = self._video_size.width() / max(1.0, self._video_size.height())
+        w, h = vw, vw / ar
+        if h > vh:
+            h, w = vh, vh * ar
+        frame = QRectF((vw - w) / 2, (vh - h) / 2, w, h)
+        if self.video_item is not None:
+            self.video_item.setPos(frame.topLeft())
+            self.video_item.setSize(frame.size())
+        self.overlay.prepareGeometryChange()
+        self.overlay.rect = frame
+        self.overlay.update()
+        self.message.setGeometry(0, 0, vw, vh)

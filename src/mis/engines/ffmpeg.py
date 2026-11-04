@@ -136,6 +136,28 @@ def _fail(what: str, res, hint: str = "") -> ExportError:
 
 
 # ---------------------------------------------------------------------------
+# Miniatura
+# ---------------------------------------------------------------------------
+
+
+def extract_thumbnail(t: FFmpegTools, media: Path, dest: Path, duration: float, width: int = 480) -> Path | None:
+    """Fotograma representativo (15 % del vídeo, máx. 30 s) para la interfaz. No es crítico."""
+    at = max(0.0, min(duration * 0.15, 30.0)) if duration else 1.0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + ".partial" + dest.suffix)
+    res = run_quick(
+        [t.ffmpeg, "-hide_banner", "-nostdin", "-y", "-ss", f"{at:.2f}", "-i", media, "-frames:v", "1",
+         "-vf", f"scale={width}:-2", "-q:v", "3", tmp],
+        timeout=60,
+    )
+    if not res.ok or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        return None
+    replace_with_retry(tmp, dest)
+    return dest
+
+
+# ---------------------------------------------------------------------------
 # Audio para Whisper
 # ---------------------------------------------------------------------------
 
