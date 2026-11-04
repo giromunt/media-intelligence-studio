@@ -1,0 +1,133 @@
+"""Localización de herramientas externas.
+
+Orden de búsqueda para cada herramienta:
+1. Ruta indicada en Ajustes.
+2. PATH del sistema.
+3. Búsqueda acotada (solo lectura) en la carpeta raíz de herramientas, por
+   defecto la carpeta padre de la aplicación (``D:\\Whisper``).
+"""
+
+from __future__ import annotations
+
+import functools
+import importlib.util
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from mis.core.config import Settings
+from mis.core.process import IS_WINDOWS
+
+EXE = ".exe" if IS_WINDOWS else ""
+_SKIP_DIRS = {".git", "node_modules", "__pycache__", "site-packages", "Lib", "lib", "workspace", "jobs"}
+
+
+def _exists(p: str | Path | None) -> Path | None:
+    if not p:
+        return None
+    path = Path(p)
+    return path if path.is_file() else None
+
+
+@functools.lru_cache(maxsize=32)
+def _search(root: str, filename: str, max_depth: int = 4) -> str | None:
+    base = Path(root)
+    if not base.is_dir():
+        return None
+    base_depth = len(base.parts)
+    try:
+        for dirpath, dirnames, filenames in os.walk(base):
+            depth = len(Path(dirpath).parts) - base_depth
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")] if depth < max_depth else []
+            if filename in filenames:
+                return str(Path(dirpath) / filename)
+    except OSError:
+        return None
+    return None
+
+
+def clear_cache() -> None:
+    _search.cache_clear()
+
+
+def find_ffmpeg(settings: Settings) -> Path | None:
+    return (
+        _exists(settings.ffmpeg_path)
+        or _exists(shutil.which("ffmpeg"))
+        or _exists(_search(str(settings.search_root()), "ffmpeg" + EXE))
+    )
+
+
+def find_ffprobe(settings: Settings) -> Path | None:
+    found = _exists(settings.ffprobe_path)
+    if found:
+        return found
+    ff = find_ffmpeg(settings)
+    if ff:
+        sibling = ff.with_name("ffprobe" + EXE)
+        if sibling.is_file():
+            return sibling
+    return _exists(shutil.which("ffprobe")) or _exists(_search(str(settings.search_root()), "ffprobe" + EXE))
+
+
+def console_python() -> str:
+    """Intérprete de la app, preferiendo python.exe a pythonw.exe para subprocesos."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        alt = exe.with_name("python.exe")
+        if alt.exists():
+            return str(alt)
+    return str(exe)
+
+
+def ytdlp_command(settings: Settings) -> list[str] | None:
+    if settings.ytdlp_path and Path(settings.ytdlp_path).is_file():
+        return [settings.ytdlp_path]
+    if importlib.util.find_spec("yt_dlp") is not None:
+        return [console_python(), "-m", "yt_dlp"]
+    found = shutil.which("yt-dlp")
+    return [found] if found else None
+
+
+def find_deno() -> Path | None:
+    try:
+        import deno  # type: ignore
+
+        p = Path(deno.find_deno_bin())
+        if p.is_file():
+            return p
+    except Exception:
+        pass
+    return _exists(shutil.which("deno"))
+
+
+def _venv_python(venv: Path) -> Path:
+    return venv / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
+
+
+def whisper_python_candidates(settings: Settings) -> list[Path]:
+    cands: list[Path] = []
+    if settings.whisper_python:
+        cands.append(Path(settings.whisper_python))
+    root = settings.search_root()
+    for name in (".venv", "venv", "env"):
+        cands.append(_venv_python(root / name))
+    cands.append(Path(console_python()))
+    seen: list[Path] = []
+    for c in cands:
+        if c.is_file() and c not in seen:
+            seen.append(c)
+    return seen
+
+
+def whisper_python(settings: Settings) -> Path | None:
+    """Primer candidato existente. La comprobación de que Whisper está
+    instalado se hace en el diagnóstico (es lenta: importa torch)."""
+    cands = whisper_python_candidates(settings)
+    return cands[0] if cands else None
+
+
+def default_whisper_cache() -> Path:
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    return Path(xdg) / "whisper" if xdg else Path.home() / ".cache" / "whisper"

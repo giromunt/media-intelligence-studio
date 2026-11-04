@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="FFmpeg no disponible")
+
+
+@pytest.fixture(autouse=True)
+def isolated_data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("MIS_DATA_DIR", str(tmp_path / "data"))
+    yield
+
+
+@pytest.fixture
+def settings(tmp_path):
+    from mis.core.config import Settings
+
+    s = Settings()
+    s.workspace_dir = str(tmp_path / "workspace")
+    s.tools_search_root = str(tmp_path / "no-tools")
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Medios de prueba generados con FFmpeg (nombre con espacios y acentos)
+# ---------------------------------------------------------------------------
+
+
+def make_video(path: Path, seconds: float = 6.0, with_video: bool = True) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    if with_video:
+        args += ["-f", "lavfi", "-i", f"testsrc=size=320x240:rate=25:duration={seconds}"]
+    args += ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=44100:duration={seconds}"]
+    if with_video:
+        args += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+    args += ["-c:a", "aac" if path.suffix in (".mp4", ".m4a") else "libmp3lame", "-shortest", str(path)]
+    subprocess.run(args, check=True)
+    return path
+
+
+@pytest.fixture(scope="session")
+def sample_video(tmp_path_factory):
+    if not HAS_FFMPEG:
+        pytest.skip("FFmpeg no disponible")
+    d = tmp_path_factory.mktemp("media")
+    return make_video(d / "Vídeo de prueba ñ 'comillas'.mp4")
+
+
+# ---------------------------------------------------------------------------
+# Paquete «whisper» falso para ejecutar el worker real sin descargar modelos
+# ---------------------------------------------------------------------------
+
+FAKE_WHISPER = textwrap.dedent(
+    '''
+    import os, time
+    _MODELS = {"tiny": "https://example.invalid/tiny.pt", "medium": "https://example.invalid/medium.pt"}
+    __version__ = "fake"
+
+    SEGMENTS = [
+        (0.0, 2.0, "Hola a todos, bienvenidos."),
+        (2.0, 4.0, "Hoy hablamos de 3 temas."),
+        (4.0, 5.8, "Gracias por vuestra atención."),
+    ]
+
+    class _Model:
+        def transcribe(self, audio, language=None, verbose=None, clip_timestamps=None, initial_prompt=None, **kw):
+            start = float(clip_timestamps[0]) if clip_timestamps else 0.0
+            if language is None:
+                print("Detecting language using up to the first 30 seconds.")
+                print("Detected language: Spanish")
+            segs = []
+            for s, e, t in SEGMENTS:
+                if s < start:
+                    continue
+                if os.environ.get("FAKE_WHISPER_SLOW"):
+                    time.sleep(float(os.environ["FAKE_WHISPER_SLOW"]))
+                print(f"[00:{s:06.3f} --> 00:{e:06.3f}] {t}")
+                segs.append({"start": s, "end": e, "text": " " + t})
+            return {"language": language or "es", "segments": segs, "text": ""}
+
+    def load_model(name, device=None, download_root=None):
+        if os.environ.get("FAKE_WHISPER_FAIL") == "oom":
+            raise MemoryError()
+        return _Model()
+    '''
+)
+
+FAKE_TORCH = "def set_num_threads(n):\n    pass\n__version__ = 'fake'\n"
+
+
+@pytest.fixture
+def fake_whisper(tmp_path, monkeypatch, settings):
+    pkg = tmp_path / "fakepkgs"
+    (pkg / "whisper").mkdir(parents=True)
+    (pkg / "whisper" / "__init__.py").write_text(FAKE_WHISPER, encoding="utf-8")
+    (pkg / "torch").mkdir()
+    (pkg / "torch" / "__init__.py").write_text(FAKE_TORCH, encoding="utf-8")
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "medium.pt").write_bytes(b"fake")
+    (models / "tiny.pt").write_bytes(b"fake")
+    monkeypatch.setenv("PYTHONPATH", str(pkg))
+    settings.whisper_python = sys.executable
+    settings.whisper_model_dir = str(models)
+    settings.whisper_backend = "openai-whisper"
+    return models
+
+
+# ---------------------------------------------------------------------------
+# Servidor Ollama simulado en localhost
+# ---------------------------------------------------------------------------
+
+
+class FakeOllama:
+    def __init__(self) -> None:
+        self.requests: list[dict] = []
+        self.drop_first_item_times = 0  # simula respuestas con líneas de menos
+        self.models = ["gemma3:4b"]
+
+    def handle_chat(self, payload: dict) -> dict:
+        self.requests.append(payload)
+        system = payload["messages"][0]["content"]
+        target = "ES"
+        for code, name in (("CA", "Catalan"), ("EN", "English"), ("ES", "Spanish")):
+            if f"into {name}" in system:
+                target = code
+        user = json.loads(payload["messages"][1]["content"])
+        items = [{"id": it["id"], "text": f"[{target}] {it['text']}"} for it in user["items"]]
+        if self.drop_first_item_times > 0 and len(items) > 1:
+            self.drop_first_item_times -= 1
+            items = items[1:]
+        return {"message": {"role": "assistant", "content": json.dumps({"translations": items}, ensure_ascii=False)}}
+
+
+@pytest.fixture
+def fake_ollama(settings):
+    state = FakeOllama()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, obj, code=200):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/api/version":
+                self._send({"version": "0.0-fake"})
+            elif self.path == "/api/tags":
+                self._send({"models": [{"name": m} for m in state.models]})
+            else:
+                self._send({"error": "not found"}, 404)
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(n))
+            if self.path == "/api/chat":
+                if payload.get("model") not in state.models:
+                    self._send({"error": f"model '{payload.get('model')}' not found"}, 404)
+                    return
+                self._send(state.handle_chat(payload))
+            else:
+                self._send({"error": "not found"}, 404)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    settings.ollama_url = f"http://127.0.0.1:{server.server_address[1]}"
+    yield state
+    server.shutdown()
