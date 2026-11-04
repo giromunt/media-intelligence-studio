@@ -222,3 +222,43 @@ def es_dictionary():
     spelling.clear_cache()
     yield d
     spelling.clear_cache()
+
+
+# ---------------------------------------------------------------------------
+# Presentación sintética: diapositivas estáticas, una repetida, otra que se
+# construye en dos pasos y un fundido a negro.
+# ---------------------------------------------------------------------------
+
+SLIDES = [
+    # (color de fondo, cajas [(x, y, w, h, color)], segundos)
+    ("0x1E3A5F", [(40, 40, 560, 60, "white"), (40, 140, 300, 30, "0xF2C230")], 5),   # A
+    ("0xF4F4F4", [(60, 60, 200, 200, "0xC0392B"), (300, 60, 280, 40, "black")], 5),  # B
+    ("0x1E3A5F", [(40, 40, 560, 60, "white"), (40, 140, 300, 30, "0xF2C230")], 4),   # A otra vez
+    ("0xFFFFFF", [(40, 40, 560, 50, "0x2E7350")], 3),                                 # C (paso 1)
+    ("0xFFFFFF", [(40, 40, 560, 50, "0x2E7350"), (40, 120, 400, 30, "0x5E6876")], 4),  # C (completa)
+    ("black", [], 2),                                                                 # negro
+]
+
+
+def make_slideshow(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    inputs, filters = [], []
+    for i, (bg, boxes, secs) in enumerate(SLIDES):
+        inputs += ["-f", "lavfi", "-i", f"color=c={bg}:s=640x360:r=25:d={secs}"]
+        chain = f"[{i}:v]" + ("," .join(f"drawbox=x={x}:y={y}:w={w}:h={h}:color={c}:t=fill" for x, y, w, h, c in boxes) or "null")
+        filters.append(chain + f"[v{i}]")
+    total = sum(s for *_r, s in SLIDES)
+    concat = "".join(f"[v{i}]" for i in range(len(SLIDES))) + f"concat=n={len(SLIDES)}:v=1:a=0[v]"
+    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+            "-f", "lavfi", "-i", f"sine=frequency=300:sample_rate=44100:duration={total}",
+            "-filter_complex", ";".join(filters + [concat]), "-map", "[v]", "-map", f"{len(SLIDES)}:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)]
+    subprocess.run(args, check=True)
+    return path
+
+
+@pytest.fixture(scope="session")
+def slideshow(tmp_path_factory):
+    if not HAS_FFMPEG:
+        pytest.skip("FFmpeg no disponible")
+    return make_slideshow(tmp_path_factory.mktemp("slides") / "Presentación de prueba.mp4")

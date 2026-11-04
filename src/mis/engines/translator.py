@@ -84,11 +84,18 @@ class OllamaClient:
         data = self._request("/api/tags", timeout=10)
         return [m.get("name", "") for m in data.get("models", [])]
 
-    def chat_json(self, model: str, system: str, user: str, schema: dict | None, temperature: float) -> dict:
+    def show(self, model: str) -> dict:
+        return self._request("/api/show", {"model": model}, timeout=15)
+
+    def chat_json(self, model: str, system: str, user: str, schema: dict | None, temperature: float,
+                  images: list[str] | None = None) -> dict:
+        user_msg: dict = {"role": "user", "content": user}
+        if images:
+            user_msg["images"] = images  # base64
         payload = {
             "model": model,
             "stream": False,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, user_msg],
             "format": schema or "json",
             "options": {"temperature": temperature, "num_ctx": 8192},
             "keep_alive": "10m",

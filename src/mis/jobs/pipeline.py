@@ -108,7 +108,10 @@ class EngineFactory:
         return Translator(self.settings)
 
 
-class Pipeline:
+from mis.jobs.analysis_stages import AnalysisStagesMixin  # noqa: E402
+
+
+class Pipeline(AnalysisStagesMixin):
     def __init__(
         self,
         job: Job,

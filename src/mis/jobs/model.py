@@ -34,9 +34,14 @@ class Stage(str, Enum):
     TRANSLATE = "translate"
     EXPORT = "export"
     VIDEO = "video"
+    CAPTURES = "captures"
+    VISION = "vision"
+    REPORT = "report"
 
 
-STAGE_ORDER = [Stage.ACQUIRE, Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT, Stage.VIDEO]
+STAGE_ORDER = [Stage.ACQUIRE, Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT, Stage.VIDEO,
+               Stage.CAPTURES, Stage.VISION, Stage.REPORT]
+ANALYSIS_STAGES = (Stage.CAPTURES, Stage.VISION, Stage.REPORT)
 
 STAGE_LABELS = {
     Stage.ACQUIRE: "Obtención de la fuente",
@@ -45,6 +50,9 @@ STAGE_LABELS = {
     Stage.TRANSLATE: "Traducción",
     Stage.EXPORT: "Exportación de subtítulos",
     Stage.VIDEO: "Vídeo con subtítulos",
+    Stage.CAPTURES: "Detección de capturas",
+    Stage.VISION: "Análisis de imágenes",
+    Stage.REPORT: "Informe",
 }
 
 # Verbo mostrado en la cola mientras la etapa está en curso (spec 4.6).
@@ -55,6 +63,9 @@ STAGE_ACTIVITY = {
     Stage.TRANSLATE: "Traduciendo",
     Stage.EXPORT: "Exportando",
     Stage.VIDEO: "Generando vídeo",
+    Stage.CAPTURES: "Buscando capturas",
+    Stage.VISION: "Analizando imágenes",
+    Stage.REPORT: "Redactando informe",
 }
 
 
@@ -108,6 +119,12 @@ class JobOptions:
     soft_container: str = "mp4"  # mp4 | mkv
     download_quality: str = "1080"
     subtitle_path: str = ""  # VTT/SRT existente a usar en lugar de Whisper
+    # --- Análisis (v0.3) ---
+    analysis_mode: str = "none"  # none | summary | multimodal | guide
+    report_language: str = ""  # "" = castellano
+    report_formats: list[str] = field(default_factory=lambda: ["docx", "pdf"])
+    include_timestamps: bool = False
+    capture_sensitivity: float = 0.5
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -174,6 +191,7 @@ class Job:
     outputs: list[OutputFile] = field(default_factory=list)
     engines: dict = field(default_factory=dict)
     force_stages: list[str] = field(default_factory=list)  # etapas a rehacer en la próxima ejecución
+    external_request: dict = field(default_factory=dict)  # permiso de un solo uso para IA externa
     app_version: str = __version__
     dir: Path | None = None  # no se serializa
 
@@ -222,6 +240,12 @@ class Job:
     def has_video_stream(self) -> bool:
         return bool(self.source_info.get("has_video"))
 
+    def wants_captures(self) -> bool:
+        return self.options.analysis_mode in ("multimodal", "guide")
+
+    def report_language(self) -> str:
+        return self.options.report_language or "es"
+
     def original_language(self) -> str | None:
         return self.options.source_language or self.detected_language
 
@@ -254,6 +278,7 @@ class Job:
             "outputs": [asdict(o) for o in self.outputs],
             "engines": self.engines,
             "force_stages": self.force_stages,
+            "external_request": self.external_request,
             "app_version": self.app_version,
         }
 
@@ -277,6 +302,7 @@ class Job:
             outputs=[OutputFile.from_dict(o) for o in d.get("outputs", [])],
             engines=d.get("engines", {}) or {},
             force_stages=list(d.get("force_stages", []) or []),
+            external_request=dict(d.get("external_request", {}) or {}),
             app_version=d.get("app_version", __version__),
         )
         job.dir = job_dir

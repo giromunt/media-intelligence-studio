@@ -26,6 +26,9 @@ SHORT_STAGE = {
     "translate": "Traducción",
     "export": "Subtítulos",
     "video": "Vídeo",
+    "captures": "Capturas",
+    "vision": "Imágenes",
+    "report": "Informe",
 }
 
 
@@ -42,10 +45,15 @@ class StageStrip(QWidget):
     def set_job(self, job: Job | None) -> None:
         self.states = []
         if job:
+            analysis = job.options.analysis_mode != "none"
             for st in STAGE_ORDER:
+                if not analysis and st.value in ("captures", "vision", "report"):
+                    continue
                 rec = job.stage(st)
                 self.states.append((st.value, rec.state, rec.message))
-        tips = [f"{STAGE_LABELS[STAGE_ORDER[i]]}: {m or s}" for i, (_k, s, m) in enumerate(self.states)]
+        from mis.jobs.model import Stage as _S
+
+        tips = [f"{STAGE_LABELS[_S(k)]}: {m or s}" for (k, s, m) in self.states]
         self.setToolTip("\n".join(tips))
         self.update()
 

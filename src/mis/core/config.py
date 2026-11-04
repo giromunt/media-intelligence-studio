@@ -49,6 +49,16 @@ class Settings:
     translation_timeout_s: int = 300
     glossary: str = ""  # una entrada por línea: término = traducción
 
+    # --- Análisis ---
+    vision_model: str = "gemma3:4b"  # modelo de Ollama con visión
+    summary_model: str = ""  # vacío = el de traducción
+    capture_interval: float = 1.0
+
+    # --- Proveedor externo (desactivado; requiere permiso por envío) ---
+    external_enabled: bool = False
+    external_base_url: str = "https://api.openai.com/v1"
+    external_model: str = ""
+
     # --- Subtítulos ---
     max_line_chars: int = 42
     max_lines: int = 2
