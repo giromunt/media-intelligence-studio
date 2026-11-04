@@ -1,0 +1,430 @@
+"""Panel de detalle de un trabajo."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QUrl, Qt, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mis.core import languages
+from mis.engines.downloader import QUALITY_LABELS
+from mis.jobs.model import STAGE_ACTIVITY, STAGE_LABELS, STATUS_LABELS, Job, JobStatus, SourceKind, Stage
+from mis.subtitles.formats import format_clock
+from mis.ui.segment_editor import SegmentEditor
+from mis.ui.theme import C, mono_font
+from mis.ui.widgets import LivePreview, StageStrip, StatusPill
+
+
+def open_path(path: Path) -> None:
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+
+def describe_source(job: Job) -> str:
+    info = job.source_info
+    bits = []
+    if job.source_kind == SourceKind.URL.value:
+        bits.append(info.get("extractor_key") or "Enlace web")
+        if info.get("uploader"):
+            bits.append(info["uploader"])
+    elif job.source_kind == SourceKind.SUBTITLES.value:
+        bits.append("Solo subtítulos")
+    else:
+        bits.append("Archivo local")
+    if info.get("duration"):
+        bits.append(format_clock(info["duration"]))
+    if info.get("has_video"):
+        bits.append(f"{info.get('width')}×{info.get('height')}")
+    elif info.get("has_audio"):
+        bits.append("solo audio")
+    lang = job.original_language()
+    if lang:
+        bits.append(languages.name(lang))
+    return "  ·  ".join(str(b) for b in bits if b)
+
+
+class JobView(QWidget):
+    run_requested = Signal(str)
+    cancel_requested = Signal(str)
+    remove_requested = Signal(str)
+    show_new_job = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.job: Job | None = None
+        self._started_at: float | None = None
+        self._log_loaded_for: str | None = None
+
+        self.stack = QStackedWidget()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.stack)
+
+        # --- Estado vacío ------------------------------------------------------
+        empty = QWidget()
+        el = QVBoxLayout(empty)
+        el.addStretch(2)
+        t = QLabel("Añade un vídeo para empezar")
+        t.setObjectName("EmptyTitle")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        d = QLabel("Pega un enlace de YouTube o X en la barra superior, o arrastra aquí vídeos, audios o subtítulos.\n"
+                   "Todo se procesa en este ordenador.")
+        d.setObjectName("Muted")
+        d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        b = QPushButton("Nuevo trabajo")
+        b.setProperty("kind", "primary")
+        b.clicked.connect(self.show_new_job.emit)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(b)
+        row.addStretch(1)
+        el.addWidget(t)
+        el.addSpacing(6)
+        el.addWidget(d)
+        el.addSpacing(14)
+        el.addLayout(row)
+        el.addStretch(3)
+        self.stack.addWidget(empty)
+
+        # --- Detalle -------------------------------------------------------------
+        detail = QWidget()
+        dl = QVBoxLayout(detail)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("DetailHeader")
+        hl = QVBoxLayout(header)
+        hl.setContentsMargins(22, 16, 22, 10)
+        hl.setSpacing(6)
+        top = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setObjectName("JobTitle")
+        self.title.setWordWrap(True)
+        self.title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        top.addWidget(self.title, 1)
+        self.pill = StatusPill()
+        top.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignTop)
+        hl.addLayout(top)
+        self.subtitle = QLabel()
+        self.subtitle.setObjectName("Muted")
+        hl.addWidget(self.subtitle)
+
+        actions = QHBoxLayout()
+        self.run_btn = QPushButton("Procesar")
+        self.run_btn.setProperty("kind", "primary")
+        self.run_btn.clicked.connect(lambda: self.job and self.run_requested.emit(self.job.id))
+        self.cancel_btn = QPushButton("Cancelar")
+        self.cancel_btn.clicked.connect(lambda: self.job and self.cancel_requested.emit(self.job.id))
+        self.folder_btn = QPushButton("Abrir carpeta de resultados")
+        self.folder_btn.clicked.connect(lambda: self.job and open_path(self.job.outputs_dir))
+        self.remove_btn = QPushButton("Quitar de la lista")
+        self.remove_btn.setProperty("kind", "flat")
+        self.remove_btn.clicked.connect(lambda: self.job and self.remove_requested.emit(self.job.id))
+        for w in (self.run_btn, self.cancel_btn, self.folder_btn):
+            actions.addWidget(w)
+        actions.addStretch(1)
+        actions.addWidget(self.remove_btn)
+        hl.addSpacing(4)
+        hl.addLayout(actions)
+        hl.addSpacing(6)
+        self.stages = StageStrip()
+        hl.addWidget(self.stages)
+        dl.addWidget(header)
+
+        # Actividad: progreso + vista previa en directo + error
+        activity = QWidget()
+        al = QVBoxLayout(activity)
+        al.setContentsMargins(22, 14, 22, 4)
+        al.setSpacing(8)
+        prow = QHBoxLayout()
+        self.progress_text = QLabel()
+        self.progress_text.setObjectName("Muted")
+        self.elapsed = QLabel()
+        self.elapsed.setObjectName("Faint")
+        prow.addWidget(self.progress_text, 1)
+        prow.addWidget(self.elapsed)
+        al.addLayout(prow)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setRange(0, 1000)
+        al.addWidget(self.bar)
+        self.preview = LivePreview()
+        al.addWidget(self.preview)
+        self.error_box = QFrame()
+        self.error_box.setStyleSheet(
+            f"QFrame {{ background:{C['error_soft']}; border:1px solid #E5B9B5; border-radius:8px; }}"
+            "QLabel { background: transparent; border: none; }"
+        )
+        eb = QVBoxLayout(self.error_box)
+        eb.setContentsMargins(14, 10, 14, 10)
+        self.error_msg = QLabel()
+        self.error_msg.setWordWrap(True)
+        self.error_msg.setStyleSheet(f"color:{C['error']}; font-weight:600;")
+        self.error_hint = QLabel()
+        self.error_hint.setWordWrap(True)
+        self.error_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        erow = QHBoxLayout()
+        erow.addWidget(self.error_hint, 1)
+        show_log = QPushButton("Ver detalle técnico")
+        show_log.setProperty("kind", "flat")
+        show_log.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
+        erow.addWidget(show_log)
+        eb.addWidget(self.error_msg)
+        eb.addLayout(erow)
+        al.addWidget(self.error_box)
+        dl.addWidget(activity)
+
+        # Pestañas
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.editor = SegmentEditor()
+        self.editor.regenerate_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
+        self.tabs.addTab(self.editor, "Subtítulos")
+
+        files = QWidget()
+        fl = QVBoxLayout(files)
+        fl.setContentsMargins(16, 12, 16, 12)
+        self.files = QListWidget()
+        self.files.setAlternatingRowColors(True)
+        self.files.itemDoubleClicked.connect(self._open_item)
+        fl.addWidget(self.files, 1)
+        frow = QHBoxLayout()
+        fhint = QLabel("Doble clic para abrir un archivo con la aplicación predeterminada de Windows.")
+        fhint.setObjectName("Muted")
+        frow.addWidget(fhint, 1)
+        open_btn = QPushButton("Abrir")
+        open_btn.clicked.connect(lambda: self.files.currentItem() and self._open_item(self.files.currentItem()))
+        frow.addWidget(open_btn)
+        fl.addLayout(frow)
+        self.tabs.addTab(files, "Archivos")
+
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setFont(mono_font(9))
+        self.log_view.setMaximumBlockCount(5000)
+        lw = QWidget()
+        ll = QVBoxLayout(lw)
+        ll.setContentsMargins(16, 12, 16, 12)
+        ll.addWidget(self.log_view)
+        self.tabs.addTab(lw, "Registro")
+
+        self.info_form = QFormLayout()
+        self.info_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        iw = QWidget()
+        iw.setLayout(self.info_form)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(iw)
+        self.tabs.addTab(scroll, "Detalles")
+        dl.addWidget(self.tabs, 1)
+        self.stack.addWidget(detail)
+
+    # ------------------------------------------------------------------
+    def set_job(self, job: Job | None, active: bool = False) -> None:
+        changed = (self.job is None) != (job is None) or (job and self.job and job.id != self.job.id)
+        self.job = job
+        if job is None:
+            self.stack.setCurrentIndex(0)
+            return
+        self.stack.setCurrentIndex(1)
+        if changed:
+            self._started_at = None
+            self.preview.clear(self._preview_caption(job))
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(1000 if job.status == JobStatus.COMPLETED.value else 0)
+            self.progress_text.setText("")
+            self.elapsed.setText("")
+            self._load_log(job)
+            self.editor.set_job(job, force=True)
+        else:
+            if job.status != JobStatus.RUNNING.value:
+                self.editor.set_job(job)
+        self.refresh(active)
+
+    def refresh(self, active: bool = False) -> None:
+        job = self.job
+        if not job:
+            return
+        self.title.setText(job.title)
+        self.subtitle.setText(describe_source(job))
+        status = job.status
+        running = status == JobStatus.RUNNING.value
+        text = STATUS_LABELS[JobStatus(status)]
+        if running and job.current_stage:
+            text = STAGE_ACTIVITY[Stage(job.current_stage)]
+        self.pill.set_status(status, text)
+        self.stages.set_job(job)
+        self.cancel_btn.setVisible(active)
+        self.run_btn.setVisible(not active)
+        self.remove_btn.setEnabled(not active)
+        self.run_btn.setText({
+            JobStatus.PENDING.value: "Procesar",
+            JobStatus.COMPLETED.value: "Volver a procesar",
+            JobStatus.ERROR.value: "Reintentar",
+            JobStatus.CANCELLED.value: "Reanudar",
+            JobStatus.INTERRUPTED.value: "Reanudar",
+        }.get(status, "Procesar"))
+        self.run_btn.setToolTip("Las etapas ya completadas se reutilizan; solo se repite lo necesario.")
+        self.folder_btn.setEnabled(bool(job.dir and job.outputs_dir.exists()))
+        busy = active or running
+        # Barra y vista previa solo mientras hay actividad: el amarillo indica «ahora».
+        self.bar.setVisible(busy)
+        self.preview.setVisible(busy)
+        self.elapsed.setVisible(busy)
+        err = job.error or {}
+        self.error_box.setVisible(status == JobStatus.ERROR.value and bool(err))
+        if err:
+            stage = err.get("stage")
+            prefix = f"{STAGE_LABELS[Stage(stage)]}: " if stage else ""
+            self.error_msg.setText(prefix + err.get("message", ""))
+            self.error_hint.setText(err.get("hint", ""))
+        if not active and not running:
+            self.bar.setRange(0, 1000)
+            if status == JobStatus.COMPLETED.value:
+                self.bar.setValue(1000)
+                n = len(job.outputs)
+                self.progress_text.setText(f"Completado · {n} archivo{'s' if n != 1 else ''} de resultados")
+            elif status == JobStatus.QUEUED.value:
+                self.progress_text.setText("En cola, esperando a que termine el trabajo en curso")
+            elif status in (JobStatus.CANCELLED.value, JobStatus.INTERRUPTED.value):
+                self.progress_text.setText("Detenido. Al reanudar se reutilizará lo ya procesado.")
+            elif status == JobStatus.PENDING.value:
+                self.progress_text.setText("Listo para procesar")
+            elif status == JobStatus.ERROR.value:
+                self.progress_text.setText("Se detuvo por un error")
+        if status == JobStatus.QUEUED.value:
+            self.progress_text.setText("En cola, esperando a que termine el trabajo en curso")
+        self._fill_files()
+        self._fill_info()
+
+    def _preview_caption(self, job: Job) -> str:
+        if job.status == JobStatus.RUNNING.value:
+            return "Transcripción en directo"
+        return "Vista previa de la transcripción en directo"
+
+    def on_started(self) -> None:
+        self._started_at = time.monotonic()
+        self.preview.clear("Transcripción en directo")
+
+    def on_progress(self, fraction: float, text: str) -> None:
+        if fraction < 0:
+            self.bar.setRange(0, 0)
+        else:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(fraction * 1000))
+        stage_hint = ""
+        if fraction >= 0 and self.job and self.job.current_stage == "transcribe":
+            stage_hint = " · % según la posición en el audio"
+        self.progress_text.setText(text + stage_hint)
+        self._tick()
+
+    def _tick(self) -> None:
+        if self._started_at is not None:
+            secs = time.monotonic() - self._started_at
+            self.elapsed.setText(f"Tiempo transcurrido {format_clock(secs)}")
+
+    def on_segment(self, start: float, end: float, text: str) -> None:
+        self.preview.push(start, text)
+        self.editor.append_live(start, end, text)
+
+    def on_log(self, message: str) -> None:
+        self.log_view.appendPlainText(message)
+
+    def on_finished(self, ok: bool) -> None:
+        if self.job:
+            self.editor.set_job(self.job, force=not self.editor.has_unsaved())
+        self.preview.set_caption("Último fragmento transcrito" if self.preview.lines else "Vista previa de la transcripción en directo")
+
+    # ------------------------------------------------------------------
+    def _load_log(self, job: Job) -> None:
+        self.log_view.clear()
+        p = job.path("job.log") if job.dir else None
+        if p and p.exists():
+            text = p.read_text(encoding="utf-8", errors="replace")
+            self.log_view.setPlainText(text[-200_000:])
+            self.log_view.moveCursor(self.log_view.textCursor().MoveOperation.End)
+
+    def _fill_files(self) -> None:
+        job = self.job
+        self.files.clear()
+        if not job:
+            return
+        if not job.outputs:
+            item = QListWidgetItem("Todavía no hay resultados.")
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.files.addItem(item)
+            return
+        order = {"mp4": 0, "mkv": 0, "srt": 1, "vtt": 2, "txt": 3, "json": 4}
+        for o in sorted(job.outputs, key=lambda o: (order.get(o.kind, 9), o.language or "")):
+            p = job.path(o.path)
+            exists = p.exists()
+            size = f"{p.stat().st_size / 1e6:.1f} MB" if exists and p.stat().st_size > 1e6 else (
+                f"{p.stat().st_size / 1e3:.0f} KB" if exists else "no encontrado")
+            item = QListWidgetItem(f"{o.label}\n{p.name}  ·  {size}")
+            item.setData(Qt.ItemDataRole.UserRole, str(p))
+            item.setToolTip(str(p))
+            if not exists:
+                item.setForeground(Qt.GlobalColor.gray)
+            self.files.addItem(item)
+
+    def _open_item(self, item: QListWidgetItem) -> None:
+        p = item.data(Qt.ItemDataRole.UserRole)
+        if p and Path(p).exists():
+            open_path(Path(p))
+
+    def _fill_info(self) -> None:
+        job = self.job
+        form = self.info_form
+        while form.rowCount():
+            form.removeRow(0)
+        if not job:
+            return
+        o = job.options
+
+        def add(label: str, value) -> None:
+            if value in (None, "", [], {}):
+                return
+            lab = QLabel(str(value))
+            lab.setWordWrap(True)
+            lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.addRow(f"{label}:", lab)
+
+        add("Origen", job.source)
+        add("Archivo de trabajo", job.media_file())
+        add("Carpeta del trabajo", job.dir)
+        add("Creado", job.created_at.replace("T", " "))
+        add("Idioma del audio", languages.name(o.source_language) if o.source_language else "Detección automática"
+            + (f" → {languages.name(job.detected_language)}" if job.detected_language else ""))
+        add("Modelo Whisper", o.whisper_model if not o.subtitle_path and job.source_kind != "subtitles" else "No se usa")
+        add("Subtítulos importados", o.subtitle_path)
+        add("Traducir a", ", ".join(languages.name(t) for t in o.target_languages) or "Sin traducción")
+        add("Formatos", ", ".join(f.upper() for f in o.formats))
+        add("Vídeo", {"none": "No", "soft": f"Pistas seleccionables ({o.soft_container.upper()})",
+                      "burn": "Incrustados", "both": "Incrustados y pistas"}.get(o.video_mode))
+        if job.source_kind == SourceKind.URL.value:
+            add("Calidad", QUALITY_LABELS.get(o.download_quality, o.download_quality))
+        info = job.source_info
+        add("Códecs", " / ".join(str(x) for x in (info.get("video_codec"), info.get("audio_codec")) if x))
+        if job.engines:
+            add("Motores", json.dumps(job.engines, ensure_ascii=False, indent=1)[:1500])
+        add("Versión de la aplicación", job.app_version)

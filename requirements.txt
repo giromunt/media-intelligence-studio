@@ -1,0 +1,6 @@
+# Dependencias del entorno de la aplicación (.venv dentro del repositorio).
+# Whisper NO se instala aquí: por defecto se reutiliza D:\Whisper\.venv.
+PySide6>=6.6
+yt-dlp[default]>=2025.11.12
+# Runtime JavaScript que yt-dlp necesita para YouTube desde noviembre de 2025.
+deno>=2.5

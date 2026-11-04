@@ -1,0 +1,633 @@
+"""Orquestación de un trabajo: etapas independientes, reejecutables y con caché.
+
+Cada etapa calcula una *huella* (``key``) a partir de sus parámetros y de sus
+entradas. Si la etapa ya se completó con la misma huella y sus resultados
+siguen en disco, se reutiliza sin volver a ejecutarse. Así, por ejemplo,
+cambiar el estilo de los subtítulos solo repite la etapa de vídeo, y añadir un
+idioma destino solo traduce ese idioma.
+
+Este módulo no depende de Qt: la interfaz recibe los eventos mediante un
+``Reporter`` y la cola los convierte en señales.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import shutil
+import time
+import traceback
+from pathlib import Path
+from typing import Callable, Protocol
+
+from mis.core import languages
+from mis.core.cancel import CancelToken
+from mis.core.config import Settings
+from mis.core.errors import CancelledError, MISError
+from mis.engines import ffmpeg as ff
+from mis.jobs import documents as docs
+from mis.jobs.model import (
+    STAGE_LABELS,
+    STAGE_ORDER,
+    Job,
+    JobStatus,
+    OutputFile,
+    SourceKind,
+    Stage,
+    StageState,
+    now_iso,
+)
+from mis.jobs.store import output_stem
+from mis.subtitles import formats as subfmt
+from mis.subtitles.model import Segment, SubtitleDocument
+
+log = logging.getLogger(__name__)
+
+
+class Reporter(Protocol):
+    def stage(self, job: Job, stage: Stage, state: StageState, message: str = "") -> None: ...
+    def progress(self, job: Job, fraction: float | None, text: str) -> None: ...
+    def log(self, job: Job, message: str) -> None: ...
+    def segment(self, job: Job, segment: Segment) -> None: ...
+
+
+class NullReporter:
+    def stage(self, job, stage, state, message=""):
+        pass
+
+    def progress(self, job, fraction, text):
+        pass
+
+    def log(self, job, message):
+        pass
+
+    def segment(self, job, segment):
+        pass
+
+
+def fingerprint(*parts) -> str:
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def file_identity(p: Path) -> list:
+    st = p.stat()
+    return [str(p.resolve()), st.st_size, st.st_mtime_ns]
+
+
+def file_sha(p: Path) -> str:
+    h = hashlib.sha1()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()[:16]
+
+
+class EngineFactory:
+    """Crea los motores. Se sustituye en las pruebas por dobles controlados."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    def ffmpeg(self) -> ff.FFmpegTools:
+        return ff.FFmpegTools.from_settings(self.settings)
+
+    def downloader(self):
+        from mis.engines.downloader import Downloader
+
+        return Downloader(self.settings)
+
+    def transcriber(self):
+        from mis.engines.transcriber import Transcriber
+
+        return Transcriber(self.settings)
+
+    def translator(self):
+        from mis.engines.translator import Translator
+
+        return Translator(self.settings)
+
+
+class Pipeline:
+    def __init__(
+        self,
+        job: Job,
+        settings: Settings,
+        reporter: Reporter | None = None,
+        cancel: CancelToken | None = None,
+        engines: EngineFactory | None = None,
+    ) -> None:
+        self.job = job
+        self.settings = settings
+        self.reporter = reporter or NullReporter()
+        self.cancel = cancel or CancelToken()
+        self.engines = engines or EngineFactory(settings)
+        self._ff: ff.FFmpegTools | None = None
+
+    # ------------------------------------------------------------------
+    # Utilidades
+    # ------------------------------------------------------------------
+    def log(self, message: str) -> None:
+        line = f"[{now_iso()}] {message}"
+        try:
+            with open(self.job.path("job.log"), "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
+        log.info("[%s] %s", self.job.id, message)
+        self.reporter.log(self.job, message)
+
+    def progress(self, fraction: float | None, text: str) -> None:
+        self.reporter.progress(self.job, fraction, text)
+
+    @property
+    def fft(self) -> ff.FFmpegTools:
+        if self._ff is None:
+            self._ff = self.engines.ffmpeg()
+            self.job.engines["ffmpeg"] = self._ff.version()
+        return self._ff
+
+    def _set_stage(self, stage: Stage, state: StageState, message: str = "", key: str | None = None) -> None:
+        rec = self.job.stage(stage)
+        rec.state = state.value
+        rec.message = message
+        if key is not None:
+            rec.key = key
+        if state == StageState.RUNNING:
+            rec.started_at = now_iso()
+            rec.finished_at = ""
+            self.job.current_stage = stage.value
+        elif state in (StageState.DONE, StageState.ERROR, StageState.CANCELLED, StageState.SKIPPED):
+            rec.finished_at = now_iso()
+        self.job.save()
+        self.reporter.stage(self.job, stage, state, message)
+
+    def _reusable(self, stage: Stage, key: str, outputs: list[Path]) -> bool:
+        rec = self.job.stage(stage)
+        return rec.state == StageState.DONE.value and rec.key == key and all(p.exists() for p in outputs)
+
+    # ------------------------------------------------------------------
+    # Ejecución
+    # ------------------------------------------------------------------
+    def run(self) -> bool:
+        job = self.job
+        job.status = JobStatus.RUNNING.value
+        job.error = {}
+        job.save()
+        self.log(f"Inicio del trabajo «{job.title}»")
+        current: Stage | None = None
+        try:
+            for stage in STAGE_ORDER:
+                self.cancel.raise_if_cancelled()
+                current = stage
+                getattr(self, f"stage_{stage.value}")()
+            job.status = JobStatus.COMPLETED.value
+            job.current_stage = ""
+            self._save_final()
+            self.progress(1.0, "Completado")
+            self.log("Trabajo completado.")
+            return True
+        except CancelledError:
+            if current:
+                rec = job.stage(current)
+                rec.state = StageState.CANCELLED.value
+                rec.message = "Cancelado"
+                rec.finished_at = now_iso()
+                self.reporter.stage(job, current, StageState.CANCELLED, "Cancelado")
+            job.status = JobStatus.CANCELLED.value
+            self._save_final()
+            self.log("Trabajo cancelado por el usuario.")
+            return False
+        except MISError as exc:
+            self._fail(current, exc)
+            return False
+        except Exception as exc:  # error no previsto: mensaje claro + traza en el registro
+            err = MISError(
+                "Se ha producido un error inesperado.",
+                hint="Consulta el registro del trabajo. Puedes reintentar: las etapas completadas se reutilizarán.",
+                detail="".join(traceback.format_exception(exc)),
+            )
+            self._fail(current, err)
+            return False
+
+    def _fail(self, stage: Stage | None, exc: MISError) -> None:
+        """Registra el error. Nunca debe lanzar: si no, el trabajo quedaría «en curso»."""
+        job = self.job
+        if stage:
+            rec = job.stage(stage)
+            rec.state = StageState.ERROR.value
+            rec.message = exc.message
+            rec.finished_at = now_iso()
+        job.status = JobStatus.ERROR.value
+        job.error = {**exc.to_dict(), "stage": stage.value if stage else ""}
+        self._save_final()
+        if stage:
+            try:
+                self.reporter.stage(job, stage, StageState.ERROR, exc.message)
+            except Exception:
+                log.exception("Error notificando el fallo")
+        self.log(f"ERROR: {exc.message}" + (f" — {exc.hint}" if exc.hint else ""))
+        if exc.detail:
+            self.log("Detalle técnico:\n" + exc.detail.strip()[-6000:])
+
+    def _save_final(self) -> None:
+        """Guardado del estado final con reintentos adicionales."""
+        for attempt in range(3):
+            try:
+                self.job.save()
+                return
+            except OSError:
+                log.exception("No se pudo guardar el manifiesto (intento %d)", attempt + 1)
+                time.sleep(0.5)
+
+    # ------------------------------------------------------------------
+    # 1. Obtención de la fuente
+    # ------------------------------------------------------------------
+    def stage_acquire(self) -> None:
+        job = self.job
+        kind = SourceKind(job.source_kind)
+        if kind == SourceKind.SUBTITLES:
+            self._set_stage(Stage.ACQUIRE, StageState.SKIPPED, "Solo subtítulos: no hay medio que obtener")
+            return
+        if kind == SourceKind.URL:
+            key = fingerprint("url", job.source, job.options.download_quality)
+            media = job.media_file()
+            if media and self._reusable(Stage.ACQUIRE, key, [media]):
+                self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado (ya descargado)")
+                return
+            self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Descargando", key)
+            dl = self.engines.downloader()
+            self.log(f"Descargando {job.source} (calidad: {job.options.download_quality})")
+            result = dl.download(job.source, job.source_dir, job.options.download_quality, self.cancel, self.progress)
+            job.media_path = job.rel(result.path)
+            meta = result.metadata
+            if meta.get("title"):
+                job.title = meta["title"]
+            job.source_info = {"origin": "url", "url": job.source, "downloaded_at": now_iso(), **meta}
+            job.engines["yt-dlp"] = getattr(dl, "version", "")
+            self.log(f"Descargado: {result.path.name}")
+        else:
+            src = Path(job.source)
+            if not src.is_file():
+                raise MISError(
+                    "El archivo original ya no existe en su ubicación.",
+                    hint=f"Ruta esperada: {src}. Vuelve a importarlo o restáuralo en esa carpeta.",
+                )
+            key = fingerprint("file", file_identity(src), self.settings.copy_local_sources)
+            media = job.media_file()
+            if media and self._reusable(Stage.ACQUIRE, key, [media]):
+                self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado")
+                return
+            self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Importando", key)
+            if self.settings.copy_local_sources:
+                dest = job.source_dir / src.name
+                self.progress(None, "Copiando el archivo al trabajo")
+                shutil.copy2(src, dest)
+                job.media_path = job.rel(dest)
+            else:
+                job.media_path = str(src.resolve())
+            job.source_info = {"origin": "file", "original_path": str(src.resolve()), "imported_at": now_iso()}
+        media = job.media_file()
+        assert media is not None
+        self.progress(None, "Analizando el archivo")
+        info = ff.probe(self.fft, media)
+        job.source_info.update(info)
+        if not info.get("has_audio") and not job.options.subtitle_path:
+            raise MISError("El archivo no contiene audio.", hint="Elige un vídeo o audio con sonido, o aporta un VTT/SRT.")
+        dur = subfmt.format_clock(info.get("duration", 0))
+        desc = f"{dur} · " + (f"{info.get('width')}×{info.get('height')} {info.get('video_codec')}" if info.get("has_video") else "solo audio")
+        self.log(f"Fuente: {media.name} ({desc})")
+        self._set_stage(Stage.ACQUIRE, StageState.DONE, desc)
+
+    # ------------------------------------------------------------------
+    # 2. Audio
+    # ------------------------------------------------------------------
+    def _uses_whisper(self) -> bool:
+        return self.job.source_kind != SourceKind.SUBTITLES.value and not self.job.options.subtitle_path
+
+    def stage_audio(self) -> None:
+        job = self.job
+        if not self._uses_whisper():
+            self._set_stage(Stage.AUDIO, StageState.SKIPPED, "Se usan subtítulos existentes")
+            return
+        media = job.media_file()
+        assert media is not None
+        wav = job.work_dir / "audio.wav"
+        key = fingerprint("audio", file_identity(media))
+        if self._reusable(Stage.AUDIO, key, [wav]):
+            self._set_stage(Stage.AUDIO, StageState.DONE, "Reutilizado")
+            return
+        self._set_stage(Stage.AUDIO, StageState.RUNNING, "Extrayendo audio", key)
+        ff.extract_audio(self.fft, media, wav, job.source_info.get("duration", 0), self.cancel, self.progress)
+        self._set_stage(Stage.AUDIO, StageState.DONE, f"WAV 16 kHz ({wav.stat().st_size / 1e6:.0f} MB)")
+
+    # ------------------------------------------------------------------
+    # 3. Transcripción (o importación de VTT/SRT)
+    # ------------------------------------------------------------------
+    def stage_transcribe(self) -> None:
+        job = self.job
+        out = docs.transcript_path(job)
+        if not self._uses_whisper():
+            sub = Path(job.source if job.source_kind == SourceKind.SUBTITLES.value else job.options.subtitle_path)
+            if not sub.is_file():
+                raise MISError("No se encuentra el archivo de subtítulos.", hint=str(sub))
+            key = fingerprint("import", file_sha(sub), job.options.source_language)
+            if self._reusable(Stage.TRANSCRIBE, key, [out]):
+                self._set_stage(Stage.TRANSCRIBE, StageState.DONE, "Reutilizado (subtítulos importados)")
+                self._restore_language()
+                return
+            self._set_stage(Stage.TRANSCRIBE, StageState.RUNNING, "Importando subtítulos", key)
+            try:
+                doc = subfmt.load_subtitles(sub)
+            except (ValueError, OSError) as exc:
+                raise MISError("No se ha podido leer el archivo de subtítulos.", hint="Debe ser un SRT o VTT válido.", detail=str(exc)) from exc
+            if not doc.segments:
+                raise MISError("El archivo de subtítulos no contiene ningún segmento legible.")
+            doc.language = job.options.source_language or doc.language
+            doc.meta.update({"engine": "import", "file": str(sub)})
+            doc.save_json(out)
+            job.detected_language = doc.language
+            if job.source_kind == SourceKind.SUBTITLES.value and not job.source_info:
+                job.source_info = {"origin": "subtitles", "original_path": str(sub)}
+            for seg in doc.segments:
+                self.reporter.segment(job, seg)
+            self.log(f"Importados {len(doc.segments)} segmentos de {sub.name} (sin volver a transcribir).")
+            self._set_stage(Stage.TRANSCRIBE, StageState.DONE, f"{len(doc.segments)} segmentos importados")
+            return
+
+        wav = job.work_dir / "audio.wav"
+        s = self.settings
+        key = fingerprint(
+            "whisper", file_identity(wav), job.options.whisper_model, job.options.source_language, s.whisper_backend
+        )
+        if self._reusable(Stage.TRANSCRIBE, key, [out]):
+            self._set_stage(Stage.TRANSCRIBE, StageState.DONE, "Reutilizado (ya transcrito)")
+            self._restore_language()
+            return
+        lang_txt = languages.name(job.options.source_language) if job.options.source_language else "detección automática"
+        self._set_stage(Stage.TRANSCRIBE, StageState.RUNNING, f"Whisper {job.options.whisper_model} · {lang_txt}", key)
+        from mis.engines.transcriber import TranscriptionRequest
+
+        transcriber = self.engines.transcriber()
+        partial = job.work_dir / "transcript.partial.jsonl"
+        req = TranscriptionRequest(
+            audio=wav,
+            output=job.work_dir / "transcript.whisper.json",
+            model=job.options.whisper_model,
+            language=job.options.source_language,
+            duration=job.source_info.get("duration", 0),
+            partial=partial,
+        )
+        self.log(f"Transcribiendo con Whisper ({job.options.whisper_model}, {lang_txt}).")
+        doc = transcriber.transcribe(
+            req,
+            cancel=self.cancel,
+            progress=self.progress,
+            on_segment=lambda seg: self.reporter.segment(job, seg),
+            on_log=self.log,
+        )
+        if not doc.segments:
+            raise MISError(
+                "Whisper no ha reconocido ningún texto en el audio.",
+                hint="Comprueba que el audio contiene voz y que el idioma de origen es correcto.",
+            )
+        doc.save_json(out)
+        req.output.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+        job.detected_language = doc.language
+        job.engines["whisper"] = doc.meta
+        self.log(f"Transcripción terminada: {len(doc.segments)} segmentos · idioma {languages.name(doc.language)}.")
+        self._set_stage(Stage.TRANSCRIBE, StageState.DONE, f"{len(doc.segments)} segmentos · {languages.name(doc.language)}")
+
+    def _restore_language(self) -> None:
+        if not self.job.detected_language:
+            doc = docs.load_transcript(self.job, edited=False)
+            if doc:
+                self.job.detected_language = doc.language
+
+    # ------------------------------------------------------------------
+    # 4. Traducción
+    # ------------------------------------------------------------------
+    def stage_translate(self) -> None:
+        job = self.job
+        targets = job.effective_targets()
+        if not targets:
+            self._set_stage(Stage.TRANSLATE, StageState.SKIPPED, "Sin traducción")
+            return
+        src_path = docs.effective_transcript_path(job)
+        assert src_path is not None
+        src_doc = SubtitleDocument.load_json(src_path)
+        s = self.settings
+        from mis.engines.translator import TranslationConfig, parse_glossary
+
+        glossary = parse_glossary(s.glossary)
+        rec = job.stage(Stage.TRANSLATE)
+        prev_keys: dict = dict(rec.info.get("keys", {}))
+        keys = {
+            lang: fingerprint("translate", file_sha(src_path), lang, s.ollama_model, glossary, s.translation_batch_size)
+            for lang in targets
+        }
+        todo = [lang for lang in targets if prev_keys.get(lang) != keys[lang] or not docs.translation_path(job, lang).exists()]
+        overall = fingerprint(keys)
+        if not todo:
+            rec.info["keys"] = {**prev_keys, **keys}
+            self._set_stage(Stage.TRANSLATE, StageState.DONE, "Reutilizado (" + ", ".join(languages.name(t) for t in targets) + ")", overall)
+            return
+        self._set_stage(Stage.TRANSLATE, StageState.RUNNING, "Traduciendo", overall)
+        translator = self.engines.translator()
+        translator.check_ready(s.ollama_model)
+        for n, lang in enumerate(todo, 1):
+            self.cancel.raise_if_cancelled()
+            self.log(f"Traduciendo a {languages.name(lang)} con {s.ollama_model} (local) — {len(src_doc.segments)} segmentos.")
+            cfg = TranslationConfig(
+                model=s.ollama_model,
+                source_lang=job.original_language(),
+                target_lang=lang,
+                batch_size=s.translation_batch_size,
+                context_lines=s.translation_context_lines,
+                temperature=s.translation_temperature,
+                glossary=glossary,
+            )
+
+            def prog(frac, text, n=n, lang=lang):
+                label = f"{text} · {languages.name(lang)} ({n}/{len(todo)})"
+                self.progress(frac, label)
+
+            out_doc = translator.translate(src_doc, cfg, self.cancel, prog, self.log)
+            edited = docs.translation_edited_path(job, lang)
+            if edited.exists():
+                bak = docs.archive_edits(edited)
+                self.log(f"Aviso: el texto de origen cambió; las correcciones previas de {languages.name(lang)} se han apartado en {bak.name}.")
+            out_doc.save_json(docs.translation_path(job, lang))
+            flagged = sum(1 for sg in out_doc.segments if sg.flags)
+            self.log(f"Traducción a {languages.name(lang)} lista" + (f"; {flagged} segmentos marcados para revisar." if flagged else "."))
+            prev_keys[lang] = keys[lang]
+            rec.info["keys"] = prev_keys
+            job.save()
+        job.engines["translation"] = {"engine": "ollama", "model": s.ollama_model, "url": s.ollama_url}
+        self._set_stage(Stage.TRANSLATE, StageState.DONE, ", ".join(languages.name(t) for t in targets), overall)
+
+    # ------------------------------------------------------------------
+    # 5. Exportación de subtítulos
+    # ------------------------------------------------------------------
+    def _prepared(self, doc: SubtitleDocument) -> list[Segment]:
+        s = self.settings
+        return subfmt.prepare_for_export(
+            doc.segments,
+            max_chars=s.max_line_chars,
+            max_lines=s.max_lines,
+            split_long=s.split_long_segments,
+            max_seconds=s.max_segment_seconds,
+        )
+
+    def _documents(self) -> list[tuple[str, str, SubtitleDocument]]:
+        """(etiqueta de idioma, variante, documento) para original y traducciones."""
+        job = self.job
+        out = []
+        orig = docs.load_transcript(job)
+        if orig is None:
+            raise MISError("No hay transcripción disponible para exportar.")
+        out.append((job.original_language() or "original", "original", orig))
+        for lang in job.effective_targets():
+            tdoc = docs.load_translation(job, lang)
+            if tdoc is not None:
+                out.append((lang, "translated", tdoc))
+        return out
+
+    def stage_export(self) -> None:
+        job = self.job
+        self._set_stage(Stage.EXPORT, StageState.RUNNING, "Generando archivos")
+        stem = output_stem(job)
+        job.outputs_dir.mkdir(parents=True, exist_ok=True)
+        new_outputs: list[OutputFile] = []
+        for lang, variant, doc in self._documents():
+            prepared = self._prepared(doc)
+            for kind in job.options.formats:
+                path = job.outputs_dir / f"{stem}.{lang}.{kind}"
+                try:
+                    if kind == "srt":
+                        text = subfmt.to_srt(prepared)
+                    elif kind == "vtt":
+                        text = subfmt.to_vtt(prepared)
+                    elif kind == "txt":
+                        text = subfmt.to_txt(doc.segments)
+                    elif kind == "json":
+                        text = json.dumps(doc.to_dict(), ensure_ascii=False, indent=1)
+                    else:
+                        continue
+                    # BOM en SRT/TXT para que el Bloc de notas y algunos reproductores
+                    # de Windows detecten bien los acentos.
+                    encoding = "utf-8-sig" if kind in ("srt", "txt") else "utf-8"
+                    path.write_text(text, encoding=encoding, newline="\r\n" if kind in ("srt", "txt") else "\n")
+                except OSError as exc:
+                    raise MISError(
+                        "No se pueden escribir los archivos de salida.",
+                        hint="Comprueba los permisos de la carpeta de trabajo o elige otra en Ajustes.",
+                        detail=str(exc),
+                    ) from exc
+                label = f"{kind.upper()} · {languages.name(lang) if lang != 'original' else 'Original'}"
+                new_outputs.append(OutputFile(kind, job.rel(path), None if lang == "original" else lang, variant, label))
+        job.outputs = [o for o in job.outputs if o.kind in ("mp4", "mkv")] + new_outputs
+        job.save()
+        self.log(f"Exportados {len(new_outputs)} archivos de subtítulos/texto.")
+        self._set_stage(Stage.EXPORT, StageState.DONE, f"{len(new_outputs)} archivos")
+
+    # ------------------------------------------------------------------
+    # 6. Vídeo con subtítulos
+    # ------------------------------------------------------------------
+    def stage_video(self) -> None:
+        job = self.job
+        mode = job.options.video_mode
+        if mode == "none":
+            self._set_stage(Stage.VIDEO, StageState.SKIPPED, "No solicitado")
+            return
+        if job.source_kind == SourceKind.SUBTITLES.value:
+            self._set_stage(Stage.VIDEO, StageState.SKIPPED, "No hay vídeo de origen (solo subtítulos)")
+            return
+        if not job.has_video_stream():
+            self._set_stage(Stage.VIDEO, StageState.SKIPPED, "La fuente es solo audio")
+            return
+        media = job.media_file()
+        assert media is not None
+        documents = self._documents()
+        by_lang = {lang: (variant, doc) for lang, variant, doc in documents}
+        stem = output_stem(job)
+        info = job.source_info
+        duration = float(info.get("duration") or 0)
+        s = self.settings
+
+        # SRT intermedios (se regeneran siempre; son baratos)
+        srt_files: dict[str, Path] = {}
+        for lang, (_variant, doc) in by_lang.items():
+            p = job.work_dir / f"video_{lang}.srt"
+            p.write_text(subfmt.to_srt(self._prepared(doc)), encoding="utf-8")
+            srt_files[lang] = p
+
+        targets = job.effective_targets()
+        burn_lang = job.options.burn_language or (targets[0] if targets else next(iter(by_lang)))
+        if burn_lang not in by_lang:
+            burn_lang = next(iter(by_lang))
+        style = [
+            s.burn_font, s.burn_font_size, s.burn_primary_color, s.burn_outline_color, s.burn_outline,
+            s.burn_box_background, s.burn_margin_v, s.burn_crf, s.burn_preset,
+        ]
+        planned: list[tuple[str, Path, str]] = []
+        if mode in ("burn", "both"):
+            planned.append(("burn", job.outputs_dir / f"{stem}.subtitulado-{burn_lang}.mp4",
+                            fingerprint("burn", file_identity(media), file_sha(srt_files[burn_lang]), style)))
+        if mode in ("soft", "both"):
+            ext = "mkv" if job.options.soft_container == "mkv" else "mp4"
+            planned.append(("soft", job.outputs_dir / f"{stem}.pistas.{ext}",
+                            fingerprint("soft", file_identity(media), {k: file_sha(v) for k, v in srt_files.items()}, ext)))
+        key = fingerprint([p[2] for p in planned])
+        if self._reusable(Stage.VIDEO, key, [p[1] for p in planned]):
+            self._set_stage(Stage.VIDEO, StageState.DONE, "Reutilizado")
+            self._register_videos(planned, burn_lang, by_lang)
+            return
+        self._set_stage(Stage.VIDEO, StageState.RUNNING, "Generando vídeo", key)
+        for kind, dest, _k in planned:
+            self.cancel.raise_if_cancelled()
+            if kind == "burn":
+                self.log(f"Incrustando subtítulos ({languages.name(burn_lang) if burn_lang != 'original' else 'original'}). "
+                         "Requiere recodificar la imagen (H.264, CRF {}).".format(s.burn_crf))
+                ff.burn_subtitles(self.fft, s, media, srt_files[burn_lang], dest, duration,
+                                  info.get("audio_codec"), self.cancel, self.progress)
+            else:
+                default_lang = targets[0] if targets else next(iter(by_lang))
+                order = [default_lang] + [lng for lng in by_lang if lng != default_lang]
+                tracks = [
+                    ff.SubtitleTrack(
+                        srt_files[lng],
+                        None if lng == "original" else lng,
+                        (languages.name(lng) if lng != "original" else "Original")
+                        + (" (original)" if by_lang[lng][0] == "original" and lng != "original" else ""),
+                        default=(lng == default_lang),
+                    )
+                    for lng in order
+                ]
+                self.log(f"Añadiendo {len(tracks)} pistas seleccionables sin recodificar la imagen ({dest.suffix[1:].upper()}).")
+                ff.mux_soft_subtitles(self.fft, media, tracks, dest, duration, info.get("video_codec"),
+                                      info.get("audio_codec"), dest.suffix[1:], self.cancel, self.progress)
+            self.log(f"Vídeo generado: {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
+        self._register_videos(planned, burn_lang, by_lang)
+        self._set_stage(Stage.VIDEO, StageState.DONE, ", ".join(p[1].name for p in planned))
+
+    def _register_videos(self, planned, burn_lang, by_lang) -> None:
+        job = self.job
+        vids = []
+        for kind, dest, _ in planned:
+            if kind == "burn":
+                label = "Vídeo con subtítulos incrustados · " + (languages.name(burn_lang) if burn_lang != "original" else "Original")
+                vids.append(OutputFile("mp4", job.rel(dest), None if burn_lang == "original" else burn_lang, "burned", label))
+            else:
+                label = f"Vídeo con {len(by_lang)} pistas seleccionables ({dest.suffix[1:].upper()})"
+                vids.append(OutputFile(dest.suffix[1:], job.rel(dest), None, "soft", label))
+        job.outputs = [o for o in job.outputs if o.kind not in ("mp4", "mkv")] + vids
+        job.save()
+
+
+def stage_summary(job: Job) -> list[tuple[str, str, str]]:
+    return [(STAGE_LABELS[s], job.stage(s).state, job.stage(s).message) for s in STAGE_ORDER]
+
+
+RunFn = Callable[[Job], bool]

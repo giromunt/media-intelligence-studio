@@ -218,3 +218,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Media Intelligence Studio ---
+# Datos de usuario, trabajos y ajustes locales: nunca al repositorio.
+/data/
+/workspace/
+*.wav
+*.mp4
+*.mkv
+*.mov
+*.webm
+*.mp3
+*.m4a
+*.pt
+*.partial.*
+.burn_tmp/

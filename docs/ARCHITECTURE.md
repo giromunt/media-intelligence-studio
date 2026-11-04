@@ -1,0 +1,42 @@
+# Arquitectura
+
+## Capas
+
+```
+src/mis/
+  app.py, cli.py          puntos de entrada (interfaz y línea de órdenes)
+  ui/                     PySide6: ventana, diálogos, editor de segmentos, tema
+  jobs/                   modelo de trabajo (manifiesto), almacén, documentos,
+                          pipeline por etapas (sin Qt) y cola (Qt)
+  engines/                FFmpeg, yt-dlp, Whisper (worker aislado), Ollama, diagnóstico
+  subtitles/              modelo de segmentos y formatos SRT/VTT/TXT/JSON
+  core/                   ajustes, rutas, procesos, cancelación, errores, red, idiomas
+```
+
+La interfaz solo habla con `jobs.queue.JobQueue`, que ejecuta `jobs.pipeline.Pipeline` en un hilo y reemite sus eventos como señales Qt. El pipeline no importa Qt y se prueba de forma independiente.
+
+## Flujo de un trabajo
+
+| Etapa | Entrada | Salida | Huella (reutilización) |
+|---|---|---|---|
+| Obtención | URL o archivo | `source/…` o ruta original + metadatos ffprobe/yt-dlp | URL + calidad / ruta + tamaño + fecha |
+| Audio | medio | `work/audio.wav` (16 kHz mono) | identidad del medio |
+| Transcripción | WAV o VTT/SRT | `work/transcript.json` | audio + modelo + idioma + motor / hash del VTT |
+| Traducción | transcripción efectiva | `work/translations/<idioma>.json` | hash de la transcripción + modelo + glosario, por idioma |
+| Exportación | documentos efectivos | `outputs/*.txt/srt/vtt/json` | se regenera siempre (es inmediata) |
+| Vídeo | medio + SRT | `outputs/*.subtitulado-xx.mp4`, `*.pistas.mp4/mkv` | medio + contenido de los SRT + estilo |
+
+«Efectivo» significa la versión corregida (`*.edited.json`) si existe.
+
+## Decisiones
+
+1. **Python + PySide6.** Reutiliza el ecosistema ya instalado (Whisper, FFmpeg, yt-dlp), interfaz nativa en Windows sin servidor web ni navegador incrustado, y empaquetable con PyInstaller más adelante.
+2. **Whisper en un proceso aparte** (`engines/worker/whisper_worker.py`) ejecutado con el Python de `D:\Whisper\.venv`. Evita instalar PyTorch dos veces (~1–2 GB), permite cancelar matando el proceso y aísla fallos de memoria. El worker emite eventos JSON por línea; los segmentos se escriben también en un `.partial.jsonl` para reanudar desde el último segmento (`clip_timestamps`).
+3. **El worker vive solo en su carpeta**: al ejecutarse por ruta, Python añade esa carpeta a `sys.path`; así no puede haber choques de nombres con módulos de la app (p. ej. `ffmpeg.py`).
+4. **Traducción independiente de Whisper.** Whisper solo traduce a inglés. Se usa Ollama por lotes numerados con salida JSON estructurada, contexto de líneas anteriores y validación estricta de identificadores; si el modelo devuelve otro número de líneas, se reintenta y luego se traduce línea a línea. Los tiempos se heredan del segmento original, por lo que la alineación es exacta.
+5. **Política de red local.** `core/netpolicy.py` rechaza cualquier destino de IA que no sea *loopback* y el cliente HTTP desactiva proxies. Los proveedores externos se diseñarán en 0.3 con consentimiento por envío.
+6. **Incrustación con FFmpeg sin escapar rutas.** El filtro `subtitles` interpreta `:`/`\`/`'`, incompatibles con rutas de Windows. Se copia el SRT como `burn.srt` y FFmpeg se ejecuta en esa carpeta.
+7. **Pistas seleccionables sin recodificar**: MP4 con `mov_text` (compatible con el reproductor de Windows); MKV si el códec no cabe en MP4. Solo se recodifica el audio a AAC cuando el original (p. ej. Opus de YouTube) no es reproducible en MP4.
+8. **yt-dlp en proceso aparte con Deno.** Desde noviembre de 2025 yt-dlp necesita un runtime JavaScript para YouTube; se instala el paquete `deno` de PyPI y se pasa con `--js-runtimes`. La URL va siempre tras `--`.
+9. **Archivos locales por referencia** (opción de copia en Ajustes) para no duplicar vídeos grandes; nunca se modifican.
+10. **Instalación portátil**: `.venv`, `data/` y `workspace/` dentro de la carpeta de la aplicación; nada en el registro de Windows salvo los accesos directos.
