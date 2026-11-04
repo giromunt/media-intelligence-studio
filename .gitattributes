@@ -1,0 +1,4 @@
+# Los .bat se guardan con CRLF tal cual (también en descargas ZIP)
+*.bat -text
+*.py text eol=lf
+*.md text eol=lf

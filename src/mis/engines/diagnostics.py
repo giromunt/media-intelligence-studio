@@ -94,7 +94,7 @@ def check_whisper(settings: Settings) -> list[Check]:
     for py in cands:
         args = [py, "-u", WORKER, "--probe", "--audio", "-", "--output", "-",
                 "--backend", settings.whisper_backend or "auto", "--model", settings.whisper_model,
-                "--model-dir", settings.whisper_model_dir or ""]
+                "--model-dir", tools.whisper_model_dir(settings)]
         res = run_quick(args, timeout=120)
         info = {}
         for line in res.stdout_tail:

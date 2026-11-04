@@ -83,3 +83,18 @@ def test_run_process_cancellation_kills_child():
     with pytest.raises(CancelledError):
         run_process([sys.executable, "-c", "import time; time.sleep(30)"], cancel=token)
     assert time.time() - t0 < 10
+
+
+def test_whisper_model_dir_found_in_tools_root(tmp_path, monkeypatch):
+    from mis.engines import tools
+
+    root = tmp_path / "Whisper"
+    (root / "modelos").mkdir(parents=True)
+    (root / "modelos" / "medium.pt").write_bytes(b"x")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache-vacia"))
+    monkeypatch.setattr(tools.Path, "home", lambda: tmp_path / "home")
+    tools.clear_cache()
+    s = Settings(tools_search_root=str(root))
+    assert tools.whisper_model_dir(s) == str(root / "modelos")
+    s.whisper_model_dir = "X:/elegida"
+    assert tools.whisper_model_dir(s) == "X:/elegida"

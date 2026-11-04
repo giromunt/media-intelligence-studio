@@ -83,7 +83,7 @@ class Transcriber:
             "--model", req.model,
             "--backend", s.whisper_backend or "auto",
             "--language", req.language or "auto",
-            "--model-dir", s.whisper_model_dir or "",
+            "--model-dir", tools.whisper_model_dir(s, req.model),
             "--allow-download", "1" if s.whisper_allow_download else "0",
             "--threads", str(int(s.whisper_threads or 0)),
             "--compute-type", s.faster_whisper_compute_type or "int8",

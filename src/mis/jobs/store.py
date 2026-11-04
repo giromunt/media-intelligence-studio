@@ -31,8 +31,13 @@ class JobStore:
         job_dir = self.jobs_dir / job_id
         for sub in ("source", "work", "outputs"):
             (job_dir / sub).mkdir(parents=True, exist_ok=True)
-        if not title:
+        if not title or (source_kind == SourceKind.SUBTITLES and title == Path(source).stem):
             title = Path(source).stem if source_kind != SourceKind.URL else source
+            if source_kind == SourceKind.SUBTITLES:
+                # «charla.en.srt» -> «charla» (el idioma ya figura en los nombres de salida)
+                base, _, suffix = title.rpartition(".")
+                if base and len(suffix.split("-")[0]) == 2 and suffix.split("-")[0].isalpha():
+                    title = base
         job = Job(
             id=job_id,
             title=title,

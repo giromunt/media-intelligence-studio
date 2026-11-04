@@ -131,3 +131,19 @@ def whisper_python(settings: Settings) -> Path | None:
 def default_whisper_cache() -> Path:
     xdg = os.environ.get("XDG_CACHE_HOME")
     return Path(xdg) / "whisper" if xdg else Path.home() / ".cache" / "whisper"
+
+
+def whisper_model_dir(settings: Settings, model: str | None = None) -> str:
+    """Carpeta de modelos efectiva.
+
+    Si no se ha configurado, se busca un ``<modelo>.pt`` de openai-whisper dentro
+    de la carpeta raíz de herramientas (p. ej. D:\\Whisper\\models\\medium.pt) y,
+    si no aparece, se deja vacía para que el motor use su caché por defecto.
+    """
+    if settings.whisper_model_dir:
+        return settings.whisper_model_dir
+    name = model or settings.whisper_model
+    if (default_whisper_cache() / f"{name}.pt").is_file():
+        return ""
+    found = _search(str(settings.search_root()), f"{name}.pt")
+    return str(Path(found).parent) if found else ""

@@ -117,7 +117,7 @@ _ERROR_PATTERNS: list[tuple[str, str, str]] = [
     ),
     (r"HTTP Error 429|Too Many Requests", "El sitio limita temporalmente las descargas (demasiadas peticiones).", "Espera unos minutos."),
     (
-        r"(?i)Unable to download webpage|Name or service not known|getaddrinfo failed|timed out|Connection refused",
+        r"(?i)Unable to download (webpage|API page)|Unable to connect to proxy|Network is unreachable|Name or service not known|getaddrinfo failed|timed out|Connection refused",
         "No hay conexión con el sitio web.",
         "Comprueba la conexión a Internet.",
     ),

@@ -125,6 +125,7 @@ def test_parse_progress():
         ("ERROR: [twitter] 1: No video could be found in this tweet", "ningún vídeo"),
         ("ERROR: [youtube] abc: Sign in to confirm you're not a bot", "robot"),
         ("ERROR: Unable to download webpage: <urlopen error [Errno -2] Name or service not known>", "conexión"),
+        ("ERROR: [youtube] x: Unable to download API page: ('Unable to connect to proxy')", "conexión"),
         ("ERROR: algo raro", "yt-dlp no ha podido"),
     ],
 )
