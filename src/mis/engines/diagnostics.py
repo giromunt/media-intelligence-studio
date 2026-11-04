@@ -167,6 +167,21 @@ def check_workspace(settings: Settings) -> Check:
                      hint="Elige otra carpeta en Ajustes › General.")
 
 
+def check_dictionaries(settings: Settings) -> Check:
+    from mis.engines import spelling
+
+    langs = spelling.installed_languages()
+    if not settings.spellcheck_translations:
+        return Check("dictionaries", "Revisión ortográfica", OK, message="Desactivada en Ajustes › Traducción.")
+    if not langs:
+        return Check("dictionaries", "Revisión ortográfica", WARN, message="Sin diccionarios instalados.",
+                     hint="Ejecuta Actualizar.bat (descarga unos 10 MB de diccionarios de LibreOffice).")
+    from mis.core import languages as L
+
+    return Check("dictionaries", "Revisión ortográfica", OK, message=", ".join(L.name(x) for x in langs),
+                 path=str(spelling.dictionaries_dir()))
+
+
 def privacy_check(settings: Settings) -> Check:
     local = is_local_url(settings.ollama_url)
     return Check(
@@ -187,6 +202,7 @@ def run_all(settings: Settings) -> list[Check]:
     checks += check_ytdlp(settings)
     checks += check_whisper(settings)
     checks += check_ollama(settings)
+    checks.append(check_dictionaries(settings))
     checks.append(privacy_check(settings))
     return checks
 

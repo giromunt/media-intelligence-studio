@@ -100,11 +100,25 @@ def cmd_process(args) -> int:
     return 0
 
 
+def cmd_dictionaries(_args) -> int:
+    from mis.engines import spelling
+
+    missing = [lang for lang in spelling.SOURCES if lang not in spelling.installed_languages()]
+    if not missing:
+        _safe_print("  Diccionarios ortográficos ya instalados: " + ", ".join(spelling.installed_languages()))
+        return 0
+    _safe_print("  Descargando diccionarios ortográficos de LibreOffice (github.com): " + ", ".join(missing))
+    got = spelling.download(missing)
+    _safe_print("  Instalados: " + (", ".join(got) or "ninguno"))
+    return 0 if set(got) == set(missing) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     setup_logging()
     p = argparse.ArgumentParser(prog="mis")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("diagnose", help="comprobar herramientas")
+    sub.add_parser("dictionaries", help="descargar diccionarios ortográficos")
     pr = sub.add_parser("process", help="procesar un archivo o enlace sin interfaz")
     pr.add_argument("source")
     pr.add_argument("--lang", default=None, help="idioma del audio (es, ca, en...). Por defecto: automático")
@@ -116,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--subs", default=None, help="VTT/SRT existente en lugar de Whisper")
     pr.add_argument("--quality", default=None)
     args = p.parse_args(argv)
-    return {"diagnose": cmd_diagnose, "process": cmd_process}[args.cmd](args)
+    return {"diagnose": cmd_diagnose, "process": cmd_process, "dictionaries": cmd_dictionaries}[args.cmd](args)
 
 
 if __name__ == "__main__":

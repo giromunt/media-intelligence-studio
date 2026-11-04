@@ -123,6 +123,7 @@ class Pipeline:
         self.cancel = cancel or CancelToken()
         self.engines = engines or EngineFactory(settings)
         self._ff: ff.FFmpegTools | None = None
+        self.forced: set[str] = set(job.force_stages)
 
     # ------------------------------------------------------------------
     # Utilidades
@@ -163,6 +164,8 @@ class Pipeline:
         self.reporter.stage(self.job, stage, state, message)
 
     def _reusable(self, stage: Stage, key: str, outputs: list[Path]) -> bool:
+        if stage.value in self.forced:
+            return False
         rec = self.job.stage(stage)
         return rec.state == StageState.DONE.value and rec.key == key and all(p.exists() for p in outputs)
 
@@ -175,6 +178,10 @@ class Pipeline:
         job.error = {}
         job.save()
         self.log(f"Inicio del trabajo «{job.title}»")
+        if self.forced:
+            from mis.jobs.model import STAGE_LABELS as _L
+
+            self.log("Se rehacen a petición del usuario: " + ", ".join(_L[Stage(x)] for x in sorted(self.forced)))
         current: Stage | None = None
         try:
             for stage in STAGE_ORDER:
@@ -183,6 +190,7 @@ class Pipeline:
                 getattr(self, f"stage_{stage.value}")()
             job.status = JobStatus.COMPLETED.value
             job.current_stage = ""
+            job.force_stages = []
             self._save_final()
             self.progress(1.0, "Completado")
             self.log("Trabajo completado.")
@@ -253,6 +261,7 @@ class Pipeline:
             key = fingerprint("url", job.source, job.options.download_quality)
             media = job.media_file()
             if media and self._reusable(Stage.ACQUIRE, key, [media]):
+                self._ensure_thumbnail()
                 self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado (ya descargado)")
                 return
             self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Descargando", key)
@@ -276,6 +285,7 @@ class Pipeline:
             key = fingerprint("file", file_identity(src), self.settings.copy_local_sources)
             media = job.media_file()
             if media and self._reusable(Stage.ACQUIRE, key, [media]):
+                self._ensure_thumbnail()
                 self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado")
                 return
             self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Importando", key)
@@ -297,7 +307,19 @@ class Pipeline:
         dur = subfmt.format_clock(info.get("duration", 0))
         desc = f"{dur} · " + (f"{info.get('width')}×{info.get('height')} {info.get('video_codec')}" if info.get("has_video") else "solo audio")
         self.log(f"Fuente: {media.name} ({desc})")
+        self._ensure_thumbnail()
         self._set_stage(Stage.ACQUIRE, StageState.DONE, desc)
+
+    def _ensure_thumbnail(self) -> None:
+        job = self.job
+        thumb = job.work_dir / "thumb.jpg"
+        media = job.media_file()
+        if thumb.exists() or not media or not job.has_video_stream() or not media.exists():
+            return
+        try:
+            ff.extract_thumbnail(self.fft, media, thumb, float(job.source_info.get("duration") or 0))
+        except Exception:  # la miniatura es decorativa: nunca detiene el trabajo
+            log.debug("Sin miniatura para %s", job.id, exc_info=True)
 
     # ------------------------------------------------------------------
     # 2. Audio
@@ -370,6 +392,8 @@ class Pipeline:
 
         transcriber = self.engines.transcriber()
         partial = job.work_dir / "transcript.partial.jsonl"
+        if Stage.TRANSCRIBE.value in self.forced:
+            partial.unlink(missing_ok=True)
         req = TranscriptionRequest(
             audio=wav,
             output=job.work_dir / "transcript.whisper.json",
@@ -423,11 +447,15 @@ class Pipeline:
         glossary = parse_glossary(s.glossary)
         rec = job.stage(Stage.TRANSLATE)
         prev_keys: dict = dict(rec.info.get("keys", {}))
+        # La huella depende solo del texto: corregir tiempos no obliga a retraducir.
+        src_texts = [sg.text for sg in src_doc.segments]
         keys = {
-            lang: fingerprint("translate", file_sha(src_path), lang, s.ollama_model, glossary, s.translation_batch_size)
+            lang: fingerprint("translate", src_texts, lang, s.ollama_model, glossary, s.translation_batch_size,
+                              s.spellcheck_translations)
             for lang in targets
         }
-        todo = [lang for lang in targets if prev_keys.get(lang) != keys[lang] or not docs.translation_path(job, lang).exists()]
+        todo = [lang for lang in targets if Stage.TRANSLATE.value in self.forced
+                or prev_keys.get(lang) != keys[lang] or not docs.translation_path(job, lang).exists()]
         overall = fingerprint(keys)
         if not todo:
             rec.info["keys"] = {**prev_keys, **keys}
@@ -447,6 +475,7 @@ class Pipeline:
                 context_lines=s.translation_context_lines,
                 temperature=s.translation_temperature,
                 glossary=glossary,
+                spellcheck=s.spellcheck_translations,
             )
 
             def prog(frac, text, n=n, lang=lang):
@@ -491,6 +520,10 @@ class Pipeline:
         for lang in job.effective_targets():
             tdoc = docs.load_translation(job, lang)
             if tdoc is not None:
+                if len(tdoc.segments) == len(orig.segments):
+                    # Los tiempos de la traducción siguen a la transcripción (incluidas correcciones).
+                    for t_seg, o_seg in zip(tdoc.segments, orig.segments):
+                        t_seg.start, t_seg.end = o_seg.start, o_seg.end
                 out.append((lang, "translated", tdoc))
         return out
 

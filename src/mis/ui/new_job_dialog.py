@@ -48,10 +48,12 @@ def pick_media_files(parent) -> list[str]:
 
 
 class NewJobDialog(QDialog):
-    def __init__(self, settings: Settings, sources: list[str] | None = None, parent=None) -> None:
+    def __init__(self, settings: Settings, sources: list[str] | None = None, parent=None,
+                 edit_job=None) -> None:
         super().__init__(parent)
         self.settings = settings
-        self.setWindowTitle("Nuevo trabajo")
+        self.edit_job = edit_job
+        self.setWindowTitle("Nuevo trabajo" if edit_job is None else "Opciones del trabajo")
         self.setMinimumWidth(720)
         self.result_sources: list[tuple[SourceKind, str]] = []
         self.result_options: JobOptions | None = None
@@ -203,10 +205,32 @@ class NewJobDialog(QDialog):
         btns.addWidget(self.ok_btn)
         root.addLayout(btns)
 
-        self._apply_last(settings.last_options or {})
-        for s in sources or []:
-            self._add_source(s)
+        if edit_job is not None:
+            self._setup_edit(edit_job)
+        else:
+            self._apply_last(settings.last_options or {})
+            for s in sources or []:
+                self._add_source(s)
+            self._refresh()
+
+    def _setup_edit(self, job) -> None:
+        """Modo edición: la fuente es fija; se cambian idiomas, modelo y salidas."""
+        self.url_edit.setVisible(False)
+        for w in self.findChildren(QPushButton):
+            if w.text() in ("Añadir enlace", "Elegir archivos…", "Quitar seleccionado"):
+                w.setVisible(False)
+        item = QListWidgetItem(job.title)
+        item.setToolTip(job.source)
+        item.setData(Qt.ItemDataRole.UserRole, (job.source_kind, job.source))
+        self.sources.addItem(item)
+        self.sources.setMaximumHeight(44)
+        self._apply_last(job.options.to_dict())
+        if job.options.subtitle_path:
+            self.use_subs.setChecked(True)
+            self.subs_path.setText(job.options.subtitle_path)
         self._refresh()
+        self.src_hint.setText("Al guardar se volverá a procesar: solo se repetirán las etapas afectadas por los cambios.")
+        self.ok_btn.setText("Guardar y procesar")
 
     # ------------------------------------------------------------------
     def _apply_last(self, d: dict) -> None:
@@ -297,7 +321,8 @@ class NewJobDialog(QDialog):
         else:
             self.src_hint.setText(f"Se crearán {n} trabajos con las mismas opciones; se procesarán uno detrás de otro.")
         self.ok_btn.setEnabled(n > 0)
-        self.ok_btn.setText("Añadir a la cola" if n <= 1 else f"Añadir {n} trabajos a la cola")
+        if self.edit_job is None:
+            self.ok_btn.setText("Añadir a la cola" if n <= 1 else f"Añadir {n} trabajos a la cola")
 
     def _refresh_burn_choices(self) -> None:
         current = self.burn_lang.currentData()

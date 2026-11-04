@@ -1,34 +1,49 @@
-"""Revisión y corrección básica de segmentos (original y traducción en paralelo)."""
+"""Editor de subtítulos sincronizado con el reproductor.
+
+- Clic en una fila: el vídeo salta a ese segmento.
+- Durante la reproducción se resalta el segmento que suena y el subtítulo se
+  dibuja sobre el vídeo con el estilo de incrustación.
+- Ajuste de tiempos al instante actual del vídeo y desplazamientos de ±0,1 s.
+- Deshacer/rehacer, buscar y reemplazar.
+- Las correcciones se guardan aparte (``*.edited.json``); el resultado
+  automático nunca se sobrescribe.
+"""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QSplitter,
     QStyledItemDelegate,
     QTableView,
     QVBoxLayout,
     QWidget,
-    QPlainTextEdit,
 )
 
 from mis.core import languages
+from mis.core.config import Settings
 from mis.jobs import documents as docs
 from mis.jobs.model import Job
 from mis.subtitles.formats import format_timestamp, parse_timestamp
 from mis.subtitles.model import Segment, SubtitleDocument
+from mis.ui.player import Player
 from mis.ui.theme import C, mono_font
 
 COL_START, COL_END, COL_ORIG, COL_TR, COL_FLAGS = range(5)
+ROLE_COMMITTED = Qt.ItemDataRole.UserRole + 1
+NUDGE = 0.1
 
 
 class _MultilineDelegate(QStyledItemDelegate):
@@ -52,6 +67,27 @@ class _MultilineDelegate(QStyledItemDelegate):
             super().setModelData(editor, model, index)
 
 
+def _fit(btn: QPushButton) -> None:
+    """Evita que el texto del botón se recorte cuando el panel se estrecha."""
+    btn.setMinimumWidth(btn.fontMetrics().horizontalAdvance(btn.text()) + 34)
+
+
+class _SetCell(QUndoCommand):
+    def __init__(self, editor: "SegmentEditor", row: int, col: int, old: str, new: str) -> None:
+        super().__init__(f"Editar fila {row + 1}")
+        self.editor, self.row, self.col, self.old, self.new = editor, row, col, old, new
+        self._first = True
+
+    def redo(self) -> None:
+        if self._first:  # el cambio ya está aplicado en el modelo
+            self._first = False
+            return
+        self.editor._apply(self.row, self.col, self.new)
+
+    def undo(self) -> None:
+        self.editor._apply(self.row, self.col, self.old)
+
+
 class SegmentEditor(QWidget):
     saved = Signal()
     regenerate_requested = Signal()
@@ -59,32 +95,137 @@ class SegmentEditor(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.job: Job | None = None
+        self.settings: Settings | None = None
         self.orig: SubtitleDocument | None = None
         self.trans: SubtitleDocument | None = None
         self._dirty_orig = False
         self._dirty_tr = False
         self._loading = False
+        self._current_row = -1
+        self.undo = QUndoStack(self)
+        self.undo.cleanChanged.connect(lambda _c: self._update_buttons())
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 12)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 12)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        outer.addWidget(split)
+
+        # --- Reproductor -----------------------------------------------------
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 8, 0)
+        self.player = Player()
+        self.player.position_changed.connect(self._on_position)
+        ll.addWidget(self.player, 1)
+        self._player_col = ll
+        prow = QHBoxLayout()
+        prow.addWidget(QLabel("Subtítulo en pantalla"))
+        self.show_lang = QComboBox()
+        self.show_lang.addItem("Traducción", "tr")
+        self.show_lang.addItem("Original", "orig")
+        self.show_lang.currentIndexChanged.connect(self._push_cues)
+        prow.addWidget(self.show_lang)
+        prow.addStretch(1)
+        self.follow = QCheckBox("Seguir la reproducción")
+        self.follow.setChecked(True)
+        prow.addWidget(self.follow)
+        ll.addLayout(prow)
+        hint = QLabel("El subtítulo se muestra con el estilo de incrustación configurado en Ajustes › Subtítulos.")
+        hint.setObjectName("Faint")
+        hint.setWordWrap(True)
+        ll.addWidget(hint)
+        split.addWidget(left)
+
+        # --- Tabla y herramientas -------------------------------------------
+        right = QWidget()
+        lay = QVBoxLayout(right)
+        lay.setContentsMargins(8, 0, 0, 0)
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Comparar con"))
         self.lang = QComboBox()
-        self.lang.setMinimumWidth(160)
+        self.lang.setMinimumWidth(150)
         self.lang.currentIndexChanged.connect(self._load_translation)
         bar.addWidget(self.lang)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Buscar en el texto")
+        self.search.setPlaceholderText("Buscar (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
+        self.search.setMinimumWidth(140)
         bar.addWidget(self.search, 1)
-        self.only_flagged = QCheckBox("Solo marcados para revisar")
+        self.replace_toggle = QPushButton("Reemplazar…")
+        self.replace_toggle.setCheckable(True)
+        self.replace_toggle.toggled.connect(lambda on: self.replace_bar.setVisible(on))
+        self.only_flagged = QCheckBox("Solo para revisar")
         self.only_flagged.toggled.connect(self._filter)
         bar.addWidget(self.only_flagged)
         lay.addLayout(bar)
 
+        self.replace_bar = QFrame()
+        rl = QHBoxLayout(self.replace_bar)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.replace_with = QLineEdit()
+        self.replace_with.setPlaceholderText("Reemplazar por")
+        self.replace_scope = QComboBox()
+        self.replace_scope.addItem("en la traducción", [COL_TR])
+        self.replace_scope.addItem("en el original", [COL_ORIG])
+        self.replace_scope.addItem("en ambos", [COL_ORIG, COL_TR])
+        self.case = QCheckBox("Mayúsculas exactas")
+        do_replace = QPushButton("Reemplazar todo")
+        do_replace.clicked.connect(self.replace_all)
+        rl.addWidget(QLabel("Reemplazar"))
+        rl.addWidget(self.replace_with, 1)
+        rl.addWidget(self.replace_scope)
+        rl.addWidget(self.case)
+        rl.addWidget(do_replace)
+        self.replace_bar.setVisible(False)
+        lay.addWidget(self.replace_bar)
+
+        tools = QHBoxLayout()
+        tools.setSpacing(6)
+        self.undo_btn = QPushButton("Deshacer")
+        self.undo_btn.clicked.connect(self.undo.undo)
+        self.redo_btn = QPushButton("Rehacer")
+        self.redo_btn.clicked.connect(self.undo.redo)
+        self.undo.canUndoChanged.connect(self.undo_btn.setEnabled)
+        self.undo.canRedoChanged.connect(self.redo_btn.setEnabled)
+        self.undo_btn.setEnabled(False)
+        self.redo_btn.setEnabled(False)
+        sep = QLabel("·")
+        sep.setObjectName("Faint")
+        self.set_start_btn = QPushButton("Inicio = ahora")
+        self.set_start_btn.setToolTip("Pone el inicio del segmento seleccionado en el instante actual del vídeo (Ctrl+[)")
+        self.set_start_btn.clicked.connect(lambda: self.set_time_now(COL_START))
+        self.set_end_btn = QPushButton("Fin = ahora")
+        self.set_end_btn.setToolTip("Pone el final del segmento seleccionado en el instante actual del vídeo (Ctrl+])")
+        self.set_end_btn.clicked.connect(lambda: self.set_time_now(COL_END))
+        self.earlier_btn = QPushButton("−0,1 s")
+        self.earlier_btn.setToolTip("Adelanta el segmento seleccionado")
+        self.earlier_btn.clicked.connect(lambda: self.shift_selected(-NUDGE))
+        self.later_btn = QPushButton("+0,1 s")
+        self.later_btn.setToolTip("Retrasa el segmento seleccionado")
+        self.later_btn.clicked.connect(lambda: self.shift_selected(NUDGE))
+        for w in (self.undo_btn, self.redo_btn):
+            _fit(w)
+            tools.addWidget(w)
+        sep.setVisible(False)
+        timing = QHBoxLayout()
+        timing.setSpacing(6)
+        tl = QLabel("Segmento")
+        tl.setObjectName("Muted")
+        timing.addWidget(tl)
+        for w in (self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn):
+            _fit(w)
+            timing.addWidget(w)
+        timing.addStretch(1)
+        self._player_col.insertLayout(1, timing)
+        _fit(self.replace_toggle)
+        tools.addStretch(1)
+        tools.addWidget(self.replace_toggle)
+        lay.addLayout(tools)
+
         self.model = QStandardItemModel(0, 5)
-        self.model.setHorizontalHeaderLabels(["Inicio", "Fin", "Original", "Traducción", "Avisos"])
+        self.model.setHorizontalHeaderLabels(["Inicio", "Fin", "Original", "Traducción", "Revisar"])
         self.model.itemChanged.connect(self._changed)
         self.table = QTableView()
         self.table.setModel(self.model)
@@ -93,16 +234,20 @@ class SegmentEditor(QWidget):
         self.table.setWordWrap(True)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed
             | QAbstractItemView.EditTrigger.AnyKeyPressed
         )
+        self.table.clicked.connect(self._row_clicked)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(COL_START, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(COL_END, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(COL_ORIG, QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(COL_TR, QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(COL_FLAGS, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(COL_FLAGS, QHeaderView.ResizeMode.Interactive)
+        hh.setStretchLastSection(False)
+        self.table.setColumnWidth(COL_FLAGS, 100)
         lay.addWidget(self.table, 1)
 
         foot = QHBoxLayout()
@@ -123,9 +268,31 @@ class SegmentEditor(QWidget):
         foot.addWidget(self.save_btn)
         foot.addWidget(self.regen_btn)
         lay.addLayout(foot)
+        split.addWidget(right)
+        split.setSizes([430, 790])
+        split.setStretchFactor(1, 1)
+
+        for keys, fn in (
+            (QKeySequence.StandardKey.Undo, self.undo.undo),
+            (QKeySequence.StandardKey.Redo, self.undo.redo),
+            (QKeySequence.StandardKey.Find, lambda: self.search.setFocus()),
+            (QKeySequence.StandardKey.Save, self.save),
+            (QKeySequence("Ctrl+Space"), self.player.toggle),
+            (QKeySequence("Ctrl+["), lambda: self.set_time_now(COL_START)),
+            (QKeySequence("Ctrl+]"), lambda: self.set_time_now(COL_END)),
+        ):
+            sc = QShortcut(keys, self)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
         self._update_buttons()
 
     # ------------------------------------------------------------------
+    # Carga
+    # ------------------------------------------------------------------
+    def set_settings(self, settings: Settings) -> None:
+        self.settings = settings
+        self.player.set_settings(settings)
+
     def has_unsaved(self) -> bool:
         return self._dirty_orig or self._dirty_tr
 
@@ -134,6 +301,9 @@ class SegmentEditor(QWidget):
         if same and not force and self.has_unsaved():
             self.job = job
             return
+        if not same:
+            media = job.media_file() if job and job.has_media() else None
+            self.player.load(media if (media and job.source_info.get("has_audio", True)) else None)
         self.job = job
         self._loading = True
         current_lang = self.lang.currentData() if same else None
@@ -175,21 +345,27 @@ class SegmentEditor(QWidget):
             tr_item.setEditable(tsegs is not None)
             row.append(tr_item)
             flags = tsegs[i].flags if tsegs else []
-            fl = QStandardItem(", ".join(flags))
+            fl = QStandardItem("\n".join(flags))
             fl.setEditable(False)
             if flags:
                 fl.setForeground(QColor(C["error"]))
+                fl.setToolTip("\n".join(flags))
                 tr_item.setBackground(QColor(C["signal_soft"]))
             row.append(fl)
+            for it in row:
+                it.setData(it.text(), ROLE_COMMITTED)
             self.model.appendRow(row)
         self.table.setColumnHidden(COL_TR, tsegs is None)
         self.table.setColumnHidden(COL_FLAGS, tsegs is None)
         self.table.resizeRowsToContents()
         self._dirty_orig = self._dirty_tr = False
+        self._current_row = -1
+        self.undo.clear()
         self._loading = False
         self._filter()
         self._update_info()
         self._update_buttons()
+        self._push_cues()
 
     def append_live(self, start: float, end: float, text: str) -> None:
         """Muestra segmentos que llegan mientras Whisper trabaja (solo lectura)."""
@@ -213,15 +389,176 @@ class SegmentEditor(QWidget):
         self.table.scrollToBottom()
         self.info.setText(f"Transcribiendo… {self.model.rowCount()} segmentos recibidos. Podrás corregirlos al terminar.")
 
+    # ------------------------------------------------------------------
+    # Edición
+    # ------------------------------------------------------------------
+    def _apply(self, row: int, col: int, text: str) -> None:
+        """Cambio programático (deshacer/rehacer/herramientas) que no crea comando."""
+        item = self.model.item(row, col)
+        if item is None:
+            return
+        self._loading = True
+        item.setText(text)
+        item.setData(text, ROLE_COMMITTED)
+        self._loading = False
+        self._mark_dirty(col)
+        self.table.resizeRowToContents(row)
+        self._push_cues()
+
+    def _edit(self, row: int, col: int, text: str) -> None:
+        """Cambio de herramienta que sí se puede deshacer."""
+        item = self.model.item(row, col)
+        old = item.data(ROLE_COMMITTED)
+        if old == text:
+            return
+        self._apply(row, col, text)
+        self.undo.push(_SetCell(self, row, col, old, text))
+
     def _changed(self, item: QStandardItem) -> None:
         if self._loading:
             return
-        if item.column() == COL_TR:
+        old = item.data(ROLE_COMMITTED)
+        new = item.text()
+        if old == new:
+            return
+        if item.column() in (COL_START, COL_END):
+            try:
+                parse_timestamp(new)
+            except ValueError:
+                self._loading = True
+                item.setText(old)
+                self._loading = False
+                QMessageBox.warning(self, "Tiempo no válido", "Formato esperado: 00:01:23,456")
+                return
+        item.setData(new, ROLE_COMMITTED)
+        self._mark_dirty(item.column())
+        self.undo.push(_SetCell(self, item.row(), item.column(), old, new))
+        self._push_cues()
+
+    def _mark_dirty(self, col: int) -> None:
+        if col == COL_TR:
             self._dirty_tr = True
         else:
             self._dirty_orig = True
         self._update_buttons()
 
+    def selected_row(self) -> int:
+        idx = self.table.currentIndex()
+        return idx.row() if idx.isValid() else -1
+
+    def set_time_now(self, col: int) -> None:
+        row = self.selected_row()
+        if row < 0:
+            return
+        t = self.player.position
+        start = parse_timestamp(self.model.item(row, COL_START).text())
+        end = parse_timestamp(self.model.item(row, COL_END).text())
+        if (col == COL_START and t >= end) or (col == COL_END and t <= start):
+            QMessageBox.information(self, "Tiempo", "El inicio debe quedar antes del final del segmento.")
+            return
+        self._edit(row, col, format_timestamp(t))
+
+    def shift_selected(self, delta: float) -> None:
+        row = self.selected_row()
+        if row < 0:
+            return
+        self.undo.beginMacro("Desplazar segmento")
+        for col in (COL_START, COL_END):
+            t = parse_timestamp(self.model.item(row, col).text())
+            self._edit(row, col, format_timestamp(max(0.0, t + delta)))
+        self.undo.endMacro()
+
+    def replace_all(self) -> int:
+        needle = self.search.text()
+        if not needle:
+            QMessageBox.information(self, "Reemplazar", "Escribe en «Buscar» el texto que quieres sustituir.")
+            return 0
+        repl = self.replace_with.text()
+        cols = [c for c in self.replace_scope.currentData() if not self.table.isColumnHidden(c)]
+        import re
+
+        flags = 0 if self.case.isChecked() else re.IGNORECASE
+        pattern = re.compile(re.escape(needle), flags)
+        n = 0
+        self.undo.beginMacro(f"Reemplazar «{needle}»")
+        for r in range(self.model.rowCount()):
+            for c in cols:
+                old = self.model.item(r, c).text()
+                new, k = pattern.subn(repl, old)
+                if k:
+                    self._edit(r, c, new)
+                    n += k
+        self.undo.endMacro()
+        self.info.setText(f"{n} sustitucion{'es' if n != 1 else ''} realizada{'s' if n != 1 else ''}. "
+                          "Puedes deshacerlo con Ctrl+Z.")
+        return n
+
+    # ------------------------------------------------------------------
+    # Sincronización con el reproductor
+    # ------------------------------------------------------------------
+    def _cue_items(self) -> list[tuple[float, float, str]]:
+        use_tr = self.show_lang.currentData() == "tr" and not self.table.isColumnHidden(COL_TR)
+        col = COL_TR if use_tr else COL_ORIG
+        items = []
+        for r in range(self.model.rowCount()):
+            try:
+                s = parse_timestamp(self.model.item(r, COL_START).text())
+                e = parse_timestamp(self.model.item(r, COL_END).text())
+            except ValueError:
+                continue
+            items.append((s, e, self.model.item(r, col).text()))
+        return items
+
+    def _push_cues(self) -> None:
+        if self.settings is not None:
+            from mis.subtitles.formats import wrap_text
+
+            items = [(s, e, wrap_text(t, self.settings.max_line_chars, self.settings.max_lines))
+                     for s, e, t in self._cue_items()]
+        else:
+            items = self._cue_items()
+        self.player.set_cues(items)
+
+    def _row_clicked(self, index) -> None:
+        try:
+            t = parse_timestamp(self.model.item(index.row(), COL_START).text())
+        except ValueError:
+            return
+        self.player.seek(t)
+
+    def _on_position(self, t: float) -> None:
+        row = -1
+        for r in range(self.model.rowCount()):
+            try:
+                s = parse_timestamp(self.model.item(r, COL_START).text())
+                e = parse_timestamp(self.model.item(r, COL_END).text())
+            except ValueError:
+                continue
+            if s <= t < e:
+                row = r
+                break
+        if row == self._current_row:
+            return
+        self._highlight(self._current_row, False)
+        self._highlight(row, True)
+        self._current_row = row
+        if row >= 0 and self.follow.isChecked() and self.table.state() != QAbstractItemView.State.EditingState:
+            self.table.scrollTo(self.model.index(row, COL_ORIG), QAbstractItemView.ScrollHint.EnsureVisible)
+
+    def _highlight(self, row: int, on: bool) -> None:
+        if row < 0 or row >= self.model.rowCount():
+            return
+        self._loading = True
+        for c in (COL_START, COL_END):
+            it = self.model.item(row, c)
+            f = it.font()
+            f.setBold(on)
+            it.setFont(f)
+            it.setForeground(QColor(C["ink"] if on else C["muted"]))
+            it.setBackground(QColor(C["signal_soft"]) if on else QColor(0, 0, 0, 0))
+        self._loading = False
+
+    # ------------------------------------------------------------------
     def _filter(self) -> None:
         q = self.search.text().strip().lower()
         only = self.only_flagged.isChecked()
@@ -235,22 +572,27 @@ class SegmentEditor(QWidget):
             self.info.setText("La transcripción aparecerá aquí cuando el trabajo la genere.")
             return
         n = len(self.orig.segments)
-        parts = [f"{n} segmentos · idioma original {languages.name(self.orig.language)}"]
+        parts = [f"{n} segmentos · original en {languages.name(self.orig.language)}"]
         if docs.has_transcript_edits(self.job):
             parts.append("transcripción corregida")
         if self.trans:
             flagged = sum(1 for s in self.trans.segments if s.flags)
             if flagged:
-                parts.append(f"{flagged} traducciones marcadas para revisar")
-        self.info.setText(" · ".join(parts) + ". Doble clic para corregir.")
+                parts.append(f"{flagged} traducciones para revisar")
+        self.info.setText(" · ".join(parts) + ". Clic para ir al momento; doble clic para corregir.")
 
     def _update_buttons(self) -> None:
         dirty = self.has_unsaved()
         self.save_btn.setEnabled(dirty)
+        code = self.lang.currentData()
         has_edits = bool(self.job and (docs.has_transcript_edits(self.job) or
-                                       (self.lang.currentData() and docs.has_translation_edits(self.job, self.lang.currentData()))))
+                                       (code and docs.has_translation_edits(self.job, code))))
         self.discard_btn.setVisible(has_edits and not dirty)
         self.regen_btn.setEnabled(bool(self.orig) and not dirty)
+        editable = bool(self.orig)
+        for w in (self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn):
+            w.setEnabled(editable and self.player.play_btn.isEnabled() if w in (self.set_start_btn, self.set_end_btn)
+                         else editable)
 
     # ------------------------------------------------------------------
     def _collect(self) -> tuple[list[Segment], list[str]]:
@@ -266,27 +608,29 @@ class SegmentEditor(QWidget):
         return segs, tr_texts
 
     def save(self) -> bool:
-        if not self.job or not self.orig:
+        if not self.job or not self.orig or not self.has_unsaved():
             return False
         try:
             segs, tr_texts = self._collect()
         except ValueError as exc:
             QMessageBox.warning(self, "Tiempo no válido", f"{exc}\nFormato esperado: 00:01:23,456")
             return False
+        text_changed = any(a.text != b.text for a, b in zip(segs, self.orig.segments))
         if self._dirty_orig:
-            if self.trans is not None or docs.available_translations(self.job):
+            if text_changed and (self.trans is not None or docs.available_translations(self.job)):
                 ok = QMessageBox.question(
                     self, "Corregir el original",
-                    "Has cambiado la transcripción original. Al regenerar, las traducciones se volverán a calcular "
+                    "Has cambiado el texto original. Al regenerar, las traducciones se volverán a calcular "
                     "a partir del texto corregido (las correcciones de traducción actuales se conservarán aparte).\n\n¿Guardar?",
                 )
                 if ok != QMessageBox.StandardButton.Yes:
                     return False
             doc = SubtitleDocument(segs, self.orig.language, dict(self.orig.meta))
             docs.save_transcript_edits(self.job, doc)
-        if self._dirty_tr and self.trans is not None:
+        if self.trans is not None and self._dirty_tr:
+            # Los tiempos de las traducciones siguen siempre a la transcripción.
             code = self.lang.currentData()
-            tsegs = [Segment(s.start, s.end, t, []) for s, t in zip(segs, tr_texts)]
+            tsegs = [Segment(s.start, s.end, t, list(o.flags)) for s, t, o in zip(segs, tr_texts, self.trans.segments)]
             docs.save_translation_edits(self.job, code, SubtitleDocument(tsegs, code, dict(self.trans.meta)))
         self.set_job(self.job, force=True)
         self.saved.emit()

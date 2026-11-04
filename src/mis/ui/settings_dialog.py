@@ -5,7 +5,8 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QRectF, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -59,7 +60,35 @@ class PathField(QWidget):
         return self.edit.text().strip()
 
 
+class StylePreview(QWidget):
+    """Fotograma de ejemplo con el subtítulo dibujado como quedará incrustado."""
+
+    def __init__(self, style_provider) -> None:
+        super().__init__()
+        self.style_provider = style_provider
+        self.setMinimumSize(360, 170)
+
+    def paintEvent(self, _e) -> None:
+        from mis.ui.caption import paint_caption
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        fh = min(h, w * 9 / 16)
+        fw = fh * 16 / 9
+        frame = QRectF((w - fw) / 2, (h - fh) / 2, fw, fh)
+        g = QLinearGradient(frame.topLeft(), frame.bottomRight())
+        g.setColorAt(0, QColor("#6E8FA8"))
+        g.setColorAt(0.55, QColor("#C9B79C"))
+        g.setColorAt(1, QColor("#E7E2D8"))
+        p.fillRect(frame, g)
+        paint_caption(p, frame, "Así se verán los subtítulos\nincrustados en el vídeo", self.style_provider())
+        p.end()
+
+
 class ColorButton(QPushButton):
+    changed = Signal()
+
     def __init__(self, color: str) -> None:
         super().__init__()
         self.color = color
@@ -67,6 +96,7 @@ class ColorButton(QPushButton):
         self._paint()
 
     def _paint(self) -> None:
+        self.setMinimumWidth(96)
         self.setText(self.color.upper())
         fg = "#000" if QColor(self.color).lightness() > 128 else "#fff"
         self.setStyleSheet(f"background:{self.color}; color:{fg}; border:1px solid #99A; border-radius:6px; padding:5px 12px;")
@@ -76,6 +106,7 @@ class ColorButton(QPushButton):
         if c.isValid():
             self.color = c.name()
             self._paint()
+            self.changed.emit()
 
 
 def _hint(text: str) -> QLabel:
@@ -89,7 +120,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings: Settings, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Ajustes")
-        self.setMinimumWidth(680)
+        self.setMinimumWidth(820)
         self.settings = copy.deepcopy(settings)
         s = self.settings
         exe = "Ejecutables (*.exe);;Todos los archivos (*)"
@@ -110,6 +141,9 @@ class SettingsDialog(QDialog):
         gf.addRow("", self.copy_sources)
         gf.addRow("", _hint("Desactivado: se usan en su ubicación original (ahorra espacio). "
                             "Actívalo si los originales están en un disco extraíble."))
+        self.resume_queue = QCheckBox("Reanudar automáticamente la cola al abrir la aplicación")
+        self.resume_queue.setChecked(s.resume_queue_on_start)
+        gf.addRow("", self.resume_queue)
         tabs.addTab(g, "General")
 
         # Herramientas
@@ -182,6 +216,11 @@ class SettingsDialog(QDialog):
         self.glossary.setPlaceholderText("Una entrada por línea, p. ej.:\nauditoría = audit\nBDO = BDO")
         self.glossary.setMaximumHeight(110)
         trf.addRow("Glosario", self.glossary)
+        self.spellcheck = QCheckBox("Revisar la ortografía de las traducciones y corregir palabras inexistentes")
+        self.spellcheck.setChecked(s.spellcheck_translations)
+        trf.addRow("", self.spellcheck)
+        trf.addRow("", _hint("Usa diccionarios de LibreOffice instalados en este equipo. Si el modelo inventa una palabra, "
+                             "se le pide que la corrija y, si no lo logra, el segmento se marca con una sugerencia."))
         trf.addRow("", _hint("Solo se admiten direcciones de este equipo (localhost). "
                              "La transcripción nunca se envía a servicios externos."))
         tabs.addTab(tr, "Traducción")
@@ -218,7 +257,7 @@ class SettingsDialog(QDialog):
         colors.addWidget(QLabel("Texto"))
         colors.addWidget(self.color_text)
         colors.addSpacing(12)
-        colors.addWidget(QLabel("Contorno/fondo"))
+        colors.addWidget(QLabel("Contorno"))
         colors.addWidget(self.color_outline)
         colors.addStretch(1)
         sf.addRow("Colores", colors)
@@ -238,7 +277,23 @@ class SettingsDialog(QDialog):
         self.crf.setValue(s.burn_crf)
         sf.addRow("Calidad (CRF)", self.crf)
         sf.addRow("", _hint("CRF más bajo = más calidad y archivos más grandes. 18–22 es un buen equilibrio."))
-        tabs.addTab(st, "Subtítulos")
+        st_wrap = QWidget()
+        sw = QHBoxLayout(st_wrap)
+        sw.addWidget(st, 1)
+        prev_col = QVBoxLayout()
+        prev_col.addWidget(QLabel("Vista previa"))
+        self.preview = StylePreview(self._style_settings)
+        prev_col.addWidget(self.preview)
+        prev_col.addWidget(_hint("Proporción real respecto a un vídeo 16:9. El reproductor del editor usa el mismo estilo."))
+        prev_col.addStretch(1)
+        sw.addLayout(prev_col, 1)
+        for w in (self.font_size, self.outline, self.margin, self.max_chars):
+            w.valueChanged.connect(self.preview.update)
+        self.font.textChanged.connect(self.preview.update)
+        self.box.toggled.connect(self.preview.update)
+        self.color_text.changed.connect(self.preview.update)
+        self.color_outline.changed.connect(self.preview.update)
+        tabs.addTab(st_wrap, "Subtítulos")
 
         # Descargas
         d = QWidget()
@@ -269,6 +324,17 @@ class SettingsDialog(QDialog):
         btns.addWidget(ok)
         root.addLayout(btns)
 
+    def _style_settings(self) -> Settings:
+        s = copy.copy(self.settings)
+        s.burn_font = self.font.text().strip() or "Arial"
+        s.burn_font_size = self.font_size.value()
+        s.burn_primary_color = self.color_text.color
+        s.burn_outline_color = self.color_outline.color
+        s.burn_outline = self.outline.value()
+        s.burn_box_background = self.box.isChecked()
+        s.burn_margin_v = self.margin.value()
+        return s
+
     def _save(self) -> None:
         if not is_local_url(self.ollama_url.text().strip()):
             QMessageBox.warning(
@@ -280,6 +346,8 @@ class SettingsDialog(QDialog):
         s = self.settings
         s.workspace_dir = self.workspace.text()
         s.copy_local_sources = self.copy_sources.isChecked()
+        s.resume_queue_on_start = self.resume_queue.isChecked()
+        s.spellcheck_translations = self.spellcheck.isChecked()
         s.ffmpeg_path = self.ffmpeg.text()
         s.ffprobe_path = self.ffprobe.text()
         s.ytdlp_path = self.ytdlp.text()

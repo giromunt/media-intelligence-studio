@@ -32,7 +32,7 @@ from mis.ui.diagnostics_dialog import DiagnosticsDialog, DiagnosticsRunner
 from mis.ui.job_view import JobView
 from mis.ui.new_job_dialog import NewJobDialog, pick_media_files
 from mis.ui.settings_dialog import SettingsDialog
-from mis.ui.theme import C
+from mis.ui.theme import C, logo_pixmap
 from mis.ui.widgets import JobRow
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,9 @@ class MainWindow(QMainWindow):
         self.view.cancel_requested.connect(self.cancel_job)
         self.view.remove_requested.connect(self.remove_job)
         self.view.show_new_job.connect(lambda: self.new_job())
+        self.view.options_requested.connect(self.edit_job_options)
+        self.view.redo_requested.connect(self.redo_stage)
+        self.view.editor.set_settings(self.settings)
         split.addWidget(self.view)
         split.setStretchFactor(1, 1)
         split.setSizes([330, 990])
@@ -110,7 +113,13 @@ class MainWindow(QMainWindow):
 
         recovered = self.store.recover_interrupted()
         self.reload_jobs()
-        if recovered:
+        if recovered and settings.resume_queue_on_start:
+            for job in recovered:
+                self.queue.enqueue(job.id)
+            self.status_label.setText(
+                f"Reanudando {len(recovered)} trabajo{'s' if len(recovered) > 1 else ''} que quedaron pendientes al cerrar."
+            )
+        elif recovered:
             self.status_label.setText(
                 f"{len(recovered)} trabajo(s) quedaron interrumpidos al cerrar. Pulsa «Reanudar» para continuar."
             )
@@ -128,10 +137,19 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(16, 10, 16, 10)
         lay.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(logo_pixmap(34))
+        lay.addWidget(logo)
+        brand = QVBoxLayout()
+        brand.setSpacing(0)
         title = QLabel("Media Intelligence Studio")
         title.setObjectName("AppTitle")
-        lay.addWidget(title)
-        lay.addSpacing(18)
+        sub = QLabel("Transcribe, traduce y subtitula en local")
+        sub.setObjectName("AppSub")
+        brand.addWidget(title)
+        brand.addWidget(sub)
+        lay.addLayout(brand)
+        lay.addSpacing(22)
         self.url_bar = QLineEdit()
         self.url_bar.setObjectName("UrlBar")
         self.url_bar.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro  —  o arrastra archivos a la ventana")
@@ -158,7 +176,7 @@ class MainWindow(QMainWindow):
     def _build_sidebar(self) -> QWidget:
         side = QFrame()
         side.setObjectName("Sidebar")
-        side.setMinimumWidth(260)
+        side.setMinimumWidth(300)
         lay = QVBoxLayout(side)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -282,6 +300,27 @@ class MainWindow(QMainWindow):
                 return
         self.queue.enqueue(job_id)
 
+    def edit_job_options(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        if not job or self.queue.is_active(job_id):
+            return
+        dlg = NewJobDialog(self.settings, parent=self, edit_job=job)
+        if dlg.exec() != NewJobDialog.DialogCode.Accepted or not dlg.result_options:
+            return
+        job = self.store.load(job_id)
+        job.options = dlg.result_options
+        job.save()
+        self.queue.enqueue(job_id)
+
+    def redo_stage(self, job_id: str, stage: str) -> None:
+        if self.queue.is_active(job_id):
+            return
+        job = self.store.load(job_id)
+        if stage not in job.force_stages:
+            job.force_stages.append(stage)
+        job.save()
+        self.queue.enqueue(job_id)
+
     def cancel_job(self, job_id: str) -> None:
         self.queue.cancel(job_id)
         self.status_label.setText("Cancelando… se detendrá el proceso en curso.")
@@ -310,6 +349,8 @@ class MainWindow(QMainWindow):
             old_ws = self.settings.resolved_workspace()
             self.settings = dlg.settings
             self._save_settings()
+            self.view.editor.set_settings(self.settings)
+            self.view.editor._push_cues()
             new_ws = self.settings.resolved_workspace()
             if new_ws != old_ws and not self.queue.busy():
                 self.store = JobStore(new_ws)
@@ -329,11 +370,11 @@ class MainWindow(QMainWindow):
         warns = [c for c in checks if c.status == diag.WARN]
         if errors:
             self.diag_btn.setText(f"{len(errors)} problema{'s' if len(errors) > 1 else ''}")
-            self.diag_btn.setStyleSheet(f"color:{C['error']}; font-weight:600;")
+            self.diag_btn.setStyleSheet("color:#FFB4AE; border-color:#FFB4AE; font-weight:600;")
             self.diag_btn.setToolTip("Falta o falla: " + ", ".join(c.name for c in errors) + ". Pulsa para ver cómo resolverlo.")
         else:
             self.diag_btn.setText("Herramientas listas" if not warns else f"Listo · {len(warns)} aviso{'s' if len(warns) > 1 else ''}")
-            self.diag_btn.setStyleSheet(f"color:{C['ok']}; font-weight:600;")
+            self.diag_btn.setStyleSheet("color:#9FE0B8; border-color:rgba(159,224,184,0.6); font-weight:600;")
             self.diag_btn.setToolTip(diag.summary(checks))
 
     # ------------------------------------------------------------------

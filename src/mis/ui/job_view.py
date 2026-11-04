@@ -10,6 +10,8 @@ from PySide6.QtCore import QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFormLayout,
+    QMenu,
+    QToolButton,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -31,7 +33,8 @@ from mis.jobs.model import STAGE_ACTIVITY, STAGE_LABELS, STATUS_LABELS, Job, Job
 from mis.subtitles.formats import format_clock
 from mis.ui.segment_editor import SegmentEditor
 from mis.ui.theme import C, mono_font
-from mis.ui.widgets import LivePreview, StageStrip, StatusPill
+from mis.ui.theme import logo_pixmap
+from mis.ui.widgets import LivePreview, StageStrip, StatusPill, job_thumbnail
 
 
 def open_path(path: Path) -> None:
@@ -66,6 +69,8 @@ class JobView(QWidget):
     cancel_requested = Signal(str)
     remove_requested = Signal(str)
     show_new_job = Signal()
+    options_requested = Signal(str)
+    redo_requested = Signal(str, str)  # id, etapa
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -82,6 +87,11 @@ class JobView(QWidget):
         empty = QWidget()
         el = QVBoxLayout(empty)
         el.addStretch(2)
+        logo = QLabel()
+        logo.setPixmap(logo_pixmap(104))
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(logo)
+        el.addSpacing(14)
         t = QLabel("Añade un vídeo para empezar")
         t.setObjectName("EmptyTitle")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -112,8 +122,17 @@ class JobView(QWidget):
 
         header = QFrame()
         header.setObjectName("DetailHeader")
-        hl = QVBoxLayout(header)
-        hl.setContentsMargins(22, 16, 22, 10)
+        hrow = QHBoxLayout(header)
+        hrow.setContentsMargins(22, 18, 22, 10)
+        hrow.setSpacing(18)
+        self.poster = QLabel()
+        self.poster.setObjectName("Poster")
+        self.poster.setFixedSize(176, 99)
+        hrow.addWidget(self.poster, 0, Qt.AlignmentFlag.AlignTop)
+        hcol = QWidget()
+        hrow.addWidget(hcol, 1)
+        hl = QVBoxLayout(hcol)
+        hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(6)
         top = QHBoxLayout()
         self.title = QLabel()
@@ -134,12 +153,33 @@ class JobView(QWidget):
         self.run_btn.clicked.connect(lambda: self.job and self.run_requested.emit(self.job.id))
         self.cancel_btn = QPushButton("Cancelar")
         self.cancel_btn.clicked.connect(lambda: self.job and self.cancel_requested.emit(self.job.id))
-        self.folder_btn = QPushButton("Abrir carpeta de resultados")
+        self.options_btn = QPushButton("Opciones…")
+        self.options_btn.setToolTip("Cambiar idiomas, modelo o vídeo de este trabajo y volver a procesarlo")
+        self.options_btn.clicked.connect(lambda: self.job and self.options_requested.emit(self.job.id))
+        self.redo_btn = QToolButton()
+        self.redo_btn.setText("Rehacer")
+        self.redo_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.redo_btn.setStyleSheet(
+            f"QToolButton {{ background:{C['surface']}; border:1px solid {C['line']}; border-radius:6px; padding:6px 12px; }}"
+            f"QToolButton:hover {{ border-color:{C['faint']}; }} QToolButton::menu-indicator {{ image: none; }}"
+        )
+        menu = QMenu(self.redo_btn)
+        for stage, label in (
+            ("acquire", "Volver a descargar o importar"),
+            ("transcribe", "Volver a transcribir"),
+            ("translate", "Volver a traducir"),
+            ("video", "Volver a generar el vídeo"),
+        ):
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _=False, st=stage: self.job and self.redo_requested.emit(self.job.id, st))
+        self.redo_btn.setMenu(menu)
+        self.redo_btn.setToolTip("Repite una etapa aunque ya esté hecha (el resto se reutiliza)")
+        self.folder_btn = QPushButton("Abrir carpeta")
         self.folder_btn.clicked.connect(lambda: self.job and open_path(self.job.outputs_dir))
         self.remove_btn = QPushButton("Quitar de la lista")
         self.remove_btn.setProperty("kind", "flat")
         self.remove_btn.clicked.connect(lambda: self.job and self.remove_requested.emit(self.job.id))
-        for w in (self.run_btn, self.cancel_btn, self.folder_btn):
+        for w in (self.run_btn, self.cancel_btn, self.options_btn, self.redo_btn, self.folder_btn):
             actions.addWidget(w)
         actions.addStretch(1)
         actions.addWidget(self.remove_btn)
@@ -198,7 +238,7 @@ class JobView(QWidget):
         self.tabs.setDocumentMode(True)
         self.editor = SegmentEditor()
         self.editor.regenerate_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
-        self.tabs.addTab(self.editor, "Subtítulos")
+        self.tabs.addTab(self.editor, "Editor")
 
         files = QWidget()
         fl = QVBoxLayout(files)
@@ -267,6 +307,7 @@ class JobView(QWidget):
             return
         self.title.setText(job.title)
         self.subtitle.setText(describe_source(job))
+        self.poster.setPixmap(job_thumbnail(job, 176, 99, 10))
         status = job.status
         running = status == JobStatus.RUNNING.value
         text = STATUS_LABELS[JobStatus(status)]
@@ -277,9 +318,11 @@ class JobView(QWidget):
         self.cancel_btn.setVisible(active)
         self.run_btn.setVisible(not active)
         self.remove_btn.setEnabled(not active)
+        self.options_btn.setEnabled(not active)
+        self.redo_btn.setEnabled(not active and status != JobStatus.PENDING.value)
         self.run_btn.setText({
             JobStatus.PENDING.value: "Procesar",
-            JobStatus.COMPLETED.value: "Volver a procesar",
+            JobStatus.COMPLETED.value: "Actualizar resultados",
             JobStatus.ERROR.value: "Reintentar",
             JobStatus.CANCELLED.value: "Reanudar",
             JobStatus.INTERRUPTED.value: "Reanudar",
