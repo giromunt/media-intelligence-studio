@@ -36,8 +36,9 @@ from mis.core import languages
 from mis.core.config import Settings
 from mis.jobs import documents as docs
 from mis.jobs.model import Job
-from mis.subtitles.formats import format_timestamp, parse_timestamp
+from mis.subtitles.formats import format_timestamp as _fmt_ts, parse_timestamp
 from mis.subtitles.model import Segment, SubtitleDocument
+from mis.ui.layout import flow_row
 from mis.ui.player import Player
 from mis.ui.theme import C, mono_font
 
@@ -65,6 +66,11 @@ class _MultilineDelegate(QStyledItemDelegate):
             model.setData(index, editor.toPlainText().strip(), Qt.ItemDataRole.EditRole)
         else:
             super().setModelData(editor, model, index)
+
+
+def format_timestamp(t: float) -> str:
+    """Tiempo para la tabla: sin horas si no hacen falta (01:23,450)."""
+    return _fmt_ts(t, ",", always_hours=False)
 
 
 def _fit(btn: QPushButton) -> None:
@@ -109,73 +115,82 @@ class SegmentEditor(QWidget):
         self.undo = QUndoStack(self)
         self.undo.cleanChanged.connect(lambda _c: self._update_buttons())
 
-        outer = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 12, 16, 12)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
+        split.setHandleWidth(10)
         outer.addWidget(split)
+        self.split = split
 
         # --- Reproductor -----------------------------------------------------
         left = QWidget()
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 8, 0)
+        ll.setContentsMargins(0, 0, 4, 0)
+        ll.setSpacing(8)
         self.player = Player()
         self.player.position_changed.connect(self._on_position)
         ll.addWidget(self.player, 1)
         self._player_col = ll
-        prow = QHBoxLayout()
         self.show_lang_label = QLabel("Subtítulo en pantalla")
-        prow.addWidget(self.show_lang_label)
         self.show_lang = QComboBox()
         self.show_lang.addItem("Traducción", "tr")
         self.show_lang.addItem("Original", "orig")
         self.show_lang.currentIndexChanged.connect(self._push_cues)
-        prow.addWidget(self.show_lang)
-        prow.addStretch(1)
         self.follow = QCheckBox("Seguir la reproducción")
         self.follow.setChecked(True)
-        prow.addWidget(self.follow)
-        ll.addLayout(prow)
-        hint = QLabel("El subtítulo se muestra con el estilo de incrustación configurado en Ajustes › Subtítulos.")
-        hint.setObjectName("Faint")
-        hint.setWordWrap(True)
-        self.sub_hint = hint
-        ll.addWidget(hint)
+        self.show_lang.setToolTip("El subtítulo se dibuja sobre el vídeo con el estilo de Ajustes › Subtítulos")
+        self.view_row = flow_row(self.show_lang_label, self.show_lang, self.follow, hspacing=8)
+        ll.addWidget(self.view_row)
+
+        self.set_start_btn = QPushButton("Inicio = ahora")
+        self.set_start_btn.setToolTip("Pone el inicio de la línea seleccionada en el instante actual del vídeo (Ctrl+[)")
+        self.set_start_btn.clicked.connect(lambda: self.set_time_now(COL_START))
+        self.set_end_btn = QPushButton("Fin = ahora")
+        self.set_end_btn.setToolTip("Pone el final de la línea seleccionada en el instante actual del vídeo (Ctrl+])")
+        self.set_end_btn.clicked.connect(lambda: self.set_time_now(COL_END))
+        self.earlier_btn = QPushButton("−0,1 s")
+        self.earlier_btn.setToolTip("Adelanta la línea seleccionada una décima de segundo")
+        self.earlier_btn.clicked.connect(lambda: self.shift_selected(-NUDGE))
+        self.later_btn = QPushButton("+0,1 s")
+        self.later_btn.setToolTip("Retrasa la línea seleccionada una décima de segundo")
+        self.later_btn.clicked.connect(lambda: self.shift_selected(NUDGE))
+        tl = QLabel("Línea seleccionada:")
+        tl.setObjectName("Muted")
+        self._timing_label = tl
+        self.timing_row = flow_row(tl, self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn)
+        ll.addWidget(self.timing_row)
 
         trim_box = QFrame()
         trim_box.setObjectName("TrimBox")
-        trim_box.setStyleSheet(f"#TrimBox {{ background:{C['surface']}; border:1px solid {C['line']}; border-radius:8px; }}")
+        trim_box.setStyleSheet(f"#TrimBox {{ background:{C['surface']}; border:1px solid {C['line']}; border-radius:8px; }}"
+                               "#TrimBox QLabel { background: transparent; border: none; }")
         tb = QVBoxLayout(trim_box)
         tb.setContentsMargins(10, 8, 10, 8)
-        trow1 = QHBoxLayout()
+        tb.setSpacing(6)
         tt = QLabel("Recorte")
         tt.setStyleSheet("font-weight:600;")
-        trow1.addWidget(tt)
         self.trim_label = QLabel("Vídeo completo")
         self.trim_label.setObjectName("Muted")
-        trow1.addWidget(self.trim_label, 1)
-        tb.addLayout(trow1)
-        trow2 = QHBoxLayout()
-        trow2.setSpacing(6)
+        self.trim_label.setWordWrap(True)
+        head = QHBoxLayout()
+        head.addWidget(tt)
+        head.addWidget(self.trim_label, 1)
+        tb.addLayout(head)
         self.in_btn = QPushButton("Entrada = ahora")
-        self.in_btn.setToolTip("Marca el inicio del tramo en el instante actual del vídeo (I)")
+        self.in_btn.setToolTip("Marca el inicio del tramo en el instante actual del vídeo (Ctrl+I)")
         self.in_btn.clicked.connect(lambda: self.set_mark("in"))
         self.out_btn = QPushButton("Salida = ahora")
-        self.out_btn.setToolTip("Marca el final del tramo en el instante actual del vídeo (O)")
+        self.out_btn.setToolTip("Marca el final del tramo en el instante actual del vídeo (Ctrl+O)")
         self.out_btn.clicked.connect(lambda: self.set_mark("out"))
         self.clear_trim_btn = QPushButton("Vídeo completo")
         self.clear_trim_btn.setProperty("kind", "flat")
+        self.clear_trim_btn.setToolTip("Quita las marcas de entrada y salida")
         self.clear_trim_btn.clicked.connect(self.clear_marks)
         self.apply_trim_btn = QPushButton("Aplicar recorte")
         self.apply_trim_btn.setProperty("kind", "primary")
         self.apply_trim_btn.clicked.connect(self._apply_trim)
-        for w in (self.in_btn, self.out_btn, self.clear_trim_btn):
-            _fit(w)
-            trow2.addWidget(w)
-        trow2.addStretch(1)
-        _fit(self.apply_trim_btn)
-        trow2.addWidget(self.apply_trim_btn)
-        tb.addLayout(trow2)
+        tb.addWidget(flow_row(self.in_btn, self.out_btn, self.clear_trim_btn, self.apply_trim_btn))
         ll.addWidget(trim_box)
         self.trim_box = trim_box
         self.player.duration_changed.connect(lambda _d: self._refresh_trim())
@@ -184,32 +199,42 @@ class SegmentEditor(QWidget):
         # --- Tabla y herramientas -------------------------------------------
         right = QWidget()
         lay = QVBoxLayout(right)
-        lay.setContentsMargins(8, 0, 0, 0)
-        bar = QHBoxLayout()
-        bar.addWidget(QLabel("Comparar con"))
+        lay.setContentsMargins(4, 0, 0, 0)
+        lay.setSpacing(8)
         self.lang = QComboBox()
-        self.lang.setMinimumWidth(150)
+        self.lang.setMinimumContentsLength(12)
+        self.lang.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.lang.currentIndexChanged.connect(self._load_translation)
-        bar.addWidget(self.lang)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Buscar (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
-        self.search.setMinimumWidth(140)
-        bar.addWidget(self.search, 1)
+        self.search.setFixedWidth(200)
+        self.only_flagged = QCheckBox("Solo para revisar")
+        self.only_flagged.toggled.connect(self._filter)
         self.replace_toggle = QPushButton("Reemplazar…")
         self.replace_toggle.setCheckable(True)
         self.replace_toggle.toggled.connect(lambda on: self.replace_bar.setVisible(on))
-        self.only_flagged = QCheckBox("Solo para revisar")
-        self.only_flagged.toggled.connect(self._filter)
-        bar.addWidget(self.only_flagged)
-        lay.addLayout(bar)
+        self.undo_btn = QPushButton("Deshacer")
+        self.undo_btn.setToolTip("Deshacer (Ctrl+Z)")
+        self.undo_btn.clicked.connect(self.undo.undo)
+        self.redo_btn = QPushButton("Rehacer")
+        self.redo_btn.setToolTip("Rehacer (Ctrl+Y)")
+        self.redo_btn.clicked.connect(self.undo.redo)
+        self.undo.canUndoChanged.connect(self.undo_btn.setEnabled)
+        self.undo.canRedoChanged.connect(self.redo_btn.setEnabled)
+        self.undo_btn.setEnabled(False)
+        self.redo_btn.setEnabled(False)
+        cmp_label = QLabel("Comparar con")
+        lay.addWidget(flow_row(cmp_label, self.lang, self.search, self.only_flagged, self.replace_toggle,
+                               self.undo_btn, self.redo_btn, hspacing=8))
 
         self.replace_bar = QFrame()
-        rl = QHBoxLayout(self.replace_bar)
+        rl = QVBoxLayout(self.replace_bar)
         rl.setContentsMargins(0, 0, 0, 0)
         self.replace_with = QLineEdit()
         self.replace_with.setPlaceholderText("Reemplazar por")
+        self.replace_with.setFixedWidth(200)
         self.replace_scope = QComboBox()
         self.replace_scope.addItem("en la traducción", [COL_TR])
         self.replace_scope.addItem("en el original", [COL_ORIG])
@@ -217,57 +242,10 @@ class SegmentEditor(QWidget):
         self.case = QCheckBox("Mayúsculas exactas")
         do_replace = QPushButton("Reemplazar todo")
         do_replace.clicked.connect(self.replace_all)
-        rl.addWidget(QLabel("Reemplazar"))
-        rl.addWidget(self.replace_with, 1)
-        rl.addWidget(self.replace_scope)
-        rl.addWidget(self.case)
-        rl.addWidget(do_replace)
+        rl.addWidget(flow_row(QLabel("Reemplazar lo buscado por"), self.replace_with, self.replace_scope, self.case,
+                              do_replace, hspacing=8))
         self.replace_bar.setVisible(False)
         lay.addWidget(self.replace_bar)
-
-        tools = QHBoxLayout()
-        tools.setSpacing(6)
-        self.undo_btn = QPushButton("Deshacer")
-        self.undo_btn.clicked.connect(self.undo.undo)
-        self.redo_btn = QPushButton("Rehacer")
-        self.redo_btn.clicked.connect(self.undo.redo)
-        self.undo.canUndoChanged.connect(self.undo_btn.setEnabled)
-        self.undo.canRedoChanged.connect(self.redo_btn.setEnabled)
-        self.undo_btn.setEnabled(False)
-        self.redo_btn.setEnabled(False)
-        sep = QLabel("·")
-        sep.setObjectName("Faint")
-        self.set_start_btn = QPushButton("Inicio = ahora")
-        self.set_start_btn.setToolTip("Pone el inicio del segmento seleccionado en el instante actual del vídeo (Ctrl+[)")
-        self.set_start_btn.clicked.connect(lambda: self.set_time_now(COL_START))
-        self.set_end_btn = QPushButton("Fin = ahora")
-        self.set_end_btn.setToolTip("Pone el final del segmento seleccionado en el instante actual del vídeo (Ctrl+])")
-        self.set_end_btn.clicked.connect(lambda: self.set_time_now(COL_END))
-        self.earlier_btn = QPushButton("−0,1 s")
-        self.earlier_btn.setToolTip("Adelanta el segmento seleccionado")
-        self.earlier_btn.clicked.connect(lambda: self.shift_selected(-NUDGE))
-        self.later_btn = QPushButton("+0,1 s")
-        self.later_btn.setToolTip("Retrasa el segmento seleccionado")
-        self.later_btn.clicked.connect(lambda: self.shift_selected(NUDGE))
-        for w in (self.undo_btn, self.redo_btn):
-            _fit(w)
-            tools.addWidget(w)
-        sep.setVisible(False)
-        timing = QHBoxLayout()
-        timing.setSpacing(6)
-        tl = QLabel("Segmento")
-        tl.setObjectName("Muted")
-        self._timing_label = tl
-        timing.addWidget(tl)
-        for w in (self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn):
-            _fit(w)
-            timing.addWidget(w)
-        timing.addStretch(1)
-        self._player_col.insertLayout(1, timing)
-        _fit(self.replace_toggle)
-        tools.addStretch(1)
-        tools.addWidget(self.replace_toggle)
-        lay.addLayout(tools)
 
         self.model = QStandardItemModel(0, 5)
         self.model.setHorizontalHeaderLabels(["Inicio", "Fin", "Original", "Traducción", "Revisar"])
@@ -277,6 +255,7 @@ class SegmentEditor(QWidget):
         self.table.setItemDelegate(_MultilineDelegate(self.table))
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(True)
+        self.table.setMinimumSize(260, 140)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -292,31 +271,31 @@ class SegmentEditor(QWidget):
         hh.setSectionResizeMode(COL_TR, QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(COL_FLAGS, QHeaderView.ResizeMode.Interactive)
         hh.setStretchLastSection(False)
-        self.table.setColumnWidth(COL_FLAGS, 100)
+        self.table.setColumnWidth(COL_FLAGS, 120)
         lay.addWidget(self.table, 1)
 
-        foot = QHBoxLayout()
         self.info = QLabel()
         self.info.setObjectName("Muted")
         self.info.setWordWrap(True)
-        foot.addWidget(self.info, 1)
+        lay.addWidget(self.info)
         self.discard_btn = QPushButton("Descartar correcciones")
         self.discard_btn.setProperty("kind", "flat")
         self.discard_btn.clicked.connect(self._discard)
         self.save_btn = QPushButton("Guardar correcciones")
+        self.save_btn.setToolTip("Guardar (Ctrl+S)")
         self.save_btn.clicked.connect(self.save)
         self.regen_btn = QPushButton("Regenerar archivos")
         self.regen_btn.setProperty("kind", "primary")
         self.regen_btn.setToolTip("Vuelve a crear SRT, VTT, TXT y vídeos con las correcciones, reutilizando lo ya procesado.")
         self.regen_btn.clicked.connect(self._regenerate)
-        foot.addWidget(self.discard_btn)
-        foot.addWidget(self.save_btn)
-        foot.addWidget(self.regen_btn)
-        lay.addLayout(foot)
+        lay.addWidget(flow_row(self.save_btn, self.regen_btn, self.discard_btn))
         split.addWidget(right)
         self.right = right
         split.setSizes([430, 790])
         split.setStretchFactor(1, 1)
+        self._orientation_set = False
+        self._user_split = False
+        split.splitterMoved.connect(lambda *_: setattr(self, "_user_split", True))
 
         for keys, fn in (
             (QKeySequence.StandardKey.Undo, self.undo.undo),
@@ -333,6 +312,32 @@ class SegmentEditor(QWidget):
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
         self._update_buttons()
+
+    # ------------------------------------------------------------------
+    # Adaptación al tamaño
+    # ------------------------------------------------------------------
+    STACK_BELOW = 720  # solo en paneles muy estrechos el vídeo va encima de la tabla
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self._adapt_orientation()
+
+    def _adapt_orientation(self) -> None:
+        want = Qt.Orientation.Vertical if self.width() < self.STACK_BELOW else Qt.Orientation.Horizontal
+        changed = self.split.orientation() != want or not self._orientation_set
+        if not changed and self._user_split:
+            return  # respetar el reparto que haya elegido el usuario
+        if changed:
+            self._user_split = False
+        self._orientation_set = True
+        self.split.setOrientation(want)
+        if want == Qt.Orientation.Vertical:
+            h = max(400, self.height())
+            self.split.setSizes([int(h * 0.45), int(h * 0.55)])
+        else:
+            w = max(700, self.width())
+            left = 0.36 if self.right.isVisible() or not self._orientation_set else 1.0
+            self.split.setSizes([int(w * left), int(w * (1 - left))])
 
     # ------------------------------------------------------------------
     # Carga
@@ -378,10 +383,7 @@ class SegmentEditor(QWidget):
         self.offset = job.player_offset() if job else 0.0
         media_only = bool(job and job.options.media_only)
         self.right.setVisible(not media_only)
-        self.show_lang.setVisible(not media_only)
-        self.show_lang_label.setVisible(not media_only)
-        self.follow.setVisible(not media_only)
-        self.sub_hint.setVisible(not media_only)
+        self.view_row.setVisible(not media_only)
         self.trim_box.setVisible(bool(job and job.has_media()))
         self._timing_row_visible(not media_only)
         self.mark_in = self.mark_out = None
@@ -392,8 +394,7 @@ class SegmentEditor(QWidget):
         self._refresh_trim()
 
     def _timing_row_visible(self, on: bool) -> None:
-        for w in (self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn, self._timing_label):
-            w.setVisible(on)
+        self.timing_row.setVisible(on)
 
     def set_mark(self, which: str) -> None:
         t = self.player.position
@@ -485,7 +486,8 @@ class SegmentEditor(QWidget):
                 it.setData(it.text(), ROLE_COMMITTED)
             self.model.appendRow(row)
         self.table.setColumnHidden(COL_TR, tsegs is None)
-        self.table.setColumnHidden(COL_FLAGS, tsegs is None)
+        any_flags = bool(tsegs) and any(sg.flags for sg in tsegs)
+        self.table.setColumnHidden(COL_FLAGS, not any_flags)
         self.table.resizeRowsToContents()
         self._dirty_orig = self._dirty_tr = False
         self._current_row = -1
@@ -557,7 +559,7 @@ class SegmentEditor(QWidget):
                 self._loading = True
                 item.setText(old)
                 self._loading = False
-                QMessageBox.warning(self, "Tiempo no válido", "Formato esperado: 00:01:23,456")
+                QMessageBox.warning(self, "Tiempo no válido", "Escribe el tiempo como 01:23,456 o 1:02:03,456.")
                 return
         item.setData(new, ROLE_COMMITTED)
         self._mark_dirty(item.column())

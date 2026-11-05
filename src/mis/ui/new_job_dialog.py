@@ -35,6 +35,7 @@ from mis.engines.transcriber import MODEL_HINTS, WHISPER_MODELS
 from mis.jobs.model import AUDIO_FORMATS, VIDEO_FORMATS, JobOptions, SourceKind
 from mis.jobs.store import MEDIA_EXTENSIONS, SUBTITLE_EXTENSIONS, classify_path
 from mis.subtitles.formats import format_clock_precise, parse_clock_input
+from mis.ui.layout import FlowLayout, cap_to_screen, fit_to_screen, flow_row, scrollable, scrollbar_width
 from mis.ui.theme import C
 
 TARGET_CHOICES = ["es", "ca", "en", "fr", "de", "it", "pt"]
@@ -50,6 +51,12 @@ MODE_TEXT = {
 }
 
 
+def _hfw(w: QWidget) -> None:
+    sp = w.sizePolicy()
+    sp.setHeightForWidth(True)
+    w.setSizePolicy(sp)
+
+
 def pick_media_files(parent) -> list[str]:
     files, _ = QFileDialog.getOpenFileNames(parent, "Elegir vídeos, audios o subtítulos", "", MEDIA_FILTER)
     return files
@@ -62,12 +69,18 @@ class NewJobDialog(QDialog):
         self.settings = settings
         self.edit_job = edit_job
         self.setWindowTitle("Nuevo trabajo" if edit_job is None else "Opciones del trabajo")
-        self.setMinimumWidth(800)
+        self.setMinimumWidth(560)
         self.result_sources: list[tuple[SourceKind, str]] = []
         self.result_options: JobOptions | None = None
 
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 12)
+        outer.setSpacing(10)
+        self.content = QWidget()
+        root = QVBoxLayout(self.content)
+        root.setContentsMargins(16, 16, 16, 4)
         root.setSpacing(12)
+        outer.addWidget(scrollable(self.content), 1)
 
         # --- Modo ------------------------------------------------------------
         mode_row = QHBoxLayout()
@@ -76,6 +89,7 @@ class NewJobDialog(QDialog):
         self.mode_buttons: dict[str, QPushButton] = {}
         for key, (title, desc) in MODE_TEXT.items():
             b = QPushButton(f"{title}\n{desc}")
+            b.setMinimumWidth(240)
             b.setCheckable(True)
             b.setMinimumHeight(64)
             b.setStyleSheet(
@@ -119,8 +133,7 @@ class NewJobDialog(QDialog):
         rm_row.addWidget(self.rm_btn)
         sl.addLayout(rm_row)
         self.subs_row = QWidget()
-        sub_row = QHBoxLayout(self.subs_row)
-        sub_row.setContentsMargins(0, 0, 0, 0)
+        sub_row = FlowLayout(self.subs_row, 0, 8, 6)
         self.use_subs = QCheckBox("Usar subtítulos existentes (VTT/SRT) en lugar de transcribir")
         self.subs_path = QLineEdit()
         self.subs_path.setPlaceholderText("Archivo VTT o SRT")
@@ -130,10 +143,16 @@ class NewJobDialog(QDialog):
         self.subs_btn.clicked.connect(self._pick_subs)
         self.use_subs.toggled.connect(self.subs_path.setEnabled)
         self.use_subs.toggled.connect(self.subs_btn.setEnabled)
+        self.use_subs.toggled.connect(self.subs_path.setVisible)
+        self.use_subs.toggled.connect(self.subs_btn.setVisible)
+        self.subs_path.setVisible(False)
+        self.subs_btn.setVisible(False)
+        self.subs_path.setFixedWidth(300)
         sub_row.addWidget(self.use_subs)
-        sub_row.addWidget(self.subs_path, 1)
+        sub_row.addWidget(self.subs_path)
         sub_row.addWidget(self.subs_btn)
         sl.addWidget(self.subs_row)
+        _hfw(self.subs_row)
         root.addWidget(src_box)
 
         # --- Transcripción y traducción (solo modo subtítulos) ---------------
@@ -175,20 +194,18 @@ class NewJobDialog(QDialog):
         out_box = QGroupBox("Resultados")
         ol = QVBoxLayout(out_box)
         self.files_row = QWidget()
-        fmt_row = QHBoxLayout(self.files_row)
-        fmt_row.setContentsMargins(0, 0, 0, 0)
+        fmt_row = FlowLayout(self.files_row, 0, 12, 6)
         fmt_row.addWidget(QLabel("Archivos de texto:"))
         self.fmt_checks: dict[str, QCheckBox] = {}
         for k, label in (("txt", "TXT"), ("srt", "SRT"), ("vtt", "VTT"), ("json", "JSON con tiempos")):
             cb = QCheckBox(label)
             self.fmt_checks[k] = cb
             fmt_row.addWidget(cb)
-        fmt_row.addStretch(1)
+        _hfw(self.files_row)
         ol.addWidget(self.files_row)
 
         self.video_row = QWidget()
-        vid_row = QHBoxLayout(self.video_row)
-        vid_row.setContentsMargins(0, 0, 0, 0)
+        vid_row = FlowLayout(self.video_row, 0, 12, 6)
         vid_row.addWidget(QLabel("Vídeos:"))
         self.video_checks: dict[str, QCheckBox] = {}
         for k, label in (("plain", "Sin subtítulos"), ("soft", "Con pistas seleccionables"), ("burn", "Con subtítulos incrustados")):
@@ -196,7 +213,7 @@ class NewJobDialog(QDialog):
             cb.toggled.connect(self._refresh_video_hint)
             self.video_checks[k] = cb
             vid_row.addWidget(cb)
-        vid_row.addStretch(1)
+        _hfw(self.video_row)
         ol.addWidget(self.video_row)
 
         opts = QFormLayout()
@@ -221,7 +238,6 @@ class NewJobDialog(QDialog):
         # --- Recorte -----------------------------------------------------------
         trim_box = QGroupBox("Recorte")
         trl = QVBoxLayout(trim_box)
-        trow = QHBoxLayout()
         self.trim = QCheckBox("Quedarme solo con un tramo")
         self.trim.toggled.connect(self._refresh_trim)
         self.trim_from = QLineEdit()
@@ -230,35 +246,36 @@ class NewJobDialog(QDialog):
         self.trim_to = QLineEdit()
         self.trim_to.setPlaceholderText("final")
         self.trim_to.setMaximumWidth(110)
-        trow.addWidget(self.trim)
-        trow.addSpacing(12)
-        trow.addWidget(QLabel("desde"))
-        trow.addWidget(self.trim_from)
-        trow.addWidget(QLabel("hasta"))
-        trow.addWidget(self.trim_to)
-        trow.addStretch(1)
-        trl.addLayout(trow)
-        crow = QHBoxLayout()
+        trl.addWidget(self.trim)
+        self.trim_details = QWidget()
+        td = QVBoxLayout(self.trim_details)
+        td.setContentsMargins(24, 0, 0, 0)
+        td.setSpacing(6)
+        td.addWidget(flow_row(QLabel("Desde"), self.trim_from, QLabel("hasta"), self.trim_to, hspacing=8))
         self.cut_exact = QRadioButton("Corte exacto (recodifica el tramo)")
-        self.cut_fast = QRadioButton("Corte rápido (sin recodificar; empieza en el fotograma clave anterior)")
+        self.cut_fast = QRadioButton("Corte rápido (sin recodificar; puede empezar unos segundos antes)")
         self.cut_group = QButtonGroup(self)
         self.cut_group.addButton(self.cut_exact)
         self.cut_group.addButton(self.cut_fast)
-        crow.addWidget(self.cut_exact)
-        crow.addWidget(self.cut_fast)
-        crow.addStretch(1)
-        trl.addLayout(crow)
+        td.addWidget(self.cut_exact)
+        td.addWidget(self.cut_fast)
         self.section_dl = QCheckBox("Con enlaces, descargar solo ese tramo (mucho más rápido en vídeos largos)")
-        trl.addWidget(self.section_dl)
-        self.trim_hint = QLabel("Escribe los tiempos como 1:23, 01:02:03 o en segundos. Deja «hasta» vacío para llegar al final. "
-                                "También puedes marcar el tramo después, viendo el vídeo, en la pestaña Editor.")
+        td.addWidget(self.section_dl)
+        self.trim_hint = QLabel("Tiempos como 1:23, 01:02:03 o en segundos. Deja «hasta» vacío para llegar al final.")
         self.trim_hint.setObjectName("Muted")
         self.trim_hint.setWordWrap(True)
-        trl.addWidget(self.trim_hint)
+        td.addWidget(self.trim_hint)
+        trl.addWidget(self.trim_details)
+        later = QLabel("También puedes marcar el tramo después, viendo el vídeo, en la pestaña Editor.")
+        later.setObjectName("Faint")
+        later.setWordWrap(True)
+        self.trim_later_hint = later
+        trl.addWidget(later)
         root.addWidget(trim_box)
 
         # --- Botones -----------------------------------------------------------
         btns = QHBoxLayout()
+        btns.setContentsMargins(16, 0, 16, 0)
         btns.addStretch(1)
         cancel = QPushButton("Cancelar")
         cancel.clicked.connect(self.reject)
@@ -268,7 +285,7 @@ class NewJobDialog(QDialog):
         self.ok_btn.clicked.connect(self._accept)
         btns.addWidget(cancel)
         btns.addWidget(self.ok_btn)
-        root.addLayout(btns)
+        outer.addLayout(btns)
 
         if edit_job is not None:
             self._setup_edit(edit_job)
@@ -277,6 +294,14 @@ class NewJobDialog(QDialog):
             for s in sources or []:
                 self._add_source(s)
             self._refresh()
+        self._fit()
+
+    def _fit(self) -> None:
+        """Tamaño inicial según el contenido, sin superar la pantalla (hay barra de desplazamiento)."""
+        self.content.adjustSize()
+        hint = self.content.sizeHint()
+        cap_to_screen(self)
+        fit_to_screen(self, max(800, hint.width() + scrollbar_width(self) + 8), hint.height() + 70)
 
     # ------------------------------------------------------------------
     def mode(self) -> str:
@@ -397,7 +422,6 @@ class NewJobDialog(QDialog):
         self._fill_formats(self.format.currentData())
         self._refresh()
         self._refresh_video_hint()
-        self.adjustSize()
 
     def _refresh(self) -> None:
         if not hasattr(self, "quality"):
@@ -425,8 +449,10 @@ class NewJobDialog(QDialog):
 
     def _refresh_trim(self) -> None:
         on = self.trim.isChecked()
-        for w in (self.trim_from, self.trim_to, self.cut_exact, self.cut_fast, self.section_dl):
-            w.setEnabled(on)
+        self.trim_details.setVisible(on)
+        self.trim_later_hint.setVisible(not on)
+        if on:
+            self.trim_from.setFocus()
 
     def _refresh_burn_choices(self) -> None:
         current = self.burn_lang.currentData()

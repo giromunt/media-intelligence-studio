@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QSizePolicy,
     QFormLayout,
     QMenu,
     QToolButton,
@@ -31,6 +32,7 @@ from mis.core import languages
 from mis.engines.downloader import QUALITY_LABELS
 from mis.jobs.model import STAGE_ACTIVITY, STAGE_LABELS, STATUS_LABELS, Job, JobStatus, SourceKind, Stage
 from mis.subtitles.formats import format_clock
+from mis.ui.layout import flow_row, scrollable
 from mis.ui.segment_editor import SegmentEditor
 from mis.ui.theme import C, mono_font
 from mis.ui.theme import logo_pixmap
@@ -102,10 +104,12 @@ class JobView(QWidget):
         t = QLabel("Añade un vídeo para empezar")
         t.setObjectName("EmptyTitle")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        d = QLabel("Pega un enlace de YouTube o X en la barra superior, o arrastra aquí vídeos, audios o subtítulos.\n"
+        d = QLabel("Pega un enlace de YouTube o X en la barra superior, o arrastra aquí vídeos, audios o subtítulos. "
                    "Todo se procesa en este ordenador.")
         d.setObjectName("Muted")
         d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        d.setWordWrap(True)
+        d.setMaximumWidth(520)
         b = QPushButton("Nuevo trabajo")
         b.setProperty("kind", "primary")
         b.clicked.connect(self.show_new_job.emit)
@@ -115,7 +119,7 @@ class JobView(QWidget):
         row.addStretch(1)
         el.addWidget(t)
         el.addSpacing(6)
-        el.addWidget(d)
+        el.addWidget(d, 0, Qt.AlignmentFlag.AlignHCenter)
         el.addSpacing(14)
         el.addLayout(row)
         el.addStretch(3)
@@ -130,7 +134,7 @@ class JobView(QWidget):
         header = QFrame()
         header.setObjectName("DetailHeader")
         hrow = QHBoxLayout(header)
-        hrow.setContentsMargins(22, 18, 22, 10)
+        hrow.setContentsMargins(20, 14, 20, 8)
         hrow.setSpacing(18)
         self.poster = QLabel()
         self.poster.setObjectName("Poster")
@@ -146,15 +150,17 @@ class JobView(QWidget):
         self.title.setObjectName("JobTitle")
         self.title.setWordWrap(True)
         self.title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._full_title = ""
         top.addWidget(self.title, 1)
         self.pill = StatusPill()
         top.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignTop)
         hl.addLayout(top)
         self.subtitle = QLabel()
         self.subtitle.setObjectName("Muted")
+        self.subtitle.setWordWrap(True)
         hl.addWidget(self.subtitle)
 
-        actions = QHBoxLayout()
         self.run_btn = QPushButton("Procesar")
         self.run_btn.setProperty("kind", "primary")
         self.run_btn.clicked.connect(lambda: self.job and self.run_requested.emit(self.job.id))
@@ -187,12 +193,10 @@ class JobView(QWidget):
         self.remove_btn = QPushButton("Quitar de la lista")
         self.remove_btn.setProperty("kind", "flat")
         self.remove_btn.clicked.connect(lambda: self.job and self.remove_requested.emit(self.job.id))
-        for w in (self.run_btn, self.cancel_btn, self.options_btn, self.redo_btn, self.folder_btn):
-            actions.addWidget(w)
-        actions.addStretch(1)
-        actions.addWidget(self.remove_btn)
+        self.remove_btn.setToolTip("Mueve el trabajo a la papelera del espacio de trabajo (recuperable)")
         hl.addSpacing(4)
-        hl.addLayout(actions)
+        hl.addWidget(flow_row(self.run_btn, self.cancel_btn, self.options_btn, self.redo_btn, self.folder_btn,
+                              self.remove_btn))
         hl.addSpacing(6)
         self.stages = StageStrip()
         hl.addWidget(self.stages)
@@ -201,13 +205,14 @@ class JobView(QWidget):
         # Actividad: progreso + vista previa en directo + error
         activity = QWidget()
         al = QVBoxLayout(activity)
-        al.setContentsMargins(22, 14, 22, 4)
+        al.setContentsMargins(20, 10, 20, 2)
         al.setSpacing(8)
         prow = QHBoxLayout()
         self.progress_text = QLabel()
         self.progress_text.setObjectName("Muted")
         self.elapsed = QLabel()
         self.elapsed.setObjectName("Faint")
+        self.progress_text.setWordWrap(True)
         prow.addWidget(self.progress_text, 1)
         prow.addWidget(self.elapsed)
         al.addLayout(prow)
@@ -230,14 +235,12 @@ class JobView(QWidget):
         self.error_hint = QLabel()
         self.error_hint.setWordWrap(True)
         self.error_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        erow = QHBoxLayout()
-        erow.addWidget(self.error_hint, 1)
         show_log = QPushButton("Ver detalle técnico")
         show_log.setProperty("kind", "flat")
         show_log.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
-        erow.addWidget(show_log)
         eb.addWidget(self.error_msg)
-        eb.addLayout(erow)
+        eb.addWidget(self.error_hint)
+        eb.addWidget(show_log, 0, Qt.AlignmentFlag.AlignLeft)
         al.addWidget(self.error_box)
         dl.addWidget(activity)
 
@@ -286,7 +289,39 @@ class JobView(QWidget):
         scroll.setWidget(iw)
         self.tabs.addTab(scroll, "Detalles")
         dl.addWidget(self.tabs, 1)
-        self.stack.addWidget(detail)
+        detail.setMinimumHeight(560)  # por debajo, el panel se desplaza en lugar de comprimirse
+        self.detail_scroll = scrollable(detail)
+        self.detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.stack.addWidget(self.detail_scroll)
+
+    # ------------------------------------------------------------------
+    # Adaptación al tamaño
+    # ------------------------------------------------------------------
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        # Ventanas estrechas: sin póster. Ventanas bajas: sin vista previa en directo
+        # (los segmentos siguen apareciendo en la tabla del Editor).
+        self.poster.setVisible(self.width() >= 880)
+        self.compact = self.height() < 620
+        self._sync_activity()
+        self._elide_title()
+
+    def _elide_title(self) -> None:
+        """Título en un máximo de dos líneas; el completo queda en la información emergente."""
+        text = self._full_title
+        if not text:
+            self.title.setText("")
+            return
+        fm = self.title.fontMetrics()
+        width = max(120, self.title.width())
+        if fm.horizontalAdvance(text) <= width * 2 - fm.averageCharWidth() * 4:
+            self.title.setText(text)
+        else:
+            self.title.setText(fm.elidedText(text, Qt.TextElideMode.ElideRight, int(width * 2 - fm.averageCharWidth() * 6)))
+
+    def _sync_activity(self) -> None:
+        busy = getattr(self, "_busy", False)
+        self.preview.setVisible(busy and not getattr(self, "compact", False))
 
     # ------------------------------------------------------------------
     def set_job(self, job: Job | None, active: bool = False) -> None:
@@ -314,7 +349,9 @@ class JobView(QWidget):
         job = self.job
         if not job:
             return
-        self.title.setText(job.title)
+        self._full_title = job.title
+        self.title.setToolTip(job.title)
+        self._elide_title()
         self.subtitle.setText(describe_source(job))
         self.poster.setPixmap(job_thumbnail(job, 176, 99, 10))
         status = job.status
@@ -340,9 +377,10 @@ class JobView(QWidget):
         self.folder_btn.setEnabled(bool(job.dir and job.outputs_dir.exists()))
         busy = active or running
         # Barra y vista previa solo mientras hay actividad: el amarillo indica «ahora».
+        self._busy = busy
         self.bar.setVisible(busy)
-        self.preview.setVisible(busy)
         self.elapsed.setVisible(busy)
+        self._sync_activity()
         err = job.error or {}
         self.error_box.setVisible(status == JobStatus.ERROR.value and bool(err))
         if err:

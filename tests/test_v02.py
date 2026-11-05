@@ -120,11 +120,11 @@ def test_editor_time_tools_and_save(editor, done_job):
     editor.player._duration = 6.0
     editor.player.seek(3.25)
     editor.set_time_now(COL_END)
-    assert editor.model.item(1, COL_END).text() == "00:00:03,250"
+    assert editor.model.item(1, COL_END).text() == "00:03,250"
     editor.shift_selected(0.1)
-    assert editor.model.item(1, COL_START).text() == "00:00:02,100"
+    assert editor.model.item(1, COL_START).text() == "00:02,100"
     editor.undo.undo()  # deshace el desplazamiento completo (macro)
-    assert editor.model.item(1, COL_START).text() == "00:00:02,000"
+    assert editor.model.item(1, COL_START).text() == "00:02,000"
     assert editor.save()
     edited = docs.load_transcript(store.load(job.id))
     assert edited.segments[1].end == pytest.approx(3.25)
@@ -179,21 +179,26 @@ def test_queue_resumes_after_restart(qtbot, settings, sample_video, fake_whisper
     j1 = store.create(SourceKind.FILE, str(sample_video), JobOptions(source_language="es"))
     j2 = store.create(SourceKind.FILE, str(sample_video), JobOptions(source_language="es"))
     q = JobQueue(store, lambda: settings)
-    q.enqueue(j1.id)
-    q.enqueue(j2.id)
-    qtbot.waitUntil(lambda: store.load(j1.id).current_stage == "transcribe", timeout=20000)
-    q.shutdown()  # se cierra la aplicación a mitad
-    assert store.load(j1.id).status == JobStatus.QUEUED.value
-    assert store.load(j2.id).status == JobStatus.QUEUED.value
+    q2 = None
+    try:
+        q.enqueue(j1.id)
+        q.enqueue(j2.id)
+        qtbot.waitUntil(lambda: store.load(j1.id).current_stage == "transcribe", timeout=20000)
+        q.shutdown()  # se cierra la aplicación a mitad
+        assert store.load(j1.id).status == JobStatus.QUEUED.value
+        assert store.load(j2.id).status == JobStatus.QUEUED.value
 
-    monkeypatch.delenv("FAKE_WHISPER_SLOW")
-    q2 = JobQueue(store, lambda: settings)
-    w = MainWindow(settings, store, q2, run_diagnostics=False)
-    qtbot.addWidget(w)
-    assert "Reanudando 2" in w.status_label.text()
-    qtbot.waitUntil(lambda: store.load(j2.id).status == JobStatus.COMPLETED.value, timeout=60000)
-    assert store.load(j1.id).status == JobStatus.COMPLETED.value
-    q2.shutdown()
+        monkeypatch.delenv("FAKE_WHISPER_SLOW")
+        q2 = JobQueue(store, lambda: settings)
+        w = MainWindow(settings, store, q2, run_diagnostics=False)
+        qtbot.addWidget(w)
+        assert "Reanudando 2" in w.status_label.text()
+        qtbot.waitUntil(lambda: store.load(j2.id).status == JobStatus.COMPLETED.value, timeout=60000)
+        assert store.load(j1.id).status == JobStatus.COMPLETED.value
+    finally:  # una prueba fallida no debe dejar hilos vivos que bloqueen la salida
+        q.shutdown()
+        if q2 is not None:
+            q2.shutdown()
 
 
 # --- Diálogos e identidad visual ---------------------------------------------

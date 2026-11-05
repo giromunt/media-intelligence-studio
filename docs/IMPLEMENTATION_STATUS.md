@@ -6,7 +6,7 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 y v0.3 el mismo d
 
 ## Resultado de la suite
 
-`python -m pytest` → **123 pruebas superadas** (≈41 s).
+`python -m pytest` → **127 pruebas superadas** (≈38 s; tres ejecuciones seguidas sin fallos).
 
 | Archivo | Qué cubre |
 |---|---|
@@ -17,6 +17,7 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 y v0.3 el mismo d
 | `test_ui.py` | ventana principal, diálogos, cola con dos trabajos secuenciales, edición y guardado, recuperación tras cierre |
 | `test_cli.py` | procesamiento sin interfaz |
 | `test_spelling.py` | revisión ortográfica: detección, corrección dirigida, marca con sugerencia; **diccionarios reales de LibreOffice** (es, ca) con el caso «amenándolo» |
+| `test_ui_layout.py` | ventanas y diálogos caben en pantallas de 1280×680 (1080p al 150 %), 1097×590 (175 %) y 1366×728; las filas de botones se reparten en varias líneas |
 | `test_v03.py` | modo «solo vídeo o audio» en los 7 formatos (códecs verificados con ffprobe), copia sin recodificar, recorte exacto y rápido, recorte fuera de rango, recorte con transcripción, cambiar/quitar recorte reutilizando la descarga, descarga de solo un tramo con yt-dlp, migración de manifiestos antiguos, diálogo, marcas de entrada/salida en el editor de extremo a extremo, CLI |
 | `test_v02.py` | miniaturas, rehacer etapas, tiempos sin retraducir, editor (deshacer, reemplazar, Inicio/Fin = ahora, ±0,1 s, clic para saltar), reproductor con vídeo real, cola reanudada tras cerrar, logo, vista previa de estilo |
 | `test_windows_locks.py` | bloqueos transitorios de archivos de Windows (simulados) y garantía de que un trabajo nunca queda «en curso» tras terminar |
@@ -91,6 +92,10 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 | Ejecutable empaquetado (PyInstaller) | pendiente |
 
 ## Problemas conocidos y riesgos
+
+- **Corregido (5 nov 2026, prueba en Windows):** el diálogo «Nuevo trabajo / Opciones» no cabía en pantallas con escalado y los botones quedaban fuera de alcance; la ventana principal exigía 1427×952 px. Ahora todas las ventanas se ajustan a la pantalla disponible, los diálogos tienen desplazamiento con los botones siempre visibles, las filas de botones pasan a varias líneas y el panel del trabajo se desplaza si la ventana es baja.
+- **Corregido:** cambiar de vídeo en el reproductor podía bloquear la aplicación de forma intermitente (pausa del primer fotograma dentro de la señal de estado de Qt).
+- **Corregido:** al reanudar la cola tras cerrar, dos trabajos creados en el mismo segundo podían reanudarse en orden inverso.
 
 - **WebM** recodifica a VP9 cuando el original no lo es: es lento en CPU (del orden de tiempo real o más).
 - **Corte rápido**: el tramo empieza en el fotograma clave anterior al inicio pedido (puede adelantarse unos segundos); para precisión usar el corte exacto.

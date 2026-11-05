@@ -207,6 +207,7 @@ class Job:
     outputs: list[OutputFile] = field(default_factory=list)
     engines: dict = field(default_factory=dict)
     force_stages: list[str] = field(default_factory=list)  # etapas a rehacer en la próxima ejecución
+    queued_at: float = 0.0  # instante exacto en que entró en la cola (para reanudar en orden)
     app_version: str = __version__
     dir: Path | None = None  # no se serializa
 
@@ -319,6 +320,7 @@ class Job:
             "outputs": [asdict(o) for o in self.outputs],
             "engines": self.engines,
             "force_stages": self.force_stages,
+            "queued_at": self.queued_at,
             "app_version": self.app_version,
         }
 
@@ -342,6 +344,7 @@ class Job:
             outputs=[OutputFile.from_dict(o) for o in d.get("outputs", [])],
             engines=d.get("engines", {}) or {},
             force_stages=list(d.get("force_stages", []) or []),
+            queued_at=float(d.get("queued_at") or 0.0),
             app_version=d.get("app_version", __version__),
         )
         job.dir = job_dir

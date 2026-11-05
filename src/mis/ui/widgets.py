@@ -116,7 +116,8 @@ class LivePreview(QWidget):
         super().__init__(parent)
         self.lines: list[tuple[float, str]] = []
         self.caption = "Sin actividad"
-        self.setMinimumHeight(118)
+        self.setMinimumHeight(92)
+        self.setMaximumHeight(130)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def clear(self, caption: str = "Sin actividad") -> None:
@@ -293,6 +294,14 @@ class JobRow(QWidget):
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         self._elide()
+        self._elide_detail()
+
+    def _elide_detail(self) -> None:
+        text = getattr(self, "_full_detail", "")
+        fm = QFontMetrics(self.sub.font())
+        avail = max(40, self.width() - self.THUMB_W - 40 - self.pill.sizeHint().width() - 12)
+        self.sub.setText(fm.elidedText(text, Qt.TextElideMode.ElideRight, avail))
+        self.sub.setToolTip(text if fm.horizontalAdvance(text) > avail else "")
 
     def _elide(self) -> None:
         fm = QFontMetrics(self.title.font())
@@ -305,7 +314,8 @@ class JobRow(QWidget):
         self._elide()
         self.setToolTip(job.title)
         self.pill.set_status(job.status, status_text)
-        self.sub.setText(detail)
+        self._full_detail = detail
+        self._elide_detail()
         running = job.status == JobStatus.RUNNING.value
         self.bar.setVisible(running)
         if running:
