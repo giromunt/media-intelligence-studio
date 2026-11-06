@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QMessageBox,
     QSizePolicy,
     QFormLayout,
     QMenu,
@@ -36,6 +37,7 @@ from mis.ui.layout import flow_row, scrollable
 from mis.ui.segment_editor import SegmentEditor
 from mis.ui.theme import C, mono_font
 from mis.ui.theme import logo_pixmap
+from mis.ui.report_review import ReportReview
 from mis.ui.widgets import LivePreview, StageStrip, StatusPill, job_thumbnail
 
 
@@ -258,6 +260,10 @@ class JobView(QWidget):
         self.editor.regenerate_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
         self.editor.trim_requested.connect(lambda a, b: self.job and self.trim_requested.emit(self.job.id, a, b))
         self.tabs.addTab(self.editor, "Editor")
+        self.review = ReportReview()
+        self.review.apply_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
+        self.editor.frame_requested.connect(self._capture_frame)
+        self.review_index = self.tabs.addTab(self.review, "Informe")
 
         files = QWidget()
         fl = QVBoxLayout(files)
@@ -331,6 +337,44 @@ class JobView(QWidget):
         self.preview.setVisible(busy and not getattr(self, "compact", False))
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _review_stamp(job: Job):
+        """Cambia cuando hay un análisis o capturas nuevos (para recargar la pestaña Informe)."""
+        files = [job.work_dir / "analysis" / "report.json", job.work_dir / "captures" / "captures.json"]
+        return tuple(f.stat().st_mtime if f.exists() else 0 for f in files)
+
+    def _capture_frame(self, at: float) -> None:
+        job = self.job
+        if job is None:
+            return
+        dur = job.work_duration()
+        if at < 0 or (dur and at > dur + 0.05):
+            QMessageBox.information(self, "Capturar fotograma",
+                                    "Ese instante queda fuera del tramo recortado de este trabajo.")
+            return
+        from PySide6.QtWidgets import QApplication
+
+        from mis.engines.ffmpeg import FFmpegTools
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            from mis.core.config import Settings
+
+            tools = FFmpegTools.from_settings(self.settings or Settings())
+            self.review.add_frame(tools, min(at, max(0.0, dur - 0.05)) if dur else at)
+        except Exception as exc:  # noqa: BLE001 - sin trazas al usuario
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Capturar fotograma", f"No se ha podido capturar la imagen.\n{getattr(exc, 'message', exc)}")
+            return
+        QApplication.restoreOverrideCursor()
+        o = job.options
+        if not (o.doc_report or o.doc_guide or o.captures):
+            QMessageBox.information(self, "Capturar fotograma",
+                                    "Captura guardada. Para que salga en un documento, activa «Informe con capturas» "
+                                    "o «Capturas como imágenes» en Opciones…")
+        else:
+            self.progress_text.setText("Captura añadida: revísala en la pestaña Informe y pulsa «Actualizar documentos».")
+
     def release_media(self, job_id: str | None = None) -> None:
         """Cierra el vídeo del reproductor si pertenece a ``job_id`` (o siempre, si es None)."""
         if job_id is None or (self.job is not None and self.job.id == job_id):
@@ -352,9 +396,16 @@ class JobView(QWidget):
             self.elapsed.setText("")
             self._load_log(job)
             self.editor.set_job(job, force=True)
+            self.review.set_job(job, force=True)
         else:
             if job.status != JobStatus.RUNNING.value:
                 self.editor.set_job(job)
+                self.review.set_job(job, force=job.status == JobStatus.COMPLETED.value
+                                    and self._review_stamp(job) != getattr(self, "_last_review_stamp", None))
+        self._last_review_stamp = self._review_stamp(job)
+        o = job.options
+        self.tabs.setTabVisible(self.review_index, not o.media_only and (o.wants_analysis or o.wants_captures))
+        self.editor.frame_btn.setVisible(not o.media_only and job.has_video_stream())
         self.refresh(active)
 
     def refresh(self, active: bool = False) -> None:

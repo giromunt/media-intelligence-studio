@@ -98,6 +98,7 @@ class SegmentEditor(QWidget):
     saved = Signal()
     regenerate_requested = Signal()
     trim_requested = Signal(object, object)  # inicio, fin en segundos del original (None = sin límite)
+    frame_requested = Signal(float)  # captura para el informe, en segundos del medio de trabajo
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -190,7 +191,10 @@ class SegmentEditor(QWidget):
         self.apply_trim_btn = QPushButton("Aplicar recorte")
         self.apply_trim_btn.setProperty("kind", "primary")
         self.apply_trim_btn.clicked.connect(self._apply_trim)
-        tb.addWidget(flow_row(self.in_btn, self.out_btn, self.clear_trim_btn, self.apply_trim_btn))
+        self.frame_btn = QPushButton("Capturar fotograma")
+        self.frame_btn.setToolTip("Añade la imagen actual del vídeo a las capturas del informe (pestaña Informe)")
+        self.frame_btn.clicked.connect(lambda: self.frame_requested.emit(self.player.position - self.offset))
+        tb.addWidget(flow_row(self.in_btn, self.out_btn, self.clear_trim_btn, self.apply_trim_btn, self.frame_btn))
         ll.addWidget(trim_box)
         self.trim_box = trim_box
         self.player.duration_changed.connect(lambda _d: self._refresh_trim())

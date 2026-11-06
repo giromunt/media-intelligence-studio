@@ -219,6 +219,35 @@ def extract_frame(t: FFmpegTools, media: Path, at: float, dest: Path) -> Path:
     return dest
 
 
+def add_manual(t: FFmpegTools, media: Path, at: float, folder: Path) -> Capture:
+    """Añade a la selección el fotograma del instante ``at`` (segundos del medio de trabajo)."""
+    cid = capture_id(at, manual=True)
+    cs = CaptureSet.load(folder)
+    existing = cs.by_id(cid)
+    if existing is not None:
+        if cid in cs.excluded:
+            cs.excluded.remove(cid)
+            cs.save_selection(folder)
+        return existing
+    file = f"{cid}.jpg"
+    extract_frame(t, media, at, folder / file)
+    cap = Capture(cid, round(at, 3), round(at, 3), round(at, 3), file=file, manual=True)
+    cs.captures.append(cap)
+    cs.captures.sort(key=lambda c: c.t)
+    cs.save_selection(folder)
+    return cap
+
+
+def remove_manual(folder: Path, cid: str) -> None:
+    cs = CaptureSet.load(folder)
+    cap = cs.by_id(cid)
+    if cap is None or not cap.manual:
+        return
+    cs.captures.remove(cap)
+    cs.save_selection(folder)
+    (folder / cap.file).unlink(missing_ok=True)
+
+
 def detect(
     t: FFmpegTools,
     media: Path,

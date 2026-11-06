@@ -346,6 +346,11 @@ class Job:
             return float(clip["duration"])
         return float(self.source_info.get("duration") or 0)
 
+    def doc_time_offset(self) -> float:
+        """Segundo del vídeo original en el que empieza el archivo de trabajo (para mostrar minutos)."""
+        clip = self.clip_info()
+        return float(clip["start"]) if clip and clip.get("start") is not None else self.media_offset()
+
     def player_offset(self) -> float:
         """Desplazamiento entre los tiempos de los subtítulos y el archivo que reproduce el editor."""
         clip = self.clip_info()
