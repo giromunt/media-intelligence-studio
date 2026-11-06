@@ -10,6 +10,7 @@ from __future__ import annotations
 import collections
 import logging
 import threading
+import time
 
 from PySide6.QtCore import QObject, QThread, Signal
 
@@ -83,6 +84,7 @@ class JobQueue(QObject):
             job = self.store.load(job_id)
             job.status = JobStatus.QUEUED.value
             job.error = {}
+            job.queued_at = time.time()
             job.save()
             self._pending.append(job_id)
             self._cond.notify()

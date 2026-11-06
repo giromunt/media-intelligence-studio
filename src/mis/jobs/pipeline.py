@@ -258,7 +258,11 @@ class Pipeline:
             self._set_stage(Stage.ACQUIRE, StageState.SKIPPED, "Solo subtítulos: no hay medio que obtener")
             return
         if kind == SourceKind.URL:
-            key = fingerprint("url", job.source, job.options.download_quality)
+            o = job.options
+            section = None
+            if o.trimmed and o.section_download:
+                section = (float(o.trim_start or 0.0), None if o.trim_end is None else float(o.trim_end))
+            key = fingerprint("url", job.source, o.download_quality, section, o.trim_exact if section else None)
             media = job.media_file()
             if media and self._reusable(Stage.ACQUIRE, key, [media]):
                 self._ensure_thumbnail()
@@ -266,13 +270,24 @@ class Pipeline:
                 return
             self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Descargando", key)
             dl = self.engines.downloader()
-            self.log(f"Descargando {job.source} (calidad: {job.options.download_quality})")
-            result = dl.download(job.source, job.source_dir, job.options.download_quality, self.cancel, self.progress)
+            old = job.media_file()
+            if section:
+                self.log(f"Descargando solo el tramo {subfmt.format_clock(section[0])}–"
+                         f"{'final' if section[1] is None else subfmt.format_clock(section[1])} de {job.source}")
+                result = dl.download(job.source, job.source_dir, o.download_quality, self.cancel, self.progress,
+                                     section=section, exact_cuts=o.trim_exact)
+            else:
+                self.log(f"Descargando {job.source} (calidad: {o.download_quality})")
+                result = dl.download(job.source, job.source_dir, o.download_quality, self.cancel, self.progress)
+            if old and old.exists() and old.resolve() != result.path.resolve() and old.parent == job.source_dir:
+                old.unlink(missing_ok=True)  # descarga anterior sustituida (creada por la aplicación)
             job.media_path = job.rel(result.path)
             meta = result.metadata
             if meta.get("title"):
                 job.title = meta["title"]
             job.source_info = {"origin": "url", "url": job.source, "downloaded_at": now_iso(), **meta}
+            if section:
+                job.source_info["section"] = [section[0], section[1]]
             job.engines["yt-dlp"] = getattr(dl, "version", "")
             self.log(f"Descargado: {result.path.name}")
         else:
@@ -302,7 +317,10 @@ class Pipeline:
         self.progress(None, "Analizando el archivo")
         info = ff.probe(self.fft, media)
         job.source_info.update(info)
-        if not info.get("has_audio") and not job.options.subtitle_path:
+        sec = job.source_info.get("section")
+        if sec and sec[1] is None:
+            sec[1] = sec[0] + float(info.get("duration") or 0)
+        if not info.get("has_audio") and not job.options.subtitle_path and not job.options.media_only:
             raise MISError("El archivo no contiene audio.", hint="Elige un vídeo o audio con sonido, o aporta un VTT/SRT.")
         dur = subfmt.format_clock(info.get("duration", 0))
         desc = f"{dur} · " + (f"{info.get('width')}×{info.get('height')} {info.get('video_codec')}" if info.get("has_video") else "solo audio")
@@ -322,17 +340,86 @@ class Pipeline:
             log.debug("Sin miniatura para %s", job.id, exc_info=True)
 
     # ------------------------------------------------------------------
+    # 1b. Recorte
+    # ------------------------------------------------------------------
+    def stage_clip(self) -> None:
+        job = self.job
+        o = job.options
+        if job.source_kind == SourceKind.SUBTITLES.value or not o.trimmed:
+            if job.source_info.pop("clip", None) is not None:
+                job.save()
+            self._set_stage(Stage.CLIP, StageState.SKIPPED, "Sin recorte")
+            return
+        media = job.media_file()
+        assert media is not None
+        total = float(job.source_info.get("duration") or 0)
+        off = job.media_offset()
+        start = max(0.0, float(o.trim_start or 0.0) - off)
+        end = (float(o.trim_end) - off) if o.trim_end is not None else total
+        if total > 0:
+            end = min(end, total)
+            if start >= total - 0.05:
+                raise MISError(
+                    "El inicio del recorte queda después del final del vídeo.",
+                    hint=f"El vídeo dura {subfmt.format_clock(total + off)}. Revisa el recorte en Opciones.",
+                )
+        if end - start < 0.5:
+            raise MISError("El recorte es demasiado corto (menos de medio segundo).",
+                           hint="Revisa los tiempos de inicio y fin en Opciones.")
+        label = f"{subfmt.format_clock(start + off)} – {subfmt.format_clock(end + off)}"
+        if job.section() and start < 0.05 and (total <= 0 or end >= total - 0.3):
+            job.source_info["clip"] = {"start": off, "end": off + (end - start), "duration": end - start, "path": ""}
+            self._set_stage(Stage.CLIP, StageState.DONE, f"{label} · tramo descargado directamente")
+            return
+        key = fingerprint("clip", file_identity(media), round(start, 3), round(end, 3), o.trim_exact)
+        prev = job.clip_info()
+        prev_path = job.path(prev["path"]) if prev.get("path") else None
+        if prev_path and self._reusable(Stage.CLIP, key, [prev_path]):
+            self._set_stage(Stage.CLIP, StageState.DONE, f"{label} · reutilizado")
+            return
+        mode = "exacto (recodifica)" if o.trim_exact else "rápido (sin recodificar)"
+        self._set_stage(Stage.CLIP, StageState.RUNNING, f"Recortando {label}", key)
+        self.log(f"Recortando {label} — corte {mode}.")
+        info = job.source_info
+        clip = ff.cut_media(self.fft, media, job.work_dir, start, end, o.trim_exact, bool(info.get("has_video")),
+                            info.get("video_codec"), info.get("audio_codec"), self.cancel, self.progress)
+        cinfo = ff.probe(self.fft, clip)
+        job.source_info["clip"] = {
+            "path": job.rel(clip), "start": off + start, "end": off + end,
+            "duration": float(cinfo.get("duration") or (end - start)),
+            "video_codec": cinfo.get("video_codec"), "audio_codec": cinfo.get("audio_codec"),
+        }
+        job.save()
+        self._set_stage(Stage.CLIP, StageState.DONE,
+                        f"{label} ({subfmt.format_clock(job.work_duration())}) · {mode.split(' ')[0]}")
+
+    def _work_info(self) -> dict:
+        """Códecs y duración del medio de trabajo (recorte o fuente)."""
+        info = self.job.source_info
+        clip = self.job.clip_info()
+        out = {"has_video": bool(info.get("has_video")), "has_audio": bool(info.get("has_audio")),
+               "video_codec": info.get("video_codec"), "audio_codec": info.get("audio_codec"),
+               "duration": self.job.work_duration()}
+        if clip.get("path"):
+            out.update(video_codec=clip.get("video_codec"), audio_codec=clip.get("audio_codec"))
+        return out
+
+    # ------------------------------------------------------------------
     # 2. Audio
     # ------------------------------------------------------------------
     def _uses_whisper(self) -> bool:
-        return self.job.source_kind != SourceKind.SUBTITLES.value and not self.job.options.subtitle_path
+        return (self.job.source_kind != SourceKind.SUBTITLES.value and not self.job.options.subtitle_path
+                and not self.job.options.media_only)
 
     def stage_audio(self) -> None:
         job = self.job
+        if job.options.media_only:
+            self._set_stage(Stage.AUDIO, StageState.SKIPPED, "Solo vídeo/audio: no se transcribe")
+            return
         if not self._uses_whisper():
             self._set_stage(Stage.AUDIO, StageState.SKIPPED, "Se usan subtítulos existentes")
             return
-        media = job.media_file()
+        media = job.work_media()
         assert media is not None
         wav = job.work_dir / "audio.wav"
         key = fingerprint("audio", file_identity(media))
@@ -340,7 +427,7 @@ class Pipeline:
             self._set_stage(Stage.AUDIO, StageState.DONE, "Reutilizado")
             return
         self._set_stage(Stage.AUDIO, StageState.RUNNING, "Extrayendo audio", key)
-        ff.extract_audio(self.fft, media, wav, job.source_info.get("duration", 0), self.cancel, self.progress)
+        ff.extract_audio(self.fft, media, wav, job.work_duration(), self.cancel, self.progress)
         self._set_stage(Stage.AUDIO, StageState.DONE, f"WAV 16 kHz ({wav.stat().st_size / 1e6:.0f} MB)")
 
     # ------------------------------------------------------------------
@@ -349,6 +436,9 @@ class Pipeline:
     def stage_transcribe(self) -> None:
         job = self.job
         out = docs.transcript_path(job)
+        if job.options.media_only:
+            self._set_stage(Stage.TRANSCRIBE, StageState.SKIPPED, "No solicitado")
+            return
         if not self._uses_whisper():
             sub = Path(job.source if job.source_kind == SourceKind.SUBTITLES.value else job.options.subtitle_path)
             if not sub.is_file():
@@ -368,6 +458,7 @@ class Pipeline:
             doc.language = job.options.source_language or doc.language
             doc.meta.update({"engine": "import", "file": str(sub)})
             doc.save_json(out)
+            self._archive_stale_transcript_edits()
             job.detected_language = doc.language
             if job.source_kind == SourceKind.SUBTITLES.value and not job.source_info:
                 job.source_info = {"origin": "subtitles", "original_path": str(sub)}
@@ -399,7 +490,7 @@ class Pipeline:
             output=job.work_dir / "transcript.whisper.json",
             model=job.options.whisper_model,
             language=job.options.source_language,
-            duration=job.source_info.get("duration", 0),
+            duration=job.work_duration(),
             partial=partial,
         )
         self.log(f"Transcribiendo con Whisper ({job.options.whisper_model}, {lang_txt}).")
@@ -416,12 +507,19 @@ class Pipeline:
                 hint="Comprueba que el audio contiene voz y que el idioma de origen es correcto.",
             )
         doc.save_json(out)
+        self._archive_stale_transcript_edits()
         req.output.unlink(missing_ok=True)
         partial.unlink(missing_ok=True)
         job.detected_language = doc.language
         job.engines["whisper"] = doc.meta
         self.log(f"Transcripción terminada: {len(doc.segments)} segmentos · idioma {languages.name(doc.language)}.")
         self._set_stage(Stage.TRANSCRIBE, StageState.DONE, f"{len(doc.segments)} segmentos · {languages.name(doc.language)}")
+
+    def _archive_stale_transcript_edits(self) -> None:
+        """Una transcripción nueva deja obsoletas las correcciones anteriores: se apartan, no se borran."""
+        bak = docs.discard_transcript_edits(self.job)
+        if bak:
+            self.log(f"Aviso: hay una transcripción nueva; las correcciones anteriores se han guardado en {bak.name}.")
 
     def _restore_language(self) -> None:
         if not self.job.detected_language:
@@ -434,7 +532,7 @@ class Pipeline:
     # ------------------------------------------------------------------
     def stage_translate(self) -> None:
         job = self.job
-        targets = job.effective_targets()
+        targets = [] if job.options.media_only else job.effective_targets()
         if not targets:
             self._set_stage(Stage.TRANSLATE, StageState.SKIPPED, "Sin traducción")
             return
@@ -529,6 +627,10 @@ class Pipeline:
 
     def stage_export(self) -> None:
         job = self.job
+        if job.options.media_only:
+            job.outputs = [o for o in job.outputs if o.variant in VIDEO_VARIANTS]
+            self._set_stage(Stage.EXPORT, StageState.SKIPPED, "No solicitado")
+            return
         self._set_stage(Stage.EXPORT, StageState.RUNNING, "Generando archivos")
         stem = output_stem(job)
         job.outputs_dir.mkdir(parents=True, exist_ok=True)
@@ -560,73 +662,92 @@ class Pipeline:
                     ) from exc
                 label = f"{kind.upper()} · {languages.name(lang) if lang != 'original' else 'Original'}"
                 new_outputs.append(OutputFile(kind, job.rel(path), None if lang == "original" else lang, variant, label))
-        job.outputs = [o for o in job.outputs if o.kind in ("mp4", "mkv")] + new_outputs
+        job.outputs = [o for o in job.outputs if o.variant in VIDEO_VARIANTS] + new_outputs
         job.save()
         self.log(f"Exportados {len(new_outputs)} archivos de subtítulos/texto.")
         self._set_stage(Stage.EXPORT, StageState.DONE, f"{len(new_outputs)} archivos")
 
     # ------------------------------------------------------------------
-    # 6. Vídeo con subtítulos
+    # 6. Vídeo y audio finales
     # ------------------------------------------------------------------
     def stage_video(self) -> None:
         job = self.job
-        mode = job.options.video_mode
-        if mode == "none":
+        o = job.options
+        fmt = o.output_format if o.output_format in ff.FORMATS else "mp4"
+        wanted = ["plain"] if o.media_only else [v for v in o.video_outputs if v in ("plain", "soft", "burn")]
+        if not wanted:
+            job.outputs = [x for x in job.outputs if x.variant not in VIDEO_VARIANTS]
             self._set_stage(Stage.VIDEO, StageState.SKIPPED, "No solicitado")
             return
         if job.source_kind == SourceKind.SUBTITLES.value:
             self._set_stage(Stage.VIDEO, StageState.SKIPPED, "No hay vídeo de origen (solo subtítulos)")
             return
-        if not job.has_video_stream():
+        winfo = self._work_info()
+        audio_fmt = ff.FORMATS[fmt].audio_only
+        if not winfo["has_video"] and not audio_fmt:
+            if o.media_only:
+                raise MISError(f"La fuente es solo audio: no se puede crear un {fmt.upper()}.",
+                               hint="Elige MP3, M4A o WAV en Opciones.")
             self._set_stage(Stage.VIDEO, StageState.SKIPPED, "La fuente es solo audio")
             return
-        media = job.media_file()
-        assert media is not None
-        documents = self._documents()
-        by_lang = {lang: (variant, doc) for lang, variant, doc in documents}
+        if audio_fmt and not o.media_only:
+            fmt = "mp4"  # en modo subtítulos solo se ofrecen formatos de vídeo
+        work = job.work_media()
+        assert work is not None
         stem = output_stem(job)
-        info = job.source_info
-        duration = float(info.get("duration") or 0)
+        duration = winfo["duration"]
         s = self.settings
+        trim_tag = ""
+        clip = job.clip_info()
+        if clip:
+            trim_tag = f".recorte {_tag_time(clip['start'])}-{_tag_time(clip['end'])}"
 
-        # SRT intermedios (se regeneran siempre; son baratos)
+        by_lang: dict = {}
         srt_files: dict[str, Path] = {}
-        for lang, (_variant, doc) in by_lang.items():
-            p = job.work_dir / f"video_{lang}.srt"
-            p.write_text(subfmt.to_srt(self._prepared(doc)), encoding="utf-8")
-            srt_files[lang] = p
-
+        if "soft" in wanted or "burn" in wanted:
+            for lang, variant, doc in self._documents():
+                by_lang[lang] = (variant, doc)
+                p = job.work_dir / f"video_{lang}.srt"
+                p.write_text(subfmt.to_srt(self._prepared(doc)), encoding="utf-8")
+                srt_files[lang] = p
         targets = job.effective_targets()
-        burn_lang = job.options.burn_language or (targets[0] if targets else next(iter(by_lang)))
-        if burn_lang not in by_lang:
-            burn_lang = next(iter(by_lang))
-        style = [
-            s.burn_font, s.burn_font_size, s.burn_primary_color, s.burn_outline_color, s.burn_outline,
-            s.burn_box_background, s.burn_margin_v, s.burn_crf, s.burn_preset,
-        ]
+        burn_lang = ""
+        if "burn" in wanted:
+            burn_lang = o.burn_language or (targets[0] if targets else next(iter(by_lang)))
+            if burn_lang not in by_lang:
+                burn_lang = next(iter(by_lang))
+        style = [s.burn_font, s.burn_font_size, s.burn_primary_color, s.burn_outline_color, s.burn_outline,
+                 s.burn_box_background, s.burn_margin_v, s.burn_crf, s.burn_preset]
         planned: list[tuple[str, Path, str]] = []
-        if mode in ("burn", "both"):
-            planned.append(("burn", job.outputs_dir / f"{stem}.subtitulado-{burn_lang}.mp4",
-                            fingerprint("burn", file_identity(media), file_sha(srt_files[burn_lang]), style)))
-        if mode in ("soft", "both"):
-            ext = "mkv" if job.options.soft_container == "mkv" else "mp4"
-            planned.append(("soft", job.outputs_dir / f"{stem}.pistas.{ext}",
-                            fingerprint("soft", file_identity(media), {k: file_sha(v) for k, v in srt_files.items()}, ext)))
+        ident = file_identity(work)
+        if "plain" in wanted:
+            planned.append(("plain", job.outputs_dir / f"{stem}{trim_tag}.{fmt}", fingerprint("plain", ident, fmt)))
+        if "soft" in wanted:
+            planned.append(("soft", job.outputs_dir / f"{stem}{trim_tag}.pistas.{fmt}",
+                            fingerprint("soft", ident, {k: file_sha(v) for k, v in srt_files.items()}, fmt)))
+        if "burn" in wanted:
+            planned.append(("burn", job.outputs_dir / f"{stem}{trim_tag}.subtitulado-{burn_lang}.{fmt}",
+                            fingerprint("burn", ident, file_sha(srt_files[burn_lang]), style, fmt)))
         key = fingerprint([p[2] for p in planned])
         if self._reusable(Stage.VIDEO, key, [p[1] for p in planned]):
             self._set_stage(Stage.VIDEO, StageState.DONE, "Reutilizado")
-            self._register_videos(planned, burn_lang, by_lang)
+            self._register_videos(planned, burn_lang, by_lang, fmt)
             return
-        self._set_stage(Stage.VIDEO, StageState.RUNNING, "Generando vídeo", key)
+        self._set_stage(Stage.VIDEO, StageState.RUNNING, "Generando", key)
         for kind, dest, _k in planned:
             self.cancel.raise_if_cancelled()
-            if kind == "burn":
-                self.log(f"Incrustando subtítulos ({languages.name(burn_lang) if burn_lang != 'original' else 'original'}). "
-                         "Requiere recodificar la imagen (H.264, CRF {}).".format(s.burn_crf))
-                ff.burn_subtitles(self.fft, s, media, srt_files[burn_lang], dest, duration,
-                                  info.get("audio_codec"), self.cancel, self.progress)
+            if kind == "plain":
+                _p, reenc = ff.convert_media(self.fft, work, dest, fmt, duration, winfo["video_codec"],
+                                             winfo["audio_codec"], winfo["has_video"], self.cancel, self.progress)
+                how = "recodificado" if reenc else ("convertido" if audio_fmt else "copiado sin recodificar")
+                self.log(f"{'Audio' if audio_fmt else 'Vídeo'} {fmt.upper()} {how}.")
+            elif kind == "burn":
+                self.log(f"Incrustando subtítulos ({languages.name(burn_lang) if burn_lang != 'original' else 'original'}) "
+                         f"en {fmt.upper()}. Requiere recodificar la imagen.")
+                ff.burn_subtitles(self.fft, s, work, srt_files[burn_lang], dest, duration,
+                                  winfo["audio_codec"], self.cancel, self.progress, fmt=fmt)
             else:
-                default_lang = targets[0] if targets else next(iter(by_lang))
+                default_lang = targets[0] if targets and targets[0] in by_lang else next(iter(by_lang))
                 order = [default_lang] + [lng for lng in by_lang if lng != default_lang]
                 tracks = [
                     ff.SubtitleTrack(
@@ -638,25 +759,44 @@ class Pipeline:
                     )
                     for lng in order
                 ]
-                self.log(f"Añadiendo {len(tracks)} pistas seleccionables sin recodificar la imagen ({dest.suffix[1:].upper()}).")
-                ff.mux_soft_subtitles(self.fft, media, tracks, dest, duration, info.get("video_codec"),
-                                      info.get("audio_codec"), dest.suffix[1:], self.cancel, self.progress)
-            self.log(f"Vídeo generado: {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
-        self._register_videos(planned, burn_lang, by_lang)
+                self.log(f"Añadiendo {len(tracks)} pistas seleccionables ({fmt.upper()}).")
+                ff.mux_soft_subtitles(self.fft, work, tracks, dest, duration, winfo["video_codec"],
+                                      winfo["audio_codec"], fmt, self.cancel, self.progress)
+            self.log(f"Generado: {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
+        self._register_videos(planned, burn_lang, by_lang, fmt)
         self._set_stage(Stage.VIDEO, StageState.DONE, ", ".join(p[1].name for p in planned))
 
-    def _register_videos(self, planned, burn_lang, by_lang) -> None:
+    def _register_videos(self, planned, burn_lang, by_lang, fmt) -> None:
         job = self.job
         vids = []
+        audio = ff.FORMATS[fmt].audio_only
         for kind, dest, _ in planned:
-            if kind == "burn":
-                label = "Vídeo con subtítulos incrustados · " + (languages.name(burn_lang) if burn_lang != "original" else "Original")
-                vids.append(OutputFile("mp4", job.rel(dest), None if burn_lang == "original" else burn_lang, "burned", label))
+            ext = dest.suffix[1:]
+            if kind == "plain":
+                label = (f"Audio {ext.upper()}" if audio else f"Vídeo sin subtítulos ({ext.upper()})")
+                if job.clip_info():
+                    label += " · recortado"
+                vids.append(OutputFile(ext, job.rel(dest), None, "plain", label))
+            elif kind == "burn":
+                label = f"Vídeo con subtítulos incrustados · " + (
+                    languages.name(burn_lang) if burn_lang != "original" else "Original") + f" ({ext.upper()})"
+                vids.append(OutputFile(ext, job.rel(dest), None if burn_lang == "original" else burn_lang, "burned", label))
             else:
-                label = f"Vídeo con {len(by_lang)} pistas seleccionables ({dest.suffix[1:].upper()})"
-                vids.append(OutputFile(dest.suffix[1:], job.rel(dest), None, "soft", label))
-        job.outputs = [o for o in job.outputs if o.kind not in ("mp4", "mkv")] + vids
+                label = f"Vídeo con {len(by_lang)} pistas seleccionables ({ext.upper()})"
+                vids.append(OutputFile(ext, job.rel(dest), None, "soft", label))
+        job.outputs = [x for x in job.outputs if x.variant not in VIDEO_VARIANTS] + vids
         job.save()
+
+
+VIDEO_VARIANTS = ("plain", "soft", "burned")
+
+
+def _tag_time(seconds: float) -> str:
+    """Marca de tiempo válida en nombres de archivo de Windows: 1h02m03s / 02m03s."""
+    total = int(round(seconds))
+    h, rem = divmod(total, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}h{m:02d}m{sec:02d}s" if h else f"{m:02d}m{sec:02d}s"
 
 
 def stage_summary(job: Job) -> list[tuple[str, str, str]]:

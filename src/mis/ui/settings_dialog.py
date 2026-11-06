@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from mis.core.config import Settings
 from mis.core.netpolicy import is_local_url
 from mis.engines import tools
+from mis.ui.layout import cap_to_screen, fit_to_screen, scrollable
 from mis.engines.downloader import QUALITY_LABELS
 from mis.engines.transcriber import MODEL_HINTS, WHISPER_MODELS
 
@@ -66,7 +67,8 @@ class StylePreview(QWidget):
     def __init__(self, style_provider) -> None:
         super().__init__()
         self.style_provider = style_provider
-        self.setMinimumSize(360, 170)
+        self.setMinimumSize(240, 135)
+        self.setMaximumHeight(190)
 
     def paintEvent(self, _e) -> None:
         from mis.ui.caption import paint_caption
@@ -120,7 +122,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings: Settings, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Ajustes")
-        self.setMinimumWidth(820)
+        self.setMinimumWidth(520)
         self.settings = copy.deepcopy(settings)
         s = self.settings
         exe = "Ejecutables (*.exe);;Todos los archivos (*)"
@@ -144,7 +146,7 @@ class SettingsDialog(QDialog):
         self.resume_queue = QCheckBox("Reanudar automáticamente la cola al abrir la aplicación")
         self.resume_queue.setChecked(s.resume_queue_on_start)
         gf.addRow("", self.resume_queue)
-        tabs.addTab(g, "General")
+        tabs.addTab(scrollable(g), "General")
 
         # Herramientas
         t = QWidget()
@@ -159,7 +161,7 @@ class SettingsDialog(QDialog):
         tf.addRow("Buscar herramientas en", self.search_root)
         tf.addRow("", _hint("Si dejas un campo vacío se busca en el PATH y, después, dentro de esta carpeta "
                             "(solo lectura; nunca se modifica su contenido)."))
-        tabs.addTab(t, "Herramientas")
+        tabs.addTab(scrollable(t), "Herramientas")
 
         # Whisper
         w = QWidget()
@@ -190,7 +192,7 @@ class SettingsDialog(QDialog):
         self.threads.setSpecialValueText("Automático")
         self.threads.setValue(s.whisper_threads)
         wf.addRow("Hilos de CPU", self.threads)
-        tabs.addTab(w, "Whisper")
+        tabs.addTab(scrollable(w), "Whisper")
 
         # Traducción
         tr = QWidget()
@@ -223,7 +225,7 @@ class SettingsDialog(QDialog):
                              "se le pide que la corrija y, si no lo logra, el segmento se marca con una sugerencia."))
         trf.addRow("", _hint("Solo se admiten direcciones de este equipo (localhost). "
                              "La transcripción nunca se envía a servicios externos."))
-        tabs.addTab(tr, "Traducción")
+        tabs.addTab(scrollable(tr), "Traducción")
 
         # Subtítulos
         st = QWidget()
@@ -252,6 +254,7 @@ class SettingsDialog(QDialog):
         self.font_size.setValue(s.burn_font_size)
         sf.addRow("Tamaño", self.font_size)
         colors = QHBoxLayout()
+        colors.setSpacing(6)
         self.color_text = ColorButton(s.burn_primary_color)
         self.color_outline = ColorButton(s.burn_outline_color)
         colors.addWidget(QLabel("Texto"))
@@ -278,15 +281,20 @@ class SettingsDialog(QDialog):
         sf.addRow("Calidad (CRF)", self.crf)
         sf.addRow("", _hint("CRF más bajo = más calidad y archivos más grandes. 18–22 es un buen equilibrio."))
         st_wrap = QWidget()
-        sw = QHBoxLayout(st_wrap)
-        sw.addWidget(st, 1)
-        prev_col = QVBoxLayout()
-        prev_col.addWidget(QLabel("Vista previa"))
+        sw = QVBoxLayout(st_wrap)
+        sw.setContentsMargins(0, 8, 0, 0)
+        prev_row = QHBoxLayout()
         self.preview = StylePreview(self._style_settings)
-        prev_col.addWidget(self.preview)
-        prev_col.addWidget(_hint("Proporción real respecto a un vídeo 16:9. El reproductor del editor usa el mismo estilo."))
-        prev_col.addStretch(1)
-        sw.addLayout(prev_col, 1)
+
+        prev_row.addWidget(self.preview, 3)
+        prev_txt = QVBoxLayout()
+        prev_txt.addWidget(QLabel("Vista previa"))
+        prev_txt.addWidget(_hint("Así quedarán los subtítulos incrustados en un vídeo 16:9. "
+                                 "El reproductor del editor usa el mismo estilo."))
+        prev_txt.addStretch(1)
+        prev_row.addLayout(prev_txt, 2)
+        sw.addLayout(prev_row)
+        sw.addWidget(scrollable(st), 1)
         for w in (self.font_size, self.outline, self.margin, self.max_chars):
             w.valueChanged.connect(self.preview.update)
         self.font.textChanged.connect(self.preview.update)
@@ -311,7 +319,7 @@ class SettingsDialog(QDialog):
         df.addRow("", _hint("Solo para contenido al que ya tienes acceso legítimo con tu cuenta (p. ej. publicaciones de X "
                             "que exigen iniciar sesión). yt-dlp leerá las cookies de ese navegador en este equipo; "
                             "no se guardan en la aplicación."))
-        tabs.addTab(d, "Descargas")
+        tabs.addTab(scrollable(d), "Descargas")
 
         btns = QHBoxLayout()
         btns.addStretch(1)
@@ -323,6 +331,14 @@ class SettingsDialog(QDialog):
         btns.addWidget(cancel)
         btns.addWidget(ok)
         root.addLayout(btns)
+        self._finish_layout()
+
+    def _finish_layout(self) -> None:
+        for form in self.findChildren(QFormLayout):
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        cap_to_screen(self)
+        fit_to_screen(self, 880, 660)
 
     def _style_settings(self) -> Settings:
         s = copy.copy(self.settings)

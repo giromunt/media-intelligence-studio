@@ -71,7 +71,7 @@ class JobStore:
         Se devuelven en el orden en que se crearon, para reanudar la cola tal cual.
         """
         recovered = []
-        for job in sorted(self.list(), key=lambda j: j.created_at):
+        for job in sorted(self.list(), key=lambda j: (j.queued_at or float("inf"), j.created_at, j.id)):
             if job.status in (JobStatus.RUNNING.value, JobStatus.QUEUED.value):
                 job.status = JobStatus.INTERRUPTED.value
                 for rec in job.stages.values():

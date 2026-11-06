@@ -51,8 +51,7 @@ class MainWindow(QMainWindow):
         self.checks: list = []
 
         self.setWindowTitle(APP_NAME)
-        self.resize(1320, 840)
-        self.setMinimumSize(980, 640)
+        self.setMinimumSize(780, 520)
         self.setAcceptDrops(True)
 
         central = QWidget()
@@ -63,6 +62,8 @@ class MainWindow(QMainWindow):
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setHandleWidth(1)
+        split.setChildrenCollapsible(False)
+        self.main_split = split
         split.addWidget(self._build_sidebar())
         self.view = JobView()
         self.view.run_requested.connect(self.run_job)
@@ -71,10 +72,13 @@ class MainWindow(QMainWindow):
         self.view.show_new_job.connect(lambda: self.new_job())
         self.view.options_requested.connect(self.edit_job_options)
         self.view.redo_requested.connect(self.redo_stage)
+        self.view.trim_requested.connect(self.apply_trim)
         self.view.editor.set_settings(self.settings)
         split.addWidget(self.view)
         split.setStretchFactor(1, 1)
-        split.setSizes([330, 990])
+        split.setSizes([310, 1010])
+        self._user_side = False
+        split.splitterMoved.connect(lambda *_: setattr(self, "_user_side", True))
         root.addWidget(split, 1)
         self.setCentralWidget(central)
 
@@ -105,11 +109,7 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self._tick)
         self._timer.start(1000)
 
-        if settings.window_geometry:
-            try:
-                self.restoreGeometry(QByteArray.fromBase64(settings.window_geometry.encode()))
-            except Exception:
-                pass
+        self._place_window(settings.window_geometry)
 
         recovered = self.store.recover_interrupted()
         self.reload_jobs()
@@ -139,27 +139,34 @@ class MainWindow(QMainWindow):
         lay.setSpacing(10)
         logo = QLabel()
         logo.setPixmap(logo_pixmap(34))
+        logo.setToolTip("Media Intelligence Studio")
         lay.addWidget(logo)
-        brand = QVBoxLayout()
+        self.brand = QWidget()
+        brand = QVBoxLayout(self.brand)
+        brand.setContentsMargins(0, 0, 12, 0)
         brand.setSpacing(0)
         title = QLabel("Media Intelligence Studio")
         title.setObjectName("AppTitle")
-        sub = QLabel("Transcribe, traduce y subtitula en local")
-        sub.setObjectName("AppSub")
+        self.brand_sub = QLabel("Transcribe, traduce y subtitula en local")
+        self.brand_sub.setObjectName("AppSub")
         brand.addWidget(title)
-        brand.addWidget(sub)
-        lay.addLayout(brand)
-        lay.addSpacing(22)
+        brand.addWidget(self.brand_sub)
+        lay.addWidget(self.brand)
         self.url_bar = QLineEdit()
         self.url_bar.setObjectName("UrlBar")
-        self.url_bar.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro  —  o arrastra archivos a la ventana")
+        self.url_bar.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro")
+        self.url_bar.setToolTip("También puedes arrastrar vídeos, audios o subtítulos a la ventana (Ctrl+L para ir aquí)")
         self.url_bar.setClearButtonEnabled(True)
+        self.url_bar.setMinimumWidth(160)
         self.url_bar.returnPressed.connect(self._submit_url)
         lay.addWidget(self.url_bar, 1)
         files = QPushButton("Importar archivos…")
+        files.setToolTip("Elegir vídeos, audios o subtítulos de este ordenador")
         files.clicked.connect(self._import_files)
+        self.import_btn = files
         lay.addWidget(files)
         new = QPushButton("Nuevo trabajo")
+        new.setToolTip("Nuevo trabajo (Ctrl+N)")
         new.setProperty("kind", "primary")
         new.clicked.connect(lambda: self.new_job())
         lay.addWidget(new)
@@ -173,10 +180,40 @@ class MainWindow(QMainWindow):
         lay.addWidget(settings)
         return bar
 
+    # ------------------------------------------------------------------
+    # Tamaño y posición
+    # ------------------------------------------------------------------
+    def _place_window(self, saved: str) -> None:
+        """Restaura la posición guardada solo si sigue cabiendo en una pantalla actual."""
+        from mis.ui.layout import available_geometry, fit_to_screen
+
+        if saved:
+            try:
+                self.restoreGeometry(QByteArray.fromBase64(saved.encode()))
+                geo = self.frameGeometry()
+                avail = available_geometry(self)
+                visible = geo.intersected(avail)
+                if visible.width() >= 300 and visible.height() >= 200 and geo.height() <= avail.height() + 40:
+                    return
+            except Exception:
+                pass
+        fit_to_screen(self, 1360, 860)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        w = self.width()
+        # Barra superior compacta en ventanas estrechas.
+        self.brand_sub.setVisible(w >= 1280)
+        self.brand.setVisible(w >= 1080)
+        self.import_btn.setText("Importar archivos…" if w >= 980 else "Importar…")
+        if not getattr(self, "_user_side", True):
+            side = max(230, min(330, int(w * 0.24)))
+            self.main_split.setSizes([side, max(400, w - side)])
+
     def _build_sidebar(self) -> QWidget:
         side = QFrame()
         side.setObjectName("Sidebar")
-        side.setMinimumWidth(300)
+        side.setMinimumWidth(230)
         lay = QVBoxLayout(side)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -237,7 +274,8 @@ class MainWindow(QMainWindow):
         elif status == JobStatus.ERROR.value:
             detail = (job.error or {}).get("message", "")
         elif status == JobStatus.COMPLETED.value:
-            detail = f"{len(job.outputs)} archivos"
+            n = len(job.outputs)
+            detail = f"{n} archivo{'s' if n != 1 else ''}"
         else:
             kind = {"url": "Enlace", "file": "Archivo", "subtitles": "Subtítulos"}.get(job.source_kind, "")
             detail = kind
@@ -309,6 +347,24 @@ class MainWindow(QMainWindow):
             return
         job = self.store.load(job_id)
         job.options = dlg.result_options
+        job.save()
+        self.queue.enqueue(job_id)
+
+    def apply_trim(self, job_id: str, start, end) -> None:
+        if self.queue.is_active(job_id):
+            return
+        job = self.store.load(job_id)
+        if not job.options.media_only and job.stage(Stage.TRANSCRIBE).state == "done":
+            r = QMessageBox.question(
+                self, "Aplicar recorte",
+                "Al cambiar el tramo se volverá a transcribir y traducir solo esa parte, y los vídeos y subtítulos "
+                "se generarán a partir de ella. Las correcciones actuales no se borran: se guardan como copia (.bak).\n\n"
+                "¿Continuar?",
+            )
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        job.options.trim_start = start
+        job.options.trim_end = end
         job.save()
         self.queue.enqueue(job_id)
 

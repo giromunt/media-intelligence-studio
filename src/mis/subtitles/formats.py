@@ -34,6 +34,39 @@ def format_timestamp(seconds: float, sep: str = ",", always_hours: bool = True) 
     return f"{m:02d}:{s:02d}{sep}{ms:03d}"
 
 
+def parse_clock_input(text: str) -> float | None:
+    """Tiempo escrito por el usuario: «83», «83,5», «1:23», «01:02:03.5». Vacío = None.
+
+    Lanza ValueError si no se entiende.
+    """
+    t = (text or "").strip().replace(",", ".")
+    if not t:
+        return None
+    parts = t.split(":")
+    if len(parts) > 3 or any(p == "" for p in parts):
+        raise ValueError(f"Tiempo no válido: {text!r}")
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError as exc:
+        raise ValueError(f"Tiempo no válido: {text!r}") from exc
+    if any(n < 0 for n in nums) or any(n >= 60 for n in nums[1:]):
+        raise ValueError(f"Tiempo no válido: {text!r}")
+    secs = 0.0
+    for n in nums:
+        secs = secs * 60 + n
+    return secs
+
+
+def format_clock_precise(seconds: float) -> str:
+    """h:mm:ss.d o m:ss.d para campos editables."""
+    total = max(0.0, seconds)
+    h, rem = divmod(int(total), 3600)
+    m, s = divmod(rem, 60)
+    frac = int(round((total - int(total)) * 10)) % 10
+    base = f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:d}:{s:02d}"
+    return base + (f".{frac}" if frac else "")
+
+
 def format_clock(seconds: float) -> str:
     """hh:mm:ss para mostrar en la interfaz."""
     total = max(0, int(seconds))

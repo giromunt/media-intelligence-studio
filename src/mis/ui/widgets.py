@@ -21,6 +21,7 @@ STATE_STYLE = {
 
 SHORT_STAGE = {
     "acquire": "Fuente",
+    "clip": "Recorte",
     "audio": "Audio",
     "transcribe": "Transcripción",
     "translate": "Traducción",
@@ -42,10 +43,16 @@ class StageStrip(QWidget):
     def set_job(self, job: Job | None) -> None:
         self.states = []
         if job:
+            from mis.jobs.model import SUBTITLE_STAGES
+
             for st in STAGE_ORDER:
+                if job.options.media_only and st in SUBTITLE_STAGES:
+                    continue  # en «solo vídeo» no hay transcripción ni subtítulos
                 rec = job.stage(st)
                 self.states.append((st.value, rec.state, rec.message))
-        tips = [f"{STAGE_LABELS[STAGE_ORDER[i]]}: {m or s}" for i, (_k, s, m) in enumerate(self.states)]
+        from mis.jobs.model import Stage as _Stage
+
+        tips = [f"{STAGE_LABELS[_Stage(k)]}: {m or s}" for (k, s, m) in self.states]
         self.setToolTip("\n".join(tips))
         self.update()
 
@@ -62,6 +69,8 @@ class StageStrip(QWidget):
         margin = 40
         step = (w - 2 * margin) / max(1, n - 1)
         y = 16
+        if n == 1:
+            step = 0
         # línea base
         p.setPen(QPen(QColor(C["line"]), 2))
         p.drawLine(int(margin), y, int(w - margin), y)
@@ -107,7 +116,8 @@ class LivePreview(QWidget):
         super().__init__(parent)
         self.lines: list[tuple[float, str]] = []
         self.caption = "Sin actividad"
-        self.setMinimumHeight(118)
+        self.setMinimumHeight(92)
+        self.setMaximumHeight(130)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def clear(self, caption: str = "Sin actividad") -> None:
@@ -284,6 +294,14 @@ class JobRow(QWidget):
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         self._elide()
+        self._elide_detail()
+
+    def _elide_detail(self) -> None:
+        text = getattr(self, "_full_detail", "")
+        fm = QFontMetrics(self.sub.font())
+        avail = max(40, self.width() - self.THUMB_W - 40 - self.pill.sizeHint().width() - 12)
+        self.sub.setText(fm.elidedText(text, Qt.TextElideMode.ElideRight, avail))
+        self.sub.setToolTip(text if fm.horizontalAdvance(text) > avail else "")
 
     def _elide(self) -> None:
         fm = QFontMetrics(self.title.font())
@@ -296,7 +314,8 @@ class JobRow(QWidget):
         self._elide()
         self.setToolTip(job.title)
         self.pill.set_status(job.status, status_text)
-        self.sub.setText(detail)
+        self._full_detail = detail
+        self._elide_detail()
         running = job.status == JobStatus.RUNNING.value
         self.bar.setVisible(running)
         if running:

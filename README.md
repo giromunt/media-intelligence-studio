@@ -2,7 +2,7 @@
 
 Aplicación de escritorio para Windows que descarga o importa vídeos, los transcribe con Whisper, traduce los subtítulos con un modelo local (Ollama) y genera TXT, SRT, VTT y vídeos MP4/MKV con subtítulos incrustados o seleccionables. Todo se procesa en el propio ordenador.
 
-> Estado: **versión 0.2**. Qué está probado y qué falta validar en Windows: [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Arquitectura y decisiones: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Requisitos: [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
+> Estado: **versión 0.3**. Qué está probado y qué falta validar en Windows: [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Arquitectura y decisiones: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Requisitos: [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
 
 ## Qué hace
 
@@ -11,8 +11,10 @@ Aplicación de escritorio para Windows que descarga o importa vídeos, los trans
 - **Traducción** a castellano, catalán, inglés, francés, alemán, italiano o portugués con Ollama en local (por defecto `gemma3:4b`), por lotes con contexto, glosario y marcas de revisión (cifras que no coinciden, líneas sin traducir).
 - **Revisión ortográfica** de cada traducción con diccionarios de LibreOffice: si el modelo inventa una palabra, se le pide que la corrija y, si no lo consigue, la línea queda marcada con una sugerencia.
 - **Editor con reproductor**: el vídeo muestra el subtítulo con el estilo con que se incrustará; clic en una línea para saltar a ese momento, ajustar inicio/fin al instante actual, deshacer/rehacer, buscar y reemplazar. Las correcciones se guardan aparte y nunca sobrescriben el resultado automático.
+- **Solo vídeo o audio**: descarga o convierte sin transcribir, en MP4, MKV, MOV, WebM, MP3, M4A o WAV; se copia sin recodificar siempre que el formato lo admite.
+- **Recorte**: quédate con un tramo (desde/hasta al crear el trabajo, o marcando entrada y salida mientras ves el vídeo). Con enlaces, se descarga solo ese tramo.
 - **Control de trabajos**: cambiar idiomas, modelo o vídeo de un trabajo existente, rehacer una etapa concreta y reanudar la cola automáticamente al abrir.
-- **Exportación**: TXT limpio, SRT, VTT y JSON con tiempos; vídeo con **pistas seleccionables** (sin recodificar) y/o con **subtítulos incrustados** (estilo configurable).
+- **Exportación**: TXT limpio, SRT, VTT y JSON con tiempos; vídeo **sin subtítulos**, con **pistas seleccionables** (sin recodificar) y/o con **subtítulos incrustados** (estilo configurable), en el formato elegido.
 - **Cola de trabajos** no bloqueante, con progreso, tiempo transcurrido, registro por trabajo, cancelación y errores explicados.
 - **Reutilización**: cada etapa guarda su resultado; al reprocesar solo se repite lo que ha cambiado (añadir un idioma no vuelve a transcribir; cambiar el estilo no vuelve a traducir).
 - **Diagnóstico** de FFmpeg, yt-dlp, Deno, Whisper y Ollama, con indicaciones para resolver cada problema.
@@ -64,6 +66,7 @@ MediaIntelligenceStudio\
 .venv\Scripts\python -m pytest
 .venv\Scripts\python -m mis.cli diagnose
 .venv\Scripts\python -m mis.cli process "D:\videos\charla.mp4" --lang es --to en --video both
+.venv\Scripts\python -m mis.cli process https://youtu.be/xxxx --mode media --format mp4 --start 12:30 --end 14:05
 ```
 
 Las pruebas usan FFmpeg real (vídeos generados con nombres con espacios, acentos y comillas), el *worker* real de Whisper con un modelo simulado y un servidor Ollama simulado en `localhost`.

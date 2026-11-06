@@ -44,13 +44,17 @@ class DiagnosticsDialog(QDialog):
         super().__init__(parent)
         self.settings = settings
         self.setWindowTitle("Diagnóstico")
-        self.resize(860, 520)
+        from mis.ui.layout import cap_to_screen, fit_to_screen
+
+        cap_to_screen(self)
+        fit_to_screen(self, 860, 520)
         lay = QVBoxLayout(self)
         self.summary = QLabel("Comprobando herramientas…")
         self.summary.setObjectName("SectionTitle")
         lay.addWidget(self.summary)
         sub = QLabel("Comprobación local de FFmpeg, yt-dlp, Whisper y Ollama. No se envía nada fuera del equipo.")
         sub.setObjectName("Muted")
+        sub.setWordWrap(True)
         lay.addWidget(sub)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Componente", "Estado", "Versión", "Detalle"])

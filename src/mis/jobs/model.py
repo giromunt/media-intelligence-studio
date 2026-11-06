@@ -29,6 +29,7 @@ SCHEMA_VERSION = 1
 
 class Stage(str, Enum):
     ACQUIRE = "acquire"
+    CLIP = "clip"
     AUDIO = "audio"
     TRANSCRIBE = "transcribe"
     TRANSLATE = "translate"
@@ -36,26 +37,31 @@ class Stage(str, Enum):
     VIDEO = "video"
 
 
-STAGE_ORDER = [Stage.ACQUIRE, Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT, Stage.VIDEO]
+STAGE_ORDER = [Stage.ACQUIRE, Stage.CLIP, Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT, Stage.VIDEO]
 
 STAGE_LABELS = {
     Stage.ACQUIRE: "Obtención de la fuente",
+    Stage.CLIP: "Recorte",
     Stage.AUDIO: "Extracción de audio",
     Stage.TRANSCRIBE: "Transcripción",
     Stage.TRANSLATE: "Traducción",
     Stage.EXPORT: "Exportación de subtítulos",
-    Stage.VIDEO: "Vídeo con subtítulos",
+    Stage.VIDEO: "Vídeo y audio finales",
 }
 
 # Verbo mostrado en la cola mientras la etapa está en curso (spec 4.6).
 STAGE_ACTIVITY = {
     Stage.ACQUIRE: "Preparando",
+    Stage.CLIP: "Recortando",
     Stage.AUDIO: "Preparando audio",
     Stage.TRANSCRIBE: "Transcribiendo",
     Stage.TRANSLATE: "Traduciendo",
     Stage.EXPORT: "Exportando",
     Stage.VIDEO: "Generando vídeo",
 }
+
+# Etapas que solo existen en el modo «Subtítulos y transcripción».
+SUBTITLE_STAGES = (Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT)
 
 
 class StageState(str, Enum):
@@ -94,28 +100,55 @@ class SourceKind(str, Enum):
     SUBTITLES = "subtitles"  # solo un archivo VTT/SRT, sin medio
 
 
-VIDEO_MODES = ("none", "burn", "soft", "both")
+MODES = ("subtitles", "media")  # subtítulos y transcripción | solo vídeo o audio
+VIDEO_OUTPUTS = ("plain", "soft", "burn")  # sin subtítulos | pistas seleccionables | incrustados
+VIDEO_FORMATS = ("mp4", "mkv", "mov", "webm")
+AUDIO_FORMATS = ("mp3", "m4a", "wav")
 
 
 @dataclass
 class JobOptions:
+    mode: str = "subtitles"
     source_language: str | None = None  # None = detección automática
     whisper_model: str = "medium"
     target_languages: list[str] = field(default_factory=list)
     formats: list[str] = field(default_factory=lambda: ["txt", "srt", "vtt"])
-    video_mode: str = "none"  # none | burn | soft | both
+    video_outputs: list[str] = field(default_factory=list)
+    output_format: str = "mp4"  # mp4 | mkv | mov | webm (+ mp3 | m4a | wav en modo media)
     burn_language: str = ""  # "" = primer idioma destino o, si no hay, el original
-    soft_container: str = "mp4"  # mp4 | mkv
     download_quality: str = "1080"
     subtitle_path: str = ""  # VTT/SRT existente a usar en lugar de Whisper
+    trim_start: float | None = None  # segundos sobre el original; None = desde el principio
+    trim_end: float | None = None  # None = hasta el final
+    trim_exact: bool = True  # exacto (recodifica) | rápido (sin recodificar, en fotogramas clave)
+    section_download: bool = True  # con un enlace, descargar solo el tramo recortado
 
     def to_dict(self) -> dict:
         return asdict(self)
 
+    @property
+    def trimmed(self) -> bool:
+        return self.trim_start is not None or self.trim_end is not None
+
+    @property
+    def media_only(self) -> bool:
+        return self.mode == "media"
+
+    @property
+    def is_audio_format(self) -> bool:
+        return self.output_format in AUDIO_FORMATS
+
     @classmethod
     def from_dict(cls, d: dict) -> "JobOptions":
+        d = dict(d or {})
+        # Compatibilidad con manifiestos v0.1/v0.2 (video_mode + soft_container).
+        if "video_outputs" not in d and "video_mode" in d:
+            d["video_outputs"] = {"none": [], "soft": ["soft"], "burn": ["burn"], "both": ["soft", "burn"]}.get(
+                d.get("video_mode") or "none", [])
+            if d.get("soft_container") in VIDEO_FORMATS and "soft" in d["video_outputs"]:
+                d["output_format"] = d["soft_container"]
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in (d or {}).items() if k in known})
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
 def now_iso() -> str:
@@ -174,6 +207,7 @@ class Job:
     outputs: list[OutputFile] = field(default_factory=list)
     engines: dict = field(default_factory=dict)
     force_stages: list[str] = field(default_factory=list)  # etapas a rehacer en la próxima ejecución
+    queued_at: float = 0.0  # instante exacto en que entró en la cola (para reanudar en orden)
     app_version: str = __version__
     dir: Path | None = None  # no se serializa
 
@@ -222,6 +256,38 @@ class Job:
     def has_video_stream(self) -> bool:
         return bool(self.source_info.get("has_video"))
 
+    # --- Recorte -----------------------------------------------------------
+    def section(self) -> tuple[float, float] | None:
+        """Tramo [inicio, fin] del original que contiene el archivo descargado, si solo se bajó un tramo."""
+        sec = self.source_info.get("section")
+        return (float(sec[0]), float(sec[1])) if sec else None
+
+    def media_offset(self) -> float:
+        """Segundo del original en el que empieza el archivo de trabajo."""
+        sec = self.section()
+        return sec[0] if sec else 0.0
+
+    def clip_info(self) -> dict:
+        return self.source_info.get("clip") or {}
+
+    def work_media(self) -> Path | None:
+        """Medio sobre el que se trabaja: el recorte si existe; si no, la fuente."""
+        clip = self.clip_info().get("path")
+        if clip and self.path(clip).exists():
+            return self.path(clip)
+        return self.media_file()
+
+    def work_duration(self) -> float:
+        clip = self.clip_info()
+        if clip.get("duration"):
+            return float(clip["duration"])
+        return float(self.source_info.get("duration") or 0)
+
+    def player_offset(self) -> float:
+        """Desplazamiento entre los tiempos de los subtítulos y el archivo que reproduce el editor."""
+        clip = self.clip_info()
+        return float(clip.get("start", self.media_offset())) - self.media_offset() if clip else 0.0
+
     def original_language(self) -> str | None:
         return self.options.source_language or self.detected_language
 
@@ -254,6 +320,7 @@ class Job:
             "outputs": [asdict(o) for o in self.outputs],
             "engines": self.engines,
             "force_stages": self.force_stages,
+            "queued_at": self.queued_at,
             "app_version": self.app_version,
         }
 
@@ -277,6 +344,7 @@ class Job:
             outputs=[OutputFile.from_dict(o) for o in d.get("outputs", [])],
             engines=d.get("engines", {}) or {},
             force_stages=list(d.get("force_stages", []) or []),
+            queued_at=float(d.get("queued_at") or 0.0),
             app_version=d.get("app_version", __version__),
         )
         job.dir = job_dir

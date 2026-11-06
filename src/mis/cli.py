@@ -78,13 +78,21 @@ def cmd_process(args) -> int:
             _safe_print("Formato de archivo no admitido.")
             return 2
         src = str(Path(src).resolve())
+    from mis.subtitles.formats import parse_clock_input
+
+    video_outputs = {"none": [], "soft": ["soft"], "burn": ["burn"], "both": ["soft", "burn"],
+                     "plain": ["plain"], "all": ["plain", "soft", "burn"]}[args.video]
     opts = JobOptions(
+        mode=args.mode,
         source_language=args.lang,
         whisper_model=args.model or settings.whisper_model,
         target_languages=args.to or [],
         formats=args.formats,
-        video_mode=args.video,
-        soft_container=args.container,
+        video_outputs=video_outputs,
+        output_format=args.format,
+        trim_start=parse_clock_input(args.start or ""),
+        trim_end=parse_clock_input(args.end or ""),
+        trim_exact=not args.fast_cut,
         subtitle_path=args.subs or "",
         download_quality=args.quality or settings.download_quality,
     )
@@ -125,8 +133,13 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--model", default=None)
     pr.add_argument("--to", nargs="*", help="idiomas destino")
     pr.add_argument("--formats", nargs="*", default=["txt", "srt", "vtt"])
-    pr.add_argument("--video", choices=["none", "burn", "soft", "both"], default="none")
-    pr.add_argument("--container", choices=["mp4", "mkv"], default="mp4")
+    pr.add_argument("--mode", choices=["subtitles", "media"], default="subtitles",
+                    help="media = solo descargar/convertir el vídeo o el audio")
+    pr.add_argument("--video", choices=["none", "plain", "burn", "soft", "both", "all"], default="none")
+    pr.add_argument("--format", choices=["mp4", "mkv", "mov", "webm", "mp3", "m4a", "wav"], default="mp4")
+    pr.add_argument("--start", default=None, help="recortar desde (1:23, 01:02:03 o segundos)")
+    pr.add_argument("--end", default=None, help="recortar hasta")
+    pr.add_argument("--fast-cut", action="store_true", help="corte rápido sin recodificar")
     pr.add_argument("--subs", default=None, help="VTT/SRT existente en lugar de Whisper")
     pr.add_argument("--quality", default=None)
     args = p.parse_args(argv)
