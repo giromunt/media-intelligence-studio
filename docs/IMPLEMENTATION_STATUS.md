@@ -6,7 +6,7 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4:
 
 ## Resultado de la suite
 
-`python -m pytest` → **151 pruebas superadas** (≈50 s, 6 nov 2026).
+`python -m pytest` → **154 pruebas superadas** (≈53 s, 6 nov 2026).
 
 | Archivo | Qué cubre |
 |---|---|
@@ -115,6 +115,8 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 | Ejecutable empaquetado (PyInstaller) | pendiente |
 
 ## Problemas conocidos y riesgos
+
+- **Corregido (6 nov 2026, prueba en Windows):** «Quitar de la lista» fallaba con *WinError 32* porque el reproductor integrado tenía abierto el vídeo del trabajo, y el traslado (copiar y borrar) dejaba la carpeta a medio borrar con una copia completa en la papelera. Ahora se suelta el vídeo antes, el traslado es todo o nada y los restos antiguos se apartan a `papelera\<id>-restos` al abrir. Pendiente de confirmar en Windows.
 
 - **Tiempo del análisis en CPU** (estimación, no medida aún en el equipo real): con `gemma3:4b`, cada tramo de ~5.000 caracteres tarda del orden de 30–90 s y cada captura descrita 20–60 s. Un vídeo de una hora con 40 capturas puede llevar 30–60 min; «Describir las capturas con IA» se puede desactivar para ir más rápido.
 - **Modelos pequeños**: el resumen puede omitir matices; por eso las citas y cifras se verifican y el informe lo indica. Los errores de interpretación no numéricos no se detectan automáticamente.
