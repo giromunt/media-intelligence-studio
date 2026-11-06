@@ -38,7 +38,7 @@ jobs:
   installer:
     name: Compilar el instalador
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     permissions:
       contents: write   # solo se usa para adjuntar el instalador a una versión publicada (etiquetas v*)
     env:
@@ -81,11 +81,15 @@ jobs:
           $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
           "$h  $($f.Name)" | Out-File -Encoding ascii -NoNewline "$($f.FullName).sha256"
       - name: Probar instalación silenciosa, arranque y desinstalación
+        timeout-minutes: 20
         run: |
           $f = Get-Item "dist\installer\MediaIntelligenceStudio-Setup-*.exe"
           $dir = "$env:RUNNER_TEMP\MIS"
-          Start-Process $f.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/MERGETASKS=!desktopicon" -Wait
-          Get-Process MediaIntelligenceStudio -ErrorAction SilentlyContinue | Stop-Process -Force
+          # -Wait esperaría también a los procesos hijos: se espera solo al instalador, con límite.
+          $p = Start-Process $f.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/MERGETASKS=!desktopicon" -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "el instalador no termina" }
+          if ($p.ExitCode -ne 0) { throw "el instalador ha fallado: $($p.ExitCode)" }
+          if (Get-Process MediaIntelligenceStudio -ErrorAction SilentlyContinue) { throw "con /VERYSILENT no debe abrirse la app" }
           & "$dir\mis-worker.exe" selftest
           if ($LASTEXITCODE -ne 0) { throw "selftest tras instalar" }
           & "$dir\mis-worker.exe" cli diagnose
@@ -97,7 +101,9 @@ jobs:
           $out = & "$dir\mis-worker.exe" whisper --audio "$env:RUNNER_TEMP\tono.wav" --output "$env:RUNNER_TEMP\fw.json" --model tiny --model-path $fw --backend faster-whisper --language es
           $out | Write-Output
           if (-not ($out -match '"type": "done"')) { throw "faster-whisper no ha terminado en la app instalada" }
-          Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          $u = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -PassThru
+          if (-not $u.WaitForExit(300000)) { throw "el desinstalador no termina" }
+          Start-Sleep -Seconds 5  # el desinstalador se copia a TEMP y termina en segundo plano
           if (Test-Path "$dir\MediaIntelligenceStudio.exe") { throw "la desinstalación no ha quitado el programa" }
       - uses: actions/upload-artifact@v4
         with:

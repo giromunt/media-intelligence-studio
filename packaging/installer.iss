@@ -53,5 +53,17 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
 
 [Run]
-; También tras una actualización silenciosa desde la propia aplicación: vuelve a abrirla.
-Filename: "{app}\{#MyAppExe}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall
+; También tras una actualización silenciosa (/SILENT) desde la propia aplicación: vuelve a abrirla.
+; Con /VERYSILENT (instalaciones desatendidas y pruebas automáticas) no se abre.
+Filename: "{app}\{#MyAppExe}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall; Check: not IsVerySilent
+
+[Code]
+function IsVerySilent: Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  for i := 1 to ParamCount do
+    if CompareText(ParamStr(i), '/VERYSILENT') = 0 then
+      Result := True;
+end;
