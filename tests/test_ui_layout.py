@@ -71,10 +71,12 @@ def test_windows_fit_small_screens(tmp_path, label):
                                             "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1}]}))
     probe = tmp_path / "probe.py"
     probe.write_text(PROBE, encoding="utf-8")
-    env = dict(os.environ, QT_QPA_PLATFORM=f"offscreen:configfile={cfg}", QT_AUDIO_BACKEND="alsa")
-    res = subprocess.run([sys.executable, str(probe), str(ROOT)], capture_output=True, text=True, env=env, timeout=120)
+    # Ruta relativa: en Windows, «C:» dentro de QT_QPA_PLATFORM se confunde con el separador de opciones.
+    env = dict(os.environ, QT_QPA_PLATFORM=f"offscreen:configfile={cfg.name}", QT_AUDIO_BACKEND="alsa")
+    res = subprocess.run([sys.executable, str(probe), str(ROOT)], capture_output=True, text=True, env=env,
+                         timeout=120, cwd=str(tmp_path))
     line = next((ln for ln in res.stdout.splitlines() if ln.startswith("RESULT")), None)
-    assert line, res.stderr[-2000:]
+    assert line, f"rc={res.returncode} {res.stdout[-1000:]} {res.stderr[-2000:]}"
     data = json.loads(line[len("RESULT"):])
     assert data["screen"] == [w, h]
     for name, info in data["items"].items():
