@@ -273,6 +273,13 @@ class Player(QWidget):
         if self.media:
             self.media.stop()
 
+    def release(self) -> None:
+        """Suelta el archivo de vídeo (en Windows, abierto impide mover o borrar la carpeta)."""
+        self.stop()
+        if self.media:
+            self.media.setSource(QUrl())
+        self.set_enabled(False, "")
+
     # ------------------------------------------------------------------
     def _slider_released(self) -> None:
         self._seeking = False

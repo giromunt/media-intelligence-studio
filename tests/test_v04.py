@@ -354,3 +354,17 @@ def test_stage_strip_shows_only_used_stages(settings):
     assert names == ["acquire", "audio", "transcribe", "export", "analysis", "documents"]
     job.stage(Stage.TRANSLATE).state = "error"
     assert "translate" in [s.value for s in job.visible_stages()]
+
+
+@needs_ffmpeg
+def test_player_releases_video_before_removing(qtbot, sample_video):
+    from mis.ui.player import Player
+
+    p = Player()
+    qtbot.addWidget(p)
+    p.load(sample_video)
+    if p.media is None:
+        pytest.skip("QtMultimedia no disponible")
+    assert not p.media.source().isEmpty()
+    p.release()
+    assert p.media.source().isEmpty()

@@ -331,6 +331,11 @@ class JobView(QWidget):
         self.preview.setVisible(busy and not getattr(self, "compact", False))
 
     # ------------------------------------------------------------------
+    def release_media(self, job_id: str | None = None) -> None:
+        """Cierra el vídeo del reproductor si pertenece a ``job_id`` (o siempre, si es None)."""
+        if job_id is None or (self.job is not None and self.job.id == job_id):
+            self.editor.player.release()
+
     def set_job(self, job: Job | None, active: bool = False) -> None:
         changed = (self.job is None) != (job is None) or (job and self.job and job.id != self.job.id)
         self.job = job

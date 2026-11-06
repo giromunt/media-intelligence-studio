@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtCore import QByteArray, Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -393,10 +395,33 @@ class MainWindow(QMainWindow):
         )
         if ok != QMessageBox.StandardButton.Yes:
             return
-        try:
-            self.store.move_to_trash(job)
-        except OSError as exc:
-            QMessageBox.warning(self, "No se pudo mover", f"Cierra los archivos del trabajo que estén abiertos.\n{exc}")
+        # El reproductor integrado mantiene abierto el vídeo: hay que soltarlo antes.
+        self.view.release_media(job_id)
+        error: OSError | None = None
+        deadline = time.monotonic() + 4.0
+        while True:
+            QApplication.processEvents()  # el motor multimedia cierra el archivo de forma asíncrona
+            try:
+                self.store.move_to_trash(job)
+                error = None
+                break
+            except OSError as exc:
+                error = exc
+                if time.monotonic() >= deadline:
+                    break
+                QThread.msleep(150)
+        if error is not None:
+            from mis.jobs.store import FilesInUseError
+
+            name = getattr(error, "locked_name", None) if isinstance(error, FilesInUseError) else None
+            QMessageBox.warning(
+                self, "No se ha podido quitar",
+                "Algún archivo de este trabajo está abierto en otro programa"
+                + (f" («{name}»)" if name else "")
+                + ": un reproductor de vídeo, Word, el visor de PDF o la vista previa del Explorador de archivos.\n\n"
+                "Ciérralo y vuelve a intentarlo. No se ha movido ni borrado nada.",
+            )
+            self.reload_jobs(select=job_id)  # vuelve a cargar el vídeo en el reproductor
             return
         self.reload_jobs()
 
