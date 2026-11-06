@@ -31,7 +31,8 @@ class Settings:
 
     # --- Whisper ---
     whisper_python: str = ""  # vacío = autodetección (<padre>\.venv, entorno de la app)
-    whisper_backend: str = "auto"  # auto | openai-whisper | faster-whisper
+    whisper_backend: str = "auto"  # auto (faster-whisper si hay modelo) | openai-whisper | faster-whisper
+    fw_model_dir: str = ""  # vacío = data/models/faster-whisper
     whisper_model: str = "medium"
     whisper_model_dir: str = ""  # vacío = caché por defecto del motor
     whisper_allow_download: bool = False  # descargar el modelo si falta (operación externa)
@@ -48,6 +49,14 @@ class Settings:
     spellcheck_translations: bool = True
     translation_timeout_s: int = 300
     glossary: str = ""  # una entrada por línea: término = traducción
+
+    # --- Análisis (resúmenes, informes, capturas) ---
+    analysis_model: str = ""  # vacío = el modelo de traducción
+    vision_model: str = ""  # vacío = el modelo de traducción (gemma3:4b admite imágenes)
+    analysis_timeout_s: int = 900
+    capture_sensitivity: float = 0.5  # 0 = solo cambios grandes, 1 = cualquier cambio
+    capture_interval: float = 1.0  # segundos entre muestras
+    max_captures: int = 60
 
     # --- Subtítulos ---
     max_line_chars: int = 42
@@ -83,6 +92,12 @@ class Settings:
         p = Path(self.workspace_dir) if self.workspace_dir else paths.default_workspace()
         p.mkdir(parents=True, exist_ok=True)
         return p
+
+    def resolved_analysis_model(self) -> str:
+        return self.analysis_model.strip() or self.ollama_model
+
+    def resolved_vision_model(self) -> str:
+        return self.vision_model.strip() or self.ollama_model
 
     def search_root(self) -> Path:
         if self.tools_search_root:

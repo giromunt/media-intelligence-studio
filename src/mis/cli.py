@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from mis.core.config import load_settings
+from mis.core.errors import MISError
 from mis.core.logging_setup import setup_logging
 
 SYMBOL = {"ok": "OK ", "warn": "AVISO", "error": "ERROR"}
@@ -95,6 +96,14 @@ def cmd_process(args) -> int:
         trim_exact=not args.fast_cut,
         subtitle_path=args.subs or "",
         download_quality=args.quality or settings.download_quality,
+        doc_transcript="transcript" in (args.docs or []),
+        doc_summary="summary" in (args.docs or []),
+        doc_report="report" in (args.docs or []),
+        doc_guide="guide" in (args.docs or []),
+        captures=args.captures,
+        doc_formats=args.doc_formats,
+        doc_timestamps=not args.no_timestamps,
+        doc_language=args.doc_lang,
     )
     job = store.create(kind, src, opts)
     _safe_print(f"Trabajo {job.id} en {job.dir}")
@@ -121,6 +130,30 @@ def cmd_dictionaries(_args) -> int:
     return 0 if set(got) == set(missing) else 1
 
 
+def cmd_fw_download(args) -> int:
+    from mis.core.config import save_settings
+    from mis.engines import fastwhisper
+
+    settings = load_settings()
+    model = args.model or settings.whisper_model
+    if fastwhisper.model_ready(settings, model):
+        _safe_print(f"  El modelo rápido «{model}» ya está descargado en {fastwhisper.model_path(settings, model)}")
+        return 0
+    mb = fastwhisper.DOWNLOAD_MB.get(model, 0)
+    _safe_print(f"  Descargando el modelo «{model}» de faster-whisper desde {fastwhisper.SOURCE_HOST} "
+                f"(unos {mb} MB). Solo se descarga el modelo; no se envía ningún dato tuyo.")
+    try:
+        dest = fastwhisper.download(settings, model)
+    except MISError as exc:
+        _safe_print(f"ERROR: {exc.message} {exc.hint}")
+        return 1
+    if settings.whisper_backend == "openai-whisper":
+        _safe_print("  Aviso: en Ajustes › Whisper está elegido «openai-whisper»; cámbialo a «Automático» para usarlo.")
+    save_settings(settings)
+    _safe_print(f"  Listo: {dest}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     setup_logging()
     p = argparse.ArgumentParser(prog="mis")
@@ -142,8 +175,17 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--fast-cut", action="store_true", help="corte rápido sin recodificar")
     pr.add_argument("--subs", default=None, help="VTT/SRT existente en lugar de Whisper")
     pr.add_argument("--quality", default=None)
+    pr.add_argument("--docs", nargs="*", choices=["transcript", "summary", "report", "guide"], default=[],
+                    help="documentos a crear (cada uno opcional)")
+    pr.add_argument("--doc-formats", nargs="*", choices=["docx", "pdf"], default=["docx", "pdf"])
+    pr.add_argument("--doc-lang", default="es", help="idioma del resumen, informe y guía")
+    pr.add_argument("--no-timestamps", action="store_true", help="documentos sin minutos")
+    pr.add_argument("--captures", action="store_true", help="guardar las capturas como imágenes")
+    fw = sub.add_parser("fw-download", help="descargar un modelo rápido de faster-whisper (huggingface.co)")
+    fw.add_argument("--model", default=None)
     args = p.parse_args(argv)
-    return {"diagnose": cmd_diagnose, "process": cmd_process, "dictionaries": cmd_dictionaries}[args.cmd](args)
+    return {"diagnose": cmd_diagnose, "process": cmd_process, "dictionaries": cmd_dictionaries,
+            "fw-download": cmd_fw_download}[args.cmd](args)
 
 
 if __name__ == "__main__":

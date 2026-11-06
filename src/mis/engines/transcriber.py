@@ -12,7 +12,7 @@ from mis.core.cancel import CancelToken
 from mis.core.config import Settings
 from mis.core.errors import DependencyError, TranscriptionError
 from mis.core.process import child_env, run_process
-from mis.engines import tools
+from mis.engines import fastwhisper, tools
 from mis.subtitles.formats import normalize
 from mis.subtitles.model import Segment, SubtitleDocument
 
@@ -66,22 +66,25 @@ class TranscriptionRequest:
 class Transcriber:
     def __init__(self, settings: Settings, python: Path | None = None, worker: Path | None = None) -> None:
         self.settings = settings
-        self.python = python or tools.whisper_python(settings)
         self.worker = worker or WORKER
-        if not self.python:
-            raise DependencyError(
-                "No se encuentra un intérprete de Python con Whisper.",
-                hint="Indica en Ajustes › Whisper la ruta de python.exe (p. ej. D:\\Whisper\\.venv\\Scripts\\python.exe).",
-            )
+        self._python = python
 
-    def build_args(self, req: TranscriptionRequest) -> list[str]:
+    def engine(self, model: str) -> fastwhisper.Engine:
+        if self._python:
+            return fastwhisper.Engine(self.settings.whisper_backend or "auto", self._python)
+        return fastwhisper.select_engine(self.settings, model)
+
+    def build_args(self, req: TranscriptionRequest, engine: fastwhisper.Engine | None = None) -> list[str]:
         s = self.settings
+        engine = engine or self.engine(req.model)
+        self.python = engine.python
         return [
-            str(self.python), "-u", str(self.worker),
+            str(engine.python), "-u", str(self.worker),
             "--audio", str(req.audio),
             "--output", str(req.output),
             "--model", req.model,
-            "--backend", s.whisper_backend or "auto",
+            "--model-path", engine.model_path,
+            "--backend", engine.backend,
             "--language", req.language or "auto",
             "--model-dir", tools.whisper_model_dir(s, req.model),
             "--allow-download", "1" if s.whisper_allow_download else "0",

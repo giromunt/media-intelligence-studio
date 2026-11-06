@@ -64,9 +64,10 @@ class OllamaClient:
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")
             if exc.code == 404 and "model" in body.lower():
+                name = (payload or {}).get("model") or (payload or {}).get("name") or "elegido"
                 raise DependencyError(
-                    "El modelo de traducción no está instalado en Ollama.",
-                    hint="Instálalo desde Ollama (p. ej. «ollama pull gemma3:4b») o elige otro en Ajustes › Traducción.",
+                    f"El modelo «{name}» no está instalado en Ollama.",
+                    hint=f"Instálalo con «ollama pull {name}» o elige otro en Ajustes.",
                     detail=body,
                 ) from exc
             raise TranslationError("Ollama ha devuelto un error.", detail=f"HTTP {exc.code}: {body}") from exc
@@ -84,13 +85,21 @@ class OllamaClient:
         data = self._request("/api/tags", timeout=10)
         return [m.get("name", "") for m in data.get("models", [])]
 
-    def chat_json(self, model: str, system: str, user: str, schema: dict | None, temperature: float) -> dict:
+    def show(self, model: str) -> dict:
+        """Información del modelo (incluye «capabilities», p. ej. ["completion", "vision"])."""
+        return self._request("/api/show", {"model": model}, timeout=15)
+
+    def chat_json(self, model: str, system: str, user: str, schema: dict | None, temperature: float,
+                  images: list[str] | None = None, num_ctx: int = 8192) -> dict:
+        user_msg: dict = {"role": "user", "content": user}
+        if images:
+            user_msg["images"] = images  # base64
         payload = {
             "model": model,
             "stream": False,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, user_msg],
             "format": schema or "json",
-            "options": {"temperature": temperature, "num_ctx": 8192},
+            "options": {"temperature": temperature, "num_ctx": num_ctx},
             "keep_alive": "10m",
         }
         try:
@@ -104,7 +113,7 @@ class OllamaClient:
         try:
             return json.loads(content)
         except ValueError as exc:
-            raise TranslationError("Respuesta no válida del modelo de traducción.", detail=content[:2000]) from exc
+            raise TranslationError("Respuesta no válida del modelo de IA.", detail=content[:2000]) from exc
 
 
 def parse_glossary(text: str) -> list[tuple[str, str]]:

@@ -26,6 +26,9 @@ SHORT_STAGE = {
     "transcribe": "Transcripción",
     "translate": "Traducción",
     "export": "Subtítulos",
+    "captures": "Capturas",
+    "analysis": "Análisis",
+    "documents": "Documentos",
     "video": "Vídeo",
 }
 
@@ -43,11 +46,7 @@ class StageStrip(QWidget):
     def set_job(self, job: Job | None) -> None:
         self.states = []
         if job:
-            from mis.jobs.model import SUBTITLE_STAGES
-
-            for st in STAGE_ORDER:
-                if job.options.media_only and st in SUBTITLE_STAGES:
-                    continue  # en «solo vídeo» no hay transcripción ni subtítulos
+            for st in job.visible_stages():  # solo las etapas que este trabajo usa
                 rec = job.stage(st)
                 self.states.append((st.value, rec.state, rec.message))
         from mis.jobs.model import Stage as _Stage
@@ -219,7 +218,7 @@ def job_thumbnail(job: Job, w: int, h: int, radius: float = 8) -> QPixmap:
         p.drawPixmap(QPointF(-sx, -sy), scaled)
     else:
         g = QLinearGradient(0, 0, w, h)
-        g.setColorAt(0, QColor("#2B5C88"))
+        g.setColorAt(0, QColor("#2F5FD0"))
         g.setColorAt(1, QColor(C["tile"]))
         p.fillRect(rect, g)
         p.setPen(Qt.PenStyle.NoPen)

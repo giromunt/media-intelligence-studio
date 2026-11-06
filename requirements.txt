@@ -6,3 +6,8 @@ yt-dlp[default]>=2025.11.12
 deno>=2.5
 # Revisión ortográfica (Hunspell en Python puro) para las traducciones.
 spylls>=0.1.7
+# v0.4: transcripción rápida en CPU (el modelo se descarga solo si lo pides en Ajustes › Whisper).
+faster-whisper>=1.1
+# v0.4: detección de capturas y documentos Word.
+numpy>=1.24
+python-docx>=1.1

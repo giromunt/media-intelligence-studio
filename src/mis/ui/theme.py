@@ -1,7 +1,7 @@
 """Identidad visual.
 
-Base gris fría y tinta azul-pizarra, con un único acento propio del oficio: el
-amarillo de subtítulo (#F2C230), reservado para lo que está ocurriendo ahora
+Base gris fría, barra índigo y acciones en índigo (el degradado turquesa→azul→violeta del logo), con un único acento propio del oficio: el
+amarillo de subtítulo (#FFD84D, el del logo), reservado para lo que está ocurriendo ahora
 (etapa activa, progreso, vista previa en directo). Verde y rojo solo para estado.
 """
 
@@ -51,17 +51,17 @@ C = {
     "ink": "#1B2330",  # texto principal
     "muted": "#5E6876",
     "faint": "#8A93A0",
-    "primary": "#24527A",  # acciones principales
-    "primary_hover": "#1C4466",
-    "primary_soft": "#DCE7F1",
-    "signal": "#F2C230",  # amarillo de subtítulo: actividad en curso
-    "signal_soft": "#FBF0C9",
+    "primary": "#3346B8",  # acciones principales (índigo del logo)
+    "primary_hover": "#283A9C",
+    "primary_soft": "#E2E6FA",
+    "signal": "#FFD84D",  # amarillo de subtítulo (también en el logo): actividad en curso
+    "signal_soft": "#FFF4C7",
     "ok": "#2E7350",
     "ok_soft": "#DDEFE4",
     "error": "#A8322D",
     "error_soft": "#F6DEDC",
     "frame": "#15191F",  # fondo de la vista previa tipo pantalla
-    "tile": "#183552",  # azul del logo (barra superior)
+    "tile": "#1B1F4B",  # índigo profundo (barra superior), a juego con el degradado del logo
 }
 
 UI_FONTS = ["Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"]
@@ -89,9 +89,9 @@ QWidget {{ color: {c['ink']}; font-size: 10pt; }}
 QMainWindow, QDialog {{ background: {c['bg']}; }}
 QToolTip {{ background: {c['ink']}; color: white; border: none; padding: 6px 8px; }}
 
-#TopBar {{ background: {c['tile']}; border-bottom: 1px solid #0E1F31; }}
+#TopBar {{ background: {c['tile']}; border-bottom: 1px solid #12153A; }}
 #TopBar QLabel#AppTitle {{ color: white; font-size: 12pt; font-weight: 600; }}
-#TopBar QLabel#AppSub {{ color: #9FB4C8; font-size: 9pt; }}
+#TopBar QLabel#AppSub {{ color: #AEB4E6; font-size: 9pt; }}
 #TopBar QLineEdit#UrlBar {{
     background: rgba(255,255,255,0.10); color: white; border: 1px solid rgba(255,255,255,0.18);
     border-radius: 18px; padding: 7px 16px; selection-background-color: {c['signal']}; selection-color: {c['ink']};
@@ -102,7 +102,7 @@ QToolTip {{ background: {c['ink']}; color: white; border: none; padding: 6px 8px
 }}
 #TopBar QPushButton:hover {{ background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.4); }}
 #TopBar QPushButton[kind="primary"] {{ background: {c['signal']}; color: {c['ink']}; border: none; font-weight: 700; }}
-#TopBar QPushButton[kind="primary"]:hover {{ background: #F6CF52; }}
+#TopBar QPushButton[kind="primary"]:hover {{ background: #FFE27A; }}
 #Sidebar {{ background: {c['panel']}; border-right: 1px solid {c['line']}; }}
 #SidebarTitle {{ color: {c['muted']}; font-weight: 600; padding: 12px 14px 4px 14px; }}
 #DetailHeader {{ background: {c['surface']}; border-bottom: 1px solid {c['line']}; }}

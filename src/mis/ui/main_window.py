@@ -66,6 +66,7 @@ class MainWindow(QMainWindow):
         self.main_split = split
         split.addWidget(self._build_sidebar())
         self.view = JobView()
+        self.view.settings = self.settings
         self.view.run_requested.connect(self.run_job)
         self.view.cancel_requested.connect(self.cancel_job)
         self.view.remove_requested.connect(self.remove_job)
@@ -147,7 +148,7 @@ class MainWindow(QMainWindow):
         brand.setSpacing(0)
         title = QLabel("Media Intelligence Studio")
         title.setObjectName("AppTitle")
-        self.brand_sub = QLabel("Transcribe, traduce y subtitula en local")
+        self.brand_sub = QLabel("Transcribe, traduce, subtitula y resume en local")
         self.brand_sub.setObjectName("AppSub")
         brand.addWidget(title)
         brand.addWidget(self.brand_sub)
@@ -406,6 +407,7 @@ class MainWindow(QMainWindow):
             self.settings = dlg.settings
             self._save_settings()
             self.view.editor.set_settings(self.settings)
+            self.view.settings = self.settings
             self.view.editor._push_cues()
             new_ws = self.settings.resolved_workspace()
             if new_ws != old_ws and not self.queue.busy():

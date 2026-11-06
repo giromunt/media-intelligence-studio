@@ -53,6 +53,16 @@ echo [3/4] Instalando dependencias (puede tardar unos minutos la primera vez) ..
 echo       Diccionarios ortograficos para revisar traducciones (unos 10 MB, LibreOffice):
 "%VPY%" -m mis.cli dictionaries
 
+echo.
+echo   Transcripcion rapida con faster-whisper: necesita descargar una vez el modelo
+echo   de Whisper elegido, unos 1,5 GB para "medium", desde huggingface.co.
+echo   Solo se descarga el modelo; tus videos y textos no salen del equipo.
+echo   Puedes hacerlo mas tarde en Ajustes ^> Whisper.
+choice /c SN /m "Descargar ahora el modelo rapido"
+if errorlevel 2 goto :skipfw
+"%VPY%" -m mis.cli fw-download
+:skipfw
+
 rem --- 4. Accesos directos ---------------------------------------------------
 echo [4/4] Creando accesos directos en el Escritorio y el menu Inicio ...
 "%VPY%" scripts\create_shortcuts.py

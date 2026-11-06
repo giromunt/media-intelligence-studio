@@ -152,7 +152,44 @@ def check_ollama(settings: Settings) -> list[Check]:
     checks.append(Check("ollama_model", f"Modelo de traducción «{want}»", OK if has else ERROR,
                         message="" if has else "No instalado en Ollama.",
                         hint="" if has else f"Ejecuta «ollama pull {want}» o elige otro en Ajustes › Traducción."))
+    am, vm = settings.resolved_analysis_model(), settings.resolved_vision_model()
+    if am != want:
+        ok = am in models or (am + ":latest") in models
+        checks.append(Check("analysis_model", f"Modelo de análisis «{am}»", OK if ok else WARN,
+                            message="" if ok else "No instalado: no se podrán crear resúmenes ni informes.",
+                            hint="" if ok else f"Ejecuta «ollama pull {am}» o elige otro en Ajustes › Análisis."))
+    if vm in models or (vm + ":latest") in models:
+        try:
+            caps = client.show(vm).get("capabilities") or []
+        except MISError:
+            caps = []
+        vision = not caps or "vision" in caps
+        checks.append(Check("vision_model", f"Visión «{vm}» (describir capturas)", OK if vision else WARN,
+                            message="Puede analizar imágenes en este equipo." if vision else "Este modelo no admite imágenes.",
+                            hint="" if vision else "Elige un modelo con visión en Ajustes › Análisis (gemma3:4b la tiene)."))
+    elif vm != want:
+        checks.append(Check("vision_model", f"Visión «{vm}»", WARN, message="No instalado en Ollama.",
+                            hint=f"Ejecuta «ollama pull {vm}» o elige otro en Ajustes › Análisis."))
     return checks
+
+
+def check_fast_whisper(settings: Settings) -> Check:
+    from mis.engines import fastwhisper
+
+    name = "Transcripción rápida (faster-whisper)"
+    if not fastwhisper.package_available():
+        return Check("faster_whisper", name, WARN, message="No instalado en la aplicación.",
+                     hint="Ejecuta Actualizar.bat para instalarlo.")
+    models = fastwhisper.installed_models(settings)
+    model = settings.whisper_model
+    if model in models:
+        active = settings.whisper_backend in ("auto", "faster-whisper")
+        return Check("faster_whisper", name, OK, path=str(fastwhisper.model_path(settings, model)),
+                     message=f"Modelo «{model}» descargado" + (" · en uso." if active else " (desactivado en Ajustes)."))
+    mb = fastwhisper.DOWNLOAD_MB.get(model, 0)
+    return Check("faster_whisper", name, WARN,
+                 message=f"Falta el modelo «{model}»; se usa Whisper normal (más lento).",
+                 hint=f"Descárgalo en Ajustes › Whisper (unos {mb:,} MB desde huggingface.co).".replace(",", "."))
 
 
 def check_workspace(settings: Settings) -> Check:
@@ -186,7 +223,7 @@ def privacy_check(settings: Settings) -> Check:
     local = is_local_url(settings.ollama_url)
     return Check(
         "privacy", "Privacidad (IA externa)", OK if local else ERROR,
-        message=("Modo local: la transcripción y la traducción no se envían a servicios externos."
+        message=("Modo local: la transcripción, la traducción, las capturas y los informes no se envían a servicios externos."
                  if local else "Configuración no local detectada."),
     )
 
@@ -201,6 +238,7 @@ def run_all(settings: Settings) -> list[Check]:
     checks += check_ffmpeg(settings)
     checks += check_ytdlp(settings)
     checks += check_whisper(settings)
+    checks.append(check_fast_whisper(settings))
     checks += check_ollama(settings)
     checks.append(check_dictionaries(settings))
     checks.append(privacy_check(settings))
