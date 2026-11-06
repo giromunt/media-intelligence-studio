@@ -34,10 +34,14 @@ class Stage(str, Enum):
     TRANSCRIBE = "transcribe"
     TRANSLATE = "translate"
     EXPORT = "export"
+    CAPTURES = "captures"
+    ANALYSIS = "analysis"
+    DOCUMENTS = "documents"
     VIDEO = "video"
 
 
-STAGE_ORDER = [Stage.ACQUIRE, Stage.CLIP, Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT, Stage.VIDEO]
+STAGE_ORDER = [Stage.ACQUIRE, Stage.CLIP, Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT,
+               Stage.CAPTURES, Stage.ANALYSIS, Stage.DOCUMENTS, Stage.VIDEO]
 
 STAGE_LABELS = {
     Stage.ACQUIRE: "Obtención de la fuente",
@@ -46,6 +50,9 @@ STAGE_LABELS = {
     Stage.TRANSCRIBE: "Transcripción",
     Stage.TRANSLATE: "Traducción",
     Stage.EXPORT: "Exportación de subtítulos",
+    Stage.CAPTURES: "Capturas de diapositivas y gráficos",
+    Stage.ANALYSIS: "Análisis con IA local",
+    Stage.DOCUMENTS: "Documentos Word y PDF",
     Stage.VIDEO: "Vídeo y audio finales",
 }
 
@@ -57,11 +64,17 @@ STAGE_ACTIVITY = {
     Stage.TRANSCRIBE: "Transcribiendo",
     Stage.TRANSLATE: "Traduciendo",
     Stage.EXPORT: "Exportando",
+    Stage.CAPTURES: "Buscando capturas",
+    Stage.ANALYSIS: "Analizando",
+    Stage.DOCUMENTS: "Creando documentos",
     Stage.VIDEO: "Generando vídeo",
 }
 
 # Etapas que solo existen en el modo «Subtítulos y transcripción».
-SUBTITLE_STAGES = (Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT)
+SUBTITLE_STAGES = (Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT,
+                   Stage.CAPTURES, Stage.ANALYSIS, Stage.DOCUMENTS)
+
+DOC_FORMATS = ("docx", "pdf")
 
 
 class StageState(str, Enum):
@@ -122,9 +135,32 @@ class JobOptions:
     trim_end: float | None = None  # None = hasta el final
     trim_exact: bool = True  # exacto (recodifica) | rápido (sin recodificar, en fotogramas clave)
     section_download: bool = True  # con un enlace, descargar solo el tramo recortado
+    # --- Documentos e informes (cada uno opcional e independiente) ---
+    doc_transcript: bool = False  # transcripción en Word/PDF
+    doc_transcript_translations: bool = True  # … y una por cada traducción
+    doc_summary: bool = False  # resumen ejecutivo, puntos clave y citas
+    doc_report: bool = False  # informe con capturas
+    doc_guide: bool = False  # guía paso a paso con capturas
+    doc_formats: list[str] = field(default_factory=lambda: ["docx", "pdf"])
+    doc_timestamps: bool = True  # mostrar minutos en los documentos
+    doc_language: str = "es"  # idioma de resumen, informe y guía
+    captures: bool = False  # guardar las capturas como imágenes
+    describe_captures: bool = True  # describir capturas con IA (visión)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @property
+    def wants_analysis(self) -> bool:
+        return not self.media_only and (self.doc_summary or self.doc_report or self.doc_guide)
+
+    @property
+    def wants_captures(self) -> bool:
+        return not self.media_only and (self.captures or self.doc_report or self.doc_guide)
+
+    @property
+    def wants_documents(self) -> bool:
+        return not self.media_only and bool(self.doc_formats) and (self.doc_transcript or self.wants_analysis)
 
     @property
     def trimmed(self) -> bool:
@@ -276,6 +312,30 @@ class Job:
         if clip and self.path(clip).exists():
             return self.path(clip)
         return self.media_file()
+
+    def visible_stages(self) -> list[Stage]:
+        """Etapas que tienen sentido con las opciones de este trabajo (para la interfaz)."""
+        o = self.options
+        out = []
+        for st in STAGE_ORDER:
+            if o.media_only and st in SUBTITLE_STAGES:
+                continue
+            if st == Stage.CLIP and not o.trimmed and self.stage(st).state != "error":
+                continue
+            if st == Stage.TRANSLATE and not o.target_languages:
+                continue
+            if st == Stage.CAPTURES and not o.wants_captures:
+                continue
+            if st == Stage.ANALYSIS and not o.wants_analysis:
+                continue
+            if st == Stage.DOCUMENTS and not o.wants_documents:
+                continue
+            if st == Stage.VIDEO and not o.media_only and not o.video_outputs:
+                continue
+            if st == Stage.EXPORT and not o.formats and not o.media_only:
+                continue
+            out.append(st)
+        return out
 
     def work_duration(self) -> float:
         clip = self.clip_info()

@@ -140,10 +140,38 @@ class FakeOllama:
         self.typos: dict[str, str] = {}  # texto origen -> traducción con errata
         self.fixes: dict[str, str] = {}  # errata -> corrección que devolverá el modelo
         self.fix_requests: list[dict] = []
+        self.capabilities = ["completion", "vision"]
+        self.vision_requests: list[dict] = []
+        self.analysis_requests: list[dict] = []
+        self.vision_answer = {"kind": "slide", "title": "Diapositiva de prueba", "visible_text": "Ventas 2024: 3 temas",
+                              "description": "Una diapositiva con un título y una barra.", "data_points": ["3"],
+                              "legibility": "good", "relevant": True}
+
+    def _json(self, obj: dict) -> dict:
+        return {"message": {"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)}}
 
     def handle_chat(self, payload: dict) -> dict:
         self.requests.append(payload)
         system = payload["messages"][0]["content"]
+        if system.startswith("You analyse a single frame"):
+            self.vision_requests.append(payload)
+            return self._json(self.vision_answer)
+        if system.startswith("You write one section"):
+            self.analysis_requests.append(payload)
+            user = json.loads(payload["messages"][1]["content"])
+            first = user["transcript"].splitlines()[0] if user["transcript"] else "[t=0] "
+            t = float(first[3:first.index("]")]) if first.startswith("[t=") else 0
+            caps = user.get("captures", [])
+            steps = [{"text": "Abrir el menú Archivo", "time": t, "capture": caps[0]["id"] if caps else None}] \
+                if "'steps'" in system and "Return an empty" not in system else []
+            return self._json({
+                "heading": "Bienvenida y temas", "summary": "Se presentan 3 temas y 45 ejemplos.",
+                "points": [{"text": "Hoy hablamos de 3 temas.", "type": "cita", "time": t},
+                           {"text": "Esto no lo dijo nadie", "type": "cita", "time": t}],
+                "steps": steps, "warnings": []})
+        if "executive summary" in system:
+            self.analysis_requests.append(payload)
+            return self._json({"title": "Informe de prueba", "executive_summary": ["El vídeo presenta 3 temas."]})
         target = "ES"
         for code, name in (("CA", "Catalan"), ("EN", "English"), ("ES", "Spanish")):
             if f"into {name}" in system:
@@ -189,6 +217,12 @@ def fake_ollama(settings):
         def do_POST(self):
             n = int(self.headers.get("Content-Length", 0))
             payload = json.loads(self.rfile.read(n))
+            if self.path == "/api/show":
+                if payload.get("model") not in state.models:
+                    self._send({"error": "not found"}, 404)
+                else:
+                    self._send({"capabilities": state.capabilities})
+                return
             if self.path == "/api/chat":
                 if payload.get("model") not in state.models:
                     self._send({"error": f"model '{payload.get('model')}' not found"}, 404)
@@ -222,3 +256,43 @@ def es_dictionary():
     spelling.clear_cache()
     yield d
     spelling.clear_cache()
+
+
+# ---------------------------------------------------------------------------
+# Presentación sintética: diapositivas estáticas, una repetida, otra que se
+# construye en dos pasos y un fundido a negro.
+# ---------------------------------------------------------------------------
+
+SLIDES = [
+    # (color de fondo, cajas [(x, y, w, h, color)], segundos)
+    ("0x1E3A5F", [(40, 40, 560, 60, "white"), (40, 140, 300, 30, "0xF2C230")], 5),   # A
+    ("0xF4F4F4", [(60, 60, 200, 200, "0xC0392B"), (300, 60, 280, 40, "black")], 5),  # B
+    ("0x1E3A5F", [(40, 40, 560, 60, "white"), (40, 140, 300, 30, "0xF2C230")], 4),   # A otra vez
+    ("0xFFFFFF", [(40, 40, 560, 50, "0x2E7350")], 3),                                 # C (paso 1)
+    ("0xFFFFFF", [(40, 40, 560, 50, "0x2E7350"), (40, 120, 400, 30, "0x5E6876")], 4),  # C (completa)
+    ("black", [], 2),                                                                 # negro
+]
+
+
+def make_slideshow(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    inputs, filters = [], []
+    for i, (bg, boxes, secs) in enumerate(SLIDES):
+        inputs += ["-f", "lavfi", "-i", f"color=c={bg}:s=640x360:r=25:d={secs}"]
+        chain = f"[{i}:v]" + ("," .join(f"drawbox=x={x}:y={y}:w={w}:h={h}:color={c}:t=fill" for x, y, w, h, c in boxes) or "null")
+        filters.append(chain + f"[v{i}]")
+    total = sum(s for *_r, s in SLIDES)
+    concat = "".join(f"[v{i}]" for i in range(len(SLIDES))) + f"concat=n={len(SLIDES)}:v=1:a=0[v]"
+    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
+            "-f", "lavfi", "-i", f"sine=frequency=300:sample_rate=44100:duration={total}",
+            "-filter_complex", ";".join(filters + [concat]), "-map", "[v]", "-map", f"{len(SLIDES)}:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)]
+    subprocess.run(args, check=True)
+    return path
+
+
+@pytest.fixture(scope="session")
+def slideshow(tmp_path_factory):
+    if not HAS_FFMPEG:
+        pytest.skip("FFmpeg no disponible")
+    return make_slideshow(tmp_path_factory.mktemp("slides") / "Presentación de prueba.mp4")

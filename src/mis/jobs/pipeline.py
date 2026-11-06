@@ -38,6 +38,7 @@ from mis.jobs.model import (
     StageState,
     now_iso,
 )
+from mis.jobs.analysis_stages import AnalysisStagesMixin
 from mis.jobs.store import output_stem
 from mis.subtitles import formats as subfmt
 from mis.subtitles.model import Segment, SubtitleDocument
@@ -108,7 +109,7 @@ class EngineFactory:
         return Translator(self.settings)
 
 
-class Pipeline:
+class Pipeline(AnalysisStagesMixin):
     def __init__(
         self,
         job: Job,
@@ -628,7 +629,7 @@ class Pipeline:
     def stage_export(self) -> None:
         job = self.job
         if job.options.media_only:
-            job.outputs = [o for o in job.outputs if o.variant in VIDEO_VARIANTS]
+            job.outputs = [o for o in job.outputs if o.variant not in SUBTITLE_VARIANTS]
             self._set_stage(Stage.EXPORT, StageState.SKIPPED, "No solicitado")
             return
         self._set_stage(Stage.EXPORT, StageState.RUNNING, "Generando archivos")
@@ -662,7 +663,7 @@ class Pipeline:
                     ) from exc
                 label = f"{kind.upper()} · {languages.name(lang) if lang != 'original' else 'Original'}"
                 new_outputs.append(OutputFile(kind, job.rel(path), None if lang == "original" else lang, variant, label))
-        job.outputs = [o for o in job.outputs if o.variant in VIDEO_VARIANTS] + new_outputs
+        job.outputs = [o for o in job.outputs if o.variant not in SUBTITLE_VARIANTS] + new_outputs
         job.save()
         self.log(f"Exportados {len(new_outputs)} archivos de subtítulos/texto.")
         self._set_stage(Stage.EXPORT, StageState.DONE, f"{len(new_outputs)} archivos")
@@ -697,10 +698,7 @@ class Pipeline:
         stem = output_stem(job)
         duration = winfo["duration"]
         s = self.settings
-        trim_tag = ""
-        clip = job.clip_info()
-        if clip:
-            trim_tag = f".recorte {_tag_time(clip['start'])}-{_tag_time(clip['end'])}"
+        trim_tag = self._trim_tag()
 
         by_lang: dict = {}
         srt_files: dict[str, Path] = {}
@@ -766,6 +764,10 @@ class Pipeline:
         self._register_videos(planned, burn_lang, by_lang, fmt)
         self._set_stage(Stage.VIDEO, StageState.DONE, ", ".join(p[1].name for p in planned))
 
+    def _trim_tag(self) -> str:
+        clip = self.job.clip_info()
+        return f".recorte {_tag_time(clip['start'])}-{_tag_time(clip['end'])}" if clip else ""
+
     def _register_videos(self, planned, burn_lang, by_lang, fmt) -> None:
         job = self.job
         vids = []
@@ -789,6 +791,7 @@ class Pipeline:
 
 
 VIDEO_VARIANTS = ("plain", "soft", "burned")
+SUBTITLE_VARIANTS = ("original", "translated")
 
 
 def _tag_time(seconds: float) -> str:
