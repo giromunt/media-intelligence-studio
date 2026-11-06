@@ -379,3 +379,176 @@ def test_subtitle_position_top(settings):
     assert "Alignment=2" in build_force_style(settings)
     settings.burn_position = "top"
     assert "Alignment=8" in build_force_style(settings)
+
+
+# --- Versión instalada: rutas, procesos auxiliares, migración y actualizaciones ---------
+
+
+@pytest.fixture
+def frozen(monkeypatch, tmp_path):
+    """Simula la aplicación empaquetada (PyInstaller) instalada en tmp_path/app."""
+    import sys
+
+    app = tmp_path / "app"
+    app.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(app / "MediaIntelligenceStudio.exe"))
+    monkeypatch.setattr(sys, "_MEIPASS", str(app / "_internal"), raising=False)
+    return app
+
+
+def test_frozen_commands(frozen, settings):
+    from mis.engines import fastwhisper, tools
+    from mis.engines.transcriber import TranscriptionRequest, Transcriber
+
+    worker = str(frozen / ("mis-worker.exe" if tools.IS_WINDOWS else "mis-worker"))
+    assert tools.app_worker_command("diarize") == [worker, "diarize"]
+    assert tools.ytdlp_command(settings) == [worker, "yt-dlp"]
+    settings.fw_model_dir = str(frozen / "fw")
+    (frozen / "fw" / "medium").mkdir(parents=True)
+    for f in ("model.bin", "config.json"):
+        (frozen / "fw" / "medium" / f).write_text("x")
+    settings.whisper_backend = "auto"
+    eng = fastwhisper.select_engine(settings, "medium")
+    args = Transcriber(settings).build_args(
+        TranscriptionRequest(frozen / "a.wav", frozen / "o.json", "medium", "es", 10.0), eng)
+    assert args[:2] == [worker, "whisper"] and "--model-path" in args
+    assert "Ajustes › General" in tools.repair_hint() and "Ajustes › Herramientas" in tools.ytdlp_update_hint()
+
+
+def test_installed_data_lives_outside_the_program(frozen, monkeypatch, tmp_path):
+    from mis.core import paths
+
+    monkeypatch.delenv("MIS_DATA_DIR", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(paths.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    assert paths.is_installed()
+    assert paths.data_dir() == tmp_path / "local" / "MediaIntelligenceStudio"
+    assert paths.default_workspace() == tmp_path / "home" / "Media Intelligence Studio"
+    (frozen / "portable.txt").write_text("")  # copia portátil: todo junto al programa
+    assert not paths.is_installed() and paths.data_dir() == frozen / "data"
+
+
+def test_migration_from_portable_copy(tmp_path, monkeypatch):
+    from mis.core import migration, paths
+    from mis.core.config import Settings, load_settings, save_settings
+
+    old = tmp_path / "Whisper" / "media-intelligence-studio-dev-v0.1"
+    (old / "workspace" / "jobs" / "j1").mkdir(parents=True)
+    (old / "workspace" / "jobs" / "j1" / "manifest.json").write_text("{}")
+    (old / "data" / "dictionaries").mkdir(parents=True)
+    (old / "data" / "dictionaries" / "es_ES.dic").write_text("1\nhola\n")
+    (old / "data" / "models" / "faster-whisper" / "medium").mkdir(parents=True)
+    s = Settings(ollama_model="gemma3:12b", glossary="a = b")
+    save_settings(s, old / "data" / "settings.json")
+    (tmp_path / "Whisper" / "otra-carpeta").mkdir()
+    found = migration.find_previous_installs([tmp_path / "Whisper"])
+    assert [p.app_dir for p in found] == [old] and found[0].jobs == 1
+    new = migration.import_previous(found[0])
+    assert new.workspace_dir == str(old / "workspace")
+    assert new.tools_search_root == str(tmp_path / "Whisper")
+    assert new.fw_model_dir == str(old / "data" / "models" / "faster-whisper")
+    assert new.ollama_model == "gemma3:12b" and new.glossary == "a = b"
+    assert (paths.data_dir() / "dictionaries" / "es_ES.dic").exists()
+    assert load_settings().workspace_dir == str(old / "workspace")
+    assert (old / "workspace" / "jobs" / "j1" / "manifest.json").exists()  # nada se mueve
+
+
+class _Resp:
+    def __init__(self, body: bytes, url: str = ""):
+        import io
+
+        self._b = io.BytesIO(body)
+        self.headers = {"Content-Length": str(len(body))}
+        self._url = url
+
+    def read(self, n=-1):
+        return self._b.read(n)
+
+    def geturl(self):
+        return self._url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_update_check_and_verified_download(monkeypatch):
+    import hashlib
+
+    from mis.core import download as dl
+    from mis.core import updates
+
+    setup = b"instalador"
+    sha = hashlib.sha256(setup).hexdigest()
+    release = {"tag_name": "v9.1.0", "body": "Novedades", "html_url": "https://github.com/x", "assets": [
+        {"name": "MediaIntelligenceStudio-Setup-9.1.0.exe", "url": "https://api.github.com/a/1",
+         "browser_download_url": "https://github.com/dl/setup.exe", "size": 10},
+        {"name": "MediaIntelligenceStudio-Setup-9.1.0.exe.sha256", "url": "https://api.github.com/a/2",
+         "browser_download_url": "https://github.com/dl/setup.exe.sha256", "size": 1}]}
+    seen = []
+
+    def fake_urlopen(req, timeout=0):
+        url = req.full_url
+        seen.append((url, dict(req.header_items())))
+        if url.endswith("/releases/latest"):
+            return _Resp(json.dumps(release).encode())
+        if url.endswith(".sha256"):
+            return _Resp(f"{sha}  MediaIntelligenceStudio-Setup-9.1.0.exe".encode())
+        return _Resp(setup)
+
+    monkeypatch.setattr(updates.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(dl.urllib.request, "urlopen", fake_urlopen)
+    rel = updates.check(None)
+    assert rel.version == "9.1.0" and rel.newer and rel.notes == "Novedades"
+    path = updates.download_installer(rel)
+    assert path.read_bytes() == setup
+    assert all("Authorization" not in h for _u, h in seen)  # sin token no se envía nada más
+    # Suma que no coincide: se descarta
+    path.unlink()
+    monkeypatch.setattr(updates, "_fetch_text", lambda *a: "0" * 64)
+    with pytest.raises(Exception, match="no coincide"):
+        updates.download_installer(rel)
+    assert not path.exists()
+
+
+def test_update_check_private_repo_message(monkeypatch):
+    import urllib.error
+
+    from mis.core import updates
+
+    def nf(req, timeout=0):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(updates.urllib.request, "urlopen", nf)
+    with pytest.raises(Exception) as ei:
+        updates.check(None)
+    assert "token" in ei.value.hint
+
+
+def test_ytdlp_update_verifies_checksum(monkeypatch):
+    import hashlib
+    import sys
+
+    from mis.core import download as dl
+    from mis.core import paths, updates
+
+    exe = b"yt-dlp binario"
+    name = "yt-dlp.exe" if sys.platform == "win32" else "yt-dlp"
+    sums = f"{hashlib.sha256(b'otro').hexdigest()}  yt-dlp_linux\n{hashlib.sha256(exe).hexdigest()}  {name}\n"
+
+    def fake(req, timeout=0):
+        return _Resp(sums.encode() if req.full_url.endswith("SHA2-256SUMS") else exe)
+
+    monkeypatch.setattr(updates.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(dl.urllib.request, "urlopen", fake)
+    dest = updates.update_ytdlp()
+    assert dest == paths.data_dir() / "bin" / name and dest.read_bytes() == exe
+
+
+def test_version_comparison():
+    from mis.core.updates import parse_version
+
+    assert parse_version("v0.10.0") > parse_version("0.9.9") > parse_version("0.5.0")

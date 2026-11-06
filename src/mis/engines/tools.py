@@ -90,6 +90,19 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def repair_hint() -> str:
+    """Cómo reponer un componente que falta, según cómo esté instalada la aplicación."""
+    if is_frozen():
+        return "Vuelve a instalar la aplicación (o actualízala en Ajustes › General)."
+    return "Ejecuta Actualizar.bat."
+
+
+def ytdlp_update_hint() -> str:
+    if is_frozen():
+        return "Actualiza yt-dlp en Ajustes › Herramientas › «Actualizar yt-dlp»."
+    return "Actualiza yt-dlp con Actualizar.bat."
+
+
 def worker_exe() -> Path:
     """Ejecutable de consola que acompaña a la app instalada (procesos auxiliares)."""
     return Path(sys.executable).with_name("mis-worker.exe" if sys.platform == "win32" else "mis-worker")
@@ -109,16 +122,36 @@ def app_worker_command(name: str) -> list[str]:
     return [console_python(), "-u", str(WORKER_DIR / script)]
 
 
+def updated_ytdlp() -> Path | None:
+    """yt-dlp.exe descargado por «Actualizar yt-dlp» (versión instalada)."""
+    from mis.core import paths
+
+    p = paths.data_dir() / "bin" / ("yt-dlp.exe" if IS_WINDOWS else "yt-dlp")
+    return p if p.is_file() else None
+
+
 def ytdlp_command(settings: Settings) -> list[str] | None:
     if settings.ytdlp_path and Path(settings.ytdlp_path).is_file():
         return [settings.ytdlp_path]
+    if is_frozen():
+        upd = updated_ytdlp()
+        return [str(upd)] if upd else [str(worker_exe()), "yt-dlp"]
     if importlib.util.find_spec("yt_dlp") is not None:
         return [console_python(), "-m", "yt_dlp"]
     found = shutil.which("yt-dlp")
     return [found] if found else None
 
 
+def bundle_dir() -> Path:
+    """Recursos incluidos en la versión instalada (carpeta _internal de PyInstaller)."""
+    return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+
+
 def find_deno() -> Path | None:
+    if is_frozen():
+        p = bundle_dir() / "deno" / ("deno.exe" if IS_WINDOWS else "deno")
+        if p.is_file():
+            return p
     try:
         import deno  # type: ignore
 

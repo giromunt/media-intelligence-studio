@@ -79,8 +79,12 @@ class Transcriber:
         s = self.settings
         engine = engine or self.engine(req.model)
         self.python = engine.python
+        if engine.backend == "faster-whisper" and tools.is_frozen() and not self._python:
+            prefix = tools.app_worker_command("whisper")  # versión instalada: mis-worker.exe whisper
+        else:
+            prefix = [str(engine.python), "-u", str(self.worker)]
         return [
-            str(engine.python), "-u", str(self.worker),
+            *prefix,
             "--audio", str(req.audio),
             "--output", str(req.output),
             "--model", req.model,

@@ -113,7 +113,7 @@ _ERROR_PATTERNS: list[tuple[str, str, str]] = [
     (
         r"(?i)JavaScript runtime|n challenge|nsig extraction failed|Signature extraction failed",
         "yt-dlp no ha podido resolver la protección de YouTube.",
-        "Actualiza yt-dlp (Actualizar.bat) y comprueba en Diagnóstico que Deno está disponible.",
+        "__YTDLP_UPDATE__ Comprueba también en Diagnóstico que Deno está disponible.",
     ),
     (r"HTTP Error 429|Too Many Requests", "El sitio limita temporalmente las descargas (demasiadas peticiones).", "Espera unos minutos."),
     (
@@ -136,11 +136,12 @@ def explain_error(stderr: str) -> DownloadError:
     text = "\n".join(errors)
     for pattern, message, hint in _ERROR_PATTERNS:
         if re.search(pattern, text):
-            return DownloadError(message, hint=hint, detail=stderr[-4000:])
+            return DownloadError(message, hint=hint.replace("__YTDLP_UPDATE__", tools.ytdlp_update_hint()),
+                                 detail=stderr[-4000:])
     first = errors[0].replace("ERROR:", "").strip() if errors else "Error desconocido"
     return DownloadError(
         "yt-dlp no ha podido descargar el vídeo.",
-        hint="Detalle: " + first[:300] + " — Si el sitio ha cambiado, actualiza yt-dlp con Actualizar.bat.",
+        hint="Detalle: " + first[:300] + " — Si el sitio ha cambiado: " + tools.ytdlp_update_hint(),
         detail=stderr[-4000:],
     )
 

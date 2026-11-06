@@ -130,6 +130,28 @@ class MainWindow(QMainWindow):
         self.diag_runner.done.connect(self._on_diagnostics)
         if run_diagnostics:
             self.diag_runner.run(self.settings)
+            if self.settings.check_updates_on_start:
+                QTimer.singleShot(4000, self._auto_check_updates)
+
+    def _auto_check_updates(self) -> None:
+        """Comprobación opcional al abrir (Ajustes › General); un fallo no molesta al usuario."""
+        from mis.core import updates
+        from mis.ui.settings_dialog import _Task
+
+        result = {}
+
+        def work(_tok, _prog):
+            result["rel"] = updates.check(updates.get_token())
+
+        def done(ok, _msg):
+            rel = result.get("rel")
+            if ok and rel is not None and rel.newer:
+                self.status_label.setText(f"Hay una versión nueva ({rel.version}): Ajustes › General › "
+                                          "Buscar actualizaciones.")
+
+        self._update_task = _Task(work, self)
+        self._update_task.done.connect(done)
+        self._update_task.start()
 
     # ------------------------------------------------------------------
     # Construcción

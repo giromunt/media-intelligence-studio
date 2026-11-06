@@ -17,6 +17,7 @@ dependencies = [
     "numpy>=1.24",
     "python-docx>=1.1",
     "sherpa-onnx>=1.12",
+    "keyring>=24",
 ]
 
 [project.optional-dependencies]
@@ -24,6 +25,9 @@ dependencies = [
 # (D:\Whisper\.venv), por lo que no son obligatorios en el entorno de la app.
 whisper = ["openai-whisper"]
 dev = ["pytest>=8", "pytest-qt>=4.4"]
+
+[project.scripts]
+mis-worker = "mis.worker_entry:main"
 
 [project.gui-scripts]
 media-intelligence-studio = "mis.app:main"

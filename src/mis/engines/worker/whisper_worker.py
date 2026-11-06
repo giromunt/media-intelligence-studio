@@ -261,6 +261,8 @@ def run_faster(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
         raise WorkerError("backend_missing", f"faster-whisper no está instalado en este entorno: {exc}")
     emit({"type": "status", "message": f"Cargando el modelo {args.model}…"})
     try:
+        if args.model_path and not os.path.isfile(os.path.join(args.model_path, "model.bin")):
+            raise WorkerError("model_missing", f"El modelo «{args.model}» de faster-whisper no está descargado.")
         if args.model_path:  # modelo descargado por la aplicación: nunca se conecta a Internet
             model = WhisperModel(args.model_path, device="cpu", compute_type=args.compute_type or "int8",
                                  cpu_threads=args.threads or 0, local_files_only=True)

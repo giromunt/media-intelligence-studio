@@ -14,6 +14,9 @@ Instalar.bat o el botón de Diagnóstico). Sin diccionario, la revisión se omit
 
 from __future__ import annotations
 
+import shutil
+import sys
+
 import logging
 import re
 import threading
@@ -46,6 +49,14 @@ _lock = threading.Lock()
 def dictionaries_dir() -> Path:
     p = paths.data_dir() / "dictionaries"
     p.mkdir(parents=True, exist_ok=True)
+    if getattr(sys, "frozen", False) and not any(p.glob("*.dic")):
+        # La versión instalada trae los diccionarios dentro; se copian una vez a los datos del usuario.
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "dictionaries"
+        for f in bundled.glob("*.*") if bundled.is_dir() else []:
+            try:
+                shutil.copy2(f, p / f.name)
+            except OSError:
+                pass
     return p
 
 

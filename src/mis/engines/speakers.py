@@ -49,6 +49,8 @@ MODEL_VERSION = "pyannote3-int8+wespeaker-resnet34"
 def package_available() -> bool:
     import importlib.util
 
+    if tools.is_frozen():
+        return True  # incluido en mis-worker.exe
     return importlib.util.find_spec("sherpa_onnx") is not None
 
 
@@ -217,7 +219,7 @@ def diarize(settings: Settings, wav: Path, out_json: Path, num_speakers: int = 0
             log: Callable[[str], None] | None = None) -> list[Turn]:
     if not package_available() and not tools.is_frozen():
         raise DependencyError("Falta el componente de identificación de hablantes (sherpa-onnx).",
-                              hint="Ejecuta Actualizar.bat.")
+                              hint=tools.repair_hint())
     if not models_ready():
         raise DependencyError(
             "Faltan los modelos de identificación de hablantes.",
