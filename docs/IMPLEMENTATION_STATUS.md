@@ -8,6 +8,8 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 
 `python -m pytest` → **175 pruebas superadas y 1 omitida** (≈65 s, 6 nov 2026). La omitida usa los modelos reales de hablantes: se ha ejecutado aparte con `MIS_REAL_SPEAKER_TEST` y ha pasado (4 voces detectadas de 4 en el audio de ejemplo de sherpa-onnx).
 
+**Windows (GitHub Actions, windows-latest, Python 3.12, 6 nov 2026):** 174 superadas, 2 omitidas (modelos reales). Además, la compilación instala el programa en silencio y comprueba que arranca (`selftest`). Después descarga el modelo `tiny` de faster-whisper y transcribe con él dentro de la app instalada, ejecuta el diagnóstico y desinstala. Todo correcto; instalador de unos 165 MB. Las ejecuciones en Windows detectaron 3 problemas, ya corregidos: dos pruebas no eran compatibles con Windows; la ventana principal pedía más ancho del que hay en una pantalla de 1280 px con las fuentes de Windows; y la prueba de instalación esperaba a la app abierta por el instalador.
+
 | Archivo | Qué cubre |
 |---|---|
 | `test_subtitles.py` | SRT/VTT (BOM, CP-1252, etiquetas, VTT de YouTube con duplicados), normalización, reparto de líneas, división de segmentos, TXT |
@@ -78,8 +80,8 @@ Alcance pedido por el usuario (6 nov 2026): revisar capturas e informe, hablante
 | Vocabulario del trabajo para Whisper (`initial_prompt`) | probado con Whisper simulado · validar efecto real |
 | Glosario de traducción por trabajo (se suma al general) | probado |
 | Subtítulos incrustados arriba o abajo | probado (estilo FFmpeg y vista previa) |
-| Versión empaquetada (PyInstaller): app + `mis-worker` | probada en Linux: `selftest`, yt-dlp, hablantes con modelos reales; en Windows: ver CI |
-| Instalador Inno Setup por usuario, desinstalación que conserva datos | CI en Windows (instalación silenciosa, arranque, faster-whisper real con `tiny`, desinstalación) · **validar** instalación interactiva en tu equipo |
+| Versión empaquetada (PyInstaller): app + `mis-worker` | probada en Linux (`selftest`, yt-dlp, hablantes con modelos reales) y en Windows por la CI (`selftest`, faster-whisper real) |
+| Instalador Inno Setup por usuario, desinstalación que conserva datos | probado por la CI en Windows (instalación silenciosa, arranque, faster-whisper real con `tiny`, desinstalación) · **validar** la instalación con asistente en tu equipo |
 | Primer arranque: reutilizar trabajos y ajustes de la copia portátil | probado (lógica) · validar en Windows |
 | Buscar e instalar actualizaciones (GitHub Releases, SHA-256, token en el Administrador de credenciales) | probado con GitHub simulado · **bloqueado** hasta que se publique la primera versión (requiere tu autorización) y, con repositorio privado, un token |
 | Actualizar yt-dlp desde la app (versión instalada) | probado con descarga simulada |
@@ -140,7 +142,7 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 
 ## Problemas conocidos y riesgos
 
-- **Tamaño de la versión instalada**: unos 800 MB en disco en Linux (Qt, CTranslate2, ONNX Runtime, PyAV y Deno); en Windows se medirá en la CI. Es el precio de no depender de Python ni de `.bat`.
+- **Tamaño**: instalador de unos 165 MB; instalado ocupa varios cientos de MB (Qt, CTranslate2, ONNX Runtime, PyAV y Deno). Es el precio de no depender de Python ni de `.bat`.
 - **Hablantes en modo automático**: el agrupamiento puede juntar o separar voces (con el audio de ejemplo, el umbral por defecto 0,30 acierta; 0,40 junta voces). Indicar el número de personas es lo fiable; el umbral se ajusta en Ajustes › Hablantes.
 - **Actualizaciones con repositorio privado**: GitHub no deja descargar versiones sin autenticación; hace falta un token de solo lectura. Si el repositorio fuera público, no haría falta.
 - **SmartScreen**: el instalador no está firmado digitalmente; Windows puede mostrar «Windows protegió su PC» la primera vez (*Más información › Ejecutar de todas formas*). Firmarlo requiere un certificado de firma de código.
