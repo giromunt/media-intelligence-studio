@@ -206,6 +206,7 @@ def build_force_style(settings: Settings) -> str:
         f"PrimaryColour={_ass_color(settings.burn_primary_color)}",
         f"OutlineColour={_ass_color(settings.burn_outline_color)}",
         f"MarginV={int(settings.burn_margin_v)}",
+        f"Alignment={8 if settings.burn_position == 'top' else 2}",
     ]
     if settings.burn_box_background:
         parts += ["BorderStyle=3", f"BackColour={_ass_color(settings.burn_outline_color, 0x60)}", "Outline=1", "Shadow=0"]

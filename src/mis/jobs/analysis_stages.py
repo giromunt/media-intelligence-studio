@@ -40,6 +40,97 @@ def _sha_file(p: Path) -> str:
     return h.hexdigest()[:16]
 
 
+# ---------------------------------------------------------------------------
+# Análisis revisado por el usuario (pestaña «Informe»)
+# ---------------------------------------------------------------------------
+
+
+def report_file(job) -> Path:
+    return job.work_dir / "analysis" / "report.json"
+
+
+def edited_report_file(job) -> Path:
+    return job.work_dir / "analysis" / "report.edited.json"
+
+
+def load_report_data(job) -> dict | None:
+    p = report_file(job)
+    if not p.exists():
+        return None
+    return json.loads(read_text_with_retry(p))
+
+
+def load_effective_report(job, apply_selection: bool = True):
+    """Análisis que se maqueta: la versión retocada por el usuario si corresponde
+    al análisis actual; sin las capturas que el usuario ha quitado."""
+    from mis.analysis.summary import Report
+
+    data = load_report_data(job)
+    if data is None:
+        return None
+    report = Report.from_dict(data["report"])
+    ed = edited_report_file(job)
+    if ed.exists():
+        try:
+            edited = json.loads(read_text_with_retry(ed))
+            if edited.get("base_key") == data.get("key"):
+                report = Report.from_dict(edited["report"])
+        except (ValueError, KeyError):
+            pass
+    if apply_selection:
+        from mis.engines import scenes
+
+        cdir = job.work_dir / "captures"
+        if (cdir / "captures.json").exists() or (cdir / "selection.json").exists():
+            excluded = set(scenes.CaptureSet.load(cdir).excluded)
+            if excluded:
+                report.captures = {k: v for k, v in report.captures.items() if k not in excluded}
+                for sec in report.sections:
+                    sec.captures = [c for c in sec.captures if c not in excluded]
+                    for st in sec.steps:
+                        if st.capture in excluded:
+                            st.capture = None
+    return report
+
+
+def has_edited_report(job) -> bool:
+    data = load_report_data(job)
+    ed = edited_report_file(job)
+    if data is None or not ed.exists():
+        return False
+    try:
+        return json.loads(read_text_with_retry(ed)).get("base_key") == data.get("key")
+    except ValueError:
+        return False
+
+
+def save_edited_report(job, report, base_key: str | None = None) -> None:
+    """Guarda los textos revisados. ``base_key``: análisis sobre el que se editó;
+    si entretanto se ha rehecho el análisis, no se mezclan (MISError)."""
+    data = load_report_data(job)
+    if data is None:
+        raise MISError("Este trabajo aún no tiene análisis.")
+    if base_key is not None and base_key != data.get("key"):
+        raise MISError("El análisis se ha rehecho mientras editabas; vuelve a abrir el trabajo y repite los cambios.")
+    atomic_write_text(edited_report_file(job), json.dumps(
+        {"base_key": data.get("key"), "report": report.to_dict()}, ensure_ascii=False, indent=1))
+
+
+def discard_edited_report(job) -> None:
+    edited_report_file(job).unlink(missing_ok=True)
+
+
+def _archive_edited(job, log) -> None:
+    """El análisis se ha rehecho: los retoques anteriores se apartan (no se pierden)."""
+    ed = edited_report_file(job)
+    if ed.exists():
+        import time as _t
+
+        dest = ed.with_name(f"report.edited.{_t.strftime('%Y%m%d-%H%M%S')}.bak")
+        ed.replace(dest)
+        log(f"El análisis se ha rehecho; tus retoques anteriores se guardan en {dest.name}.")
+
+
 class AnalysisStagesMixin:
     # Atributos que aporta Pipeline: job, settings, cancel, engines, forced, fft,
     # log(), progress(), _set_stage(), _reusable(), _trim_tag()
@@ -66,10 +157,16 @@ class AnalysisStagesMixin:
 
         return LocalLLM(OllamaClient(self.settings.ollama_url, timeout=max(300, self.settings.analysis_timeout_s)), model)
 
+    def _doc_speakers(self, segments):
+        if not self.job.options.speakers:
+            return None
+        from mis.engines import speakers
+
+        return speakers.labels_for_job(self.job.work_dir, segments)
+
     def _doc_time_offset(self) -> float:
         """Minuto del vídeo original en el que empieza el archivo procesado (recortes)."""
-        clip = self.job.clip_info()
-        return float(clip["start"]) if clip else self.job.media_offset()
+        return self.job.doc_time_offset()
 
     # ------------------------------------------------------------------
     # CAPTURES
@@ -114,14 +211,15 @@ class AnalysisStagesMixin:
         self.log(f"{len(caps)} capturas distintas" + (f"; {repeated} repeticiones descartadas." if repeated else "."))
         self._set_stage(Stage.CAPTURES, StageState.DONE, f"{len(caps)} capturas")
 
-    def _capture_list(self) -> list:
+    def _capture_list(self, include_excluded: bool = False) -> list:
         from mis.engines import scenes
 
-        if not (self.captures_dir / "captures.json").exists():
+        if not any((self.captures_dir / n).exists() for n in ("captures.json", "selection.json")):
             return []
         cs = scenes.CaptureSet.load(self.captures_dir)
         self._capture_set = cs
-        return [c for c in cs.captures if c.id not in cs.excluded and (self.captures_dir / c.file).exists()]
+        return [c for c in cs.captures if (include_excluded or c.id not in cs.excluded)
+                and (self.captures_dir / c.file).exists()]
 
     # ------------------------------------------------------------------
     # ANALYSIS
@@ -170,7 +268,14 @@ class AnalysisStagesMixin:
             self._set_stage(Stage.ANALYSIS, StageState.SKIPPED, "No solicitado")
             return
         segments = self._segments()
-        caps = self._capture_list() if (o.doc_report or o.doc_guide) else []
+        labels = self._doc_speakers(segments)
+        if labels:  # el modelo sabe quién dice qué (y puede atribuir citas)
+            from mis.subtitles.formats import with_speaker_prefixes
+
+            segments = with_speaker_prefixes(segments, labels)
+        # Las capturas que el usuario quita no cambian el análisis (solo se dejan de
+        # maquetar); las que añade sí, porque hay que escribir sobre ellas.
+        caps = self._capture_list(include_excluded=True) if (o.doc_report or o.doc_guide) else []
         if not segments and not caps:
             raise MISError("No hay transcripción ni capturas con las que redactar el resumen.",
                            hint="Comprueba que el vídeo tiene voz.")
@@ -180,7 +285,7 @@ class AnalysisStagesMixin:
         vmodel = s.resolved_vision_model()
         describe = bool(caps) and o.describe_captures
         mode = "guide" if o.doc_guide else ("multimodal" if caps else "summary")
-        cap_key = [(c.id, c.t) for c in caps]
+        cap_key = [(c.id, c.t) for c in caps] + sorted(self._capture_set.included) if caps else []
         key = fingerprint("analysis", [(sg.start, sg.end, sg.text) for sg in segments], cap_key, mode, lang,
                           model, vmodel if describe else None, job.title)
         report_json = self.analysis_dir / "report.json"
@@ -202,7 +307,8 @@ class AnalysisStagesMixin:
                 descriptions = self._describe_captures(vllm, caps, segments, lang)
             for c in caps:
                 a = descriptions.get(c.id)
-                if not self._capture_set.is_selected(c, a.get("relevant", True) if a else True):
+                forced = c.manual or c.id in self._capture_set.included
+                if not forced and a is not None and not a.get("relevant", True):
                     continue  # videollamada, persona hablando, pantalla vacía…
                 analysis = {k: v for k, v in a.items() if k != "key"} if a else None
                 cap_dicts.append({"id": c.id, "t": c.t, "start": c.start, "file": c.file, "analysis": analysis})
@@ -212,6 +318,7 @@ class AnalysisStagesMixin:
                               job.source_info.get("title") or job.title, self.cancel, self.progress, self.log)
         report.source = {"job": job.id, "source": job.source, "duration": job.work_duration()}
         self.analysis_dir.mkdir(parents=True, exist_ok=True)
+        _archive_edited(job, self.log)
         atomic_write_text(report_json, json.dumps({"key": key, "report": report.to_dict()}, ensure_ascii=False, indent=1))
         v = report.verification
         self.log(f"Verificación: {len(v.get('unverified_numbers', []))} cifras sin respaldo en el audio o las capturas; "
@@ -223,12 +330,10 @@ class AnalysisStagesMixin:
                         f"{len(report.sections)} apartados" + (f" · {len(cap_dicts)} capturas" if caps else ""))
 
     def _load_report(self):
-        from mis.analysis.summary import Report
-
-        p = self.analysis_dir / "report.json"
-        if not p.exists():
-            return None
-        return Report.from_dict(json.loads(read_text_with_retry(p))["report"])
+        report = load_effective_report(self.job)
+        if report is not None and has_edited_report(self.job):
+            self.log("Se usan los textos del informe revisados por ti.")
+        return report
 
     # ------------------------------------------------------------------
     # DOCUMENTS
@@ -283,7 +388,8 @@ class AnalysisStagesMixin:
                 lname = languages.name(lang) if lang != "original" else "Original"
                 note = ("Traducción automática local; revísala antes de usarla." if kind == "Traducción" else "")
                 td = render.TranscriptDoc(job.source_info.get("title") or job.title,
-                                          f"{lname} ({kind.lower()})", render.transcript_paragraphs(d.segments), note)
+                                          f"{lname} ({kind.lower()})", render.transcript_paragraphs(
+                                              d.segments, speakers=self._doc_speakers(d.segments)), note)
                 for fmt in fmts:
                     dest = job.outputs_dir / f"{stem}.transcripcion.{lang}.{fmt}"
                     writer = render.write_transcript_docx if fmt == "docx" else render.write_transcript_pdf

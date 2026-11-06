@@ -1,12 +1,14 @@
-# Estado de implementación — v0.4
+# Estado de implementación — v0.5
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
-Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4: 6 nov 2026): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8, faster-whisper 1.2.1, python-docx 1.2.0, numpy 2.5.3. Sin acceso a YouTube/X ni a huggingface.co, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
+Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 y v0.5: 6 nov 2026): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8, faster-whisper 1.2.1, python-docx 1.2.0, numpy 2.5.3, sherpa-onnx 2.0.1, PyInstaller 6.16.0. Sin acceso a YouTube/X ni a huggingface.co, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
 
 ## Resultado de la suite
 
-`python -m pytest` → **154 pruebas superadas** (≈53 s, 6 nov 2026).
+`python -m pytest` → **175 pruebas superadas y 1 omitida** (≈65 s, 6 nov 2026). La omitida usa los modelos reales de hablantes: se ha ejecutado aparte con `MIS_REAL_SPEAKER_TEST` y ha pasado (4 voces detectadas de 4 en el audio de ejemplo de sherpa-onnx).
+
+**Windows (GitHub Actions, windows-latest, Python 3.12, 6 nov 2026):** 174 superadas, 2 omitidas (modelos reales). Además, la compilación instala el programa en silencio y comprueba que arranca (`selftest`). Después descarga el modelo `tiny` de faster-whisper y transcribe con él dentro de la app instalada, ejecuta el diagnóstico y desinstala. Todo correcto; instalador de unos 165 MB. Las ejecuciones en Windows detectaron 3 problemas, ya corregidos: dos pruebas no eran compatibles con Windows; la ventana principal pedía más ancho del que hay en una pantalla de 1280 px con las fuentes de Windows; y la prueba de instalación esperaba a la app abierta por el instalador.
 
 | Archivo | Qué cubre |
 |---|---|
@@ -22,6 +24,7 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4:
 | `test_v02.py` | miniaturas, rehacer etapas, tiempos sin retraducir, editor (deshacer, reemplazar, Inicio/Fin = ahora, ±0,1 s, clic para saltar), reproductor con vídeo real, cola reanudada tras cerrar, logo, vista previa de estilo |
 | `test_scenes.py` | detección de capturas en una presentación sintética real (FFmpeg): diapositivas distintas, repetición descartada, diapositiva construida en dos pasos (se captura la completa), fundido a negro ignorado, sensibilidad, cancelación |
 | `test_v04.py` | documentos opcionales de extremo a extremo (ninguno por defecto; solo transcripción sin IA; con/sin minutos; resumen Word+PDF; informe con capturas y visión; guía; capturas descartadas por irrelevantes; modelo sin visión; modelo de análisis ausente; transcripciones de traducciones; recorte con minutos del original), verificación de citas y cifras, re-maquetado sin llamadas al modelo, PDF generado desde el hilo de la cola, selección y descarga de faster-whisper (paquete simulado, carga sin conexión), tiempo restante e historial de velocidad, diálogo de documentos, barra de etapas |
+| `test_v05.py` | revisión del informe (quitar captura sin llamar al modelo, textos revisados usados y conservados, rehacer el análisis aparta los retoques, fotograma manual vuelve a analizar, panel de la pestaña Informe, incluir una captura descartada por la IA), hablantes (asignación por solapamiento, de extremo a extremo con sherpa-onnx simulado en TXT/SRT/JSON/Word, nombres y cambios manuales sin reidentificar, modelos ausentes, descarga verificada que extrae solo el modelo), vocabulario para Whisper, glosario del trabajo, huella de transcripción compatible, posición de subtítulos, versión instalada (procesos con `mis-worker`, datos fuera del programa, modo portátil), migración desde la copia portátil, actualizaciones (consulta, descarga verificada, suma incorrecta, repositorio privado), actualización de yt-dlp verificada |
 | `test_windows_locks.py` | bloqueos transitorios de archivos de Windows (simulados) y garantía de que un trabajo nunca queda «en curso» tras terminar |
 
 ## Criterios de aceptación del MVP (PROJECT_SPEC §8)
@@ -61,6 +64,29 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4:
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | **v0.4** (ver abajo) |
 
+## Novedades v0.5
+
+Alcance pedido por el usuario (6 nov 2026): revisar capturas e informe, hablantes y glosarios, e instalador .exe con actualización desde la app.
+
+| Función | Estado |
+|---|---|
+| Pestaña Informe: marcar/desmarcar capturas; quitar solo re-maqueta | probado |
+| «Capturar fotograma» en el Editor (captura manual, vuelve a analizar) | probado |
+| Editar título, resumen ejecutivo, apartados, puntos y pasos; guardado aparte; «Volver al texto automático» | probado |
+| Identificación de hablantes con sherpa-onnx (proceso aparte, número fijo o automático) | probado con modelos **reales** en Linux (audio de ejemplo, 4 voces) y con simulado en el flujo completo · **validar** con tus vídeos en castellano/catalán (calidad del agrupamiento automático) |
+| Nombres de hablantes y cambio por frase en el Editor | probado (lógica); diálogo y menú: validar en Windows |
+| «Nombre:» en TXT, JSON, Word/PDF de la transcripción y, opcional, en subtítulos y vídeos | probado |
+| Descarga de modelos de hablantes con consentimiento, SHA-256 y extracción segura | probado (descarga real desde github.com hecha en el entorno de desarrollo) |
+| Vocabulario del trabajo para Whisper (`initial_prompt`) | probado con Whisper simulado · validar efecto real |
+| Glosario de traducción por trabajo (se suma al general) | probado |
+| Subtítulos incrustados arriba o abajo | probado (estilo FFmpeg y vista previa) |
+| Versión empaquetada (PyInstaller): app + `mis-worker` | probada en Linux (`selftest`, yt-dlp, hablantes con modelos reales) y en Windows por la CI (`selftest`, faster-whisper real) |
+| Instalador Inno Setup por usuario, desinstalación que conserva datos | probado por la CI en Windows (instalación silenciosa, arranque, faster-whisper real con `tiny`, desinstalación) · **validar** la instalación con asistente en tu equipo |
+| Primer arranque: reutilizar trabajos y ajustes de la copia portátil | probado (lógica) · validar en Windows |
+| Buscar e instalar actualizaciones (GitHub Releases, SHA-256, token en el Administrador de credenciales) | probado con GitHub simulado · **bloqueado** hasta que se publique la primera versión (requiere tu autorización) y, con repositorio privado, un token |
+| Actualizar yt-dlp desde la app (versión instalada) | probado con descarga simulada |
+| Comprobación de actualizaciones al abrir | implementado, desactivado por defecto |
+
 ## Novedades v0.4
 
 Alcance pedido por el usuario (5 nov 2026): (1) resumen e informe en Word/PDF con Gemma local, (2) capturas de diapositivas y gráficos junto a lo que se dijo, (3) transcripción más rápida con faster-whisper y tiempo restante, y logo «Voz a texto». Requisito expreso: cada documento es una opción independiente que se puede añadir o quitar. Parte del código de análisis procede de la rama `wip/analisis-multimodal`.
@@ -79,7 +105,7 @@ Alcance pedido por el usuario (5 nov 2026): (1) resumen e informe en Word/PDF co
 | Tiempo restante por etapa, con estimación previa por velocidad histórica | probado (cálculo) · validar en uso real |
 | Ajustes › Análisis (modelos, sensibilidad, intervalo, máximo) y diagnóstico de visión/modelo rápido | probado |
 | Logo «Voz a texto», iconos regenerados, paleta índigo | probado en Linux · validar icono en Windows |
-| Editor de selección de capturas (incluir/excluir manualmente) | **pendiente**: el formato `selection.json` ya existe y se respeta; falta la pantalla |
+| Editor de selección de capturas (incluir/excluir manualmente) | **v0.5** (pestaña Informe) |
 | Envío opcional a GPT u otros servicios externos | **pendiente** (requiere consentimiento por envío; no implementado) |
 
 ## Novedades v0.3
@@ -112,9 +138,14 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 | Cola persistente: se reanuda sola al abrir | probado |
 | Vista previa del estilo de subtítulos en Ajustes | probado |
 | Glosarios por trabajo, estilos avanzados (posición, fuentes por idioma) | pendiente |
-| Ejecutable empaquetado (PyInstaller) | pendiente |
+| Ejecutable empaquetado (PyInstaller) | **v0.5** |
 
 ## Problemas conocidos y riesgos
+
+- **Tamaño**: instalador de unos 165 MB; instalado ocupa varios cientos de MB (Qt, CTranslate2, ONNX Runtime, PyAV y Deno). Es el precio de no depender de Python ni de `.bat`.
+- **Hablantes en modo automático**: el agrupamiento puede juntar o separar voces (con el audio de ejemplo, el umbral por defecto 0,30 acierta; 0,40 junta voces). Indicar el número de personas es lo fiable; el umbral se ajusta en Ajustes › Hablantes.
+- **Actualizaciones con repositorio privado**: GitHub no deja descargar versiones sin autenticación; hace falta un token de solo lectura. Si el repositorio fuera público, no haría falta.
+- **SmartScreen**: el instalador no está firmado digitalmente; Windows puede mostrar «Windows protegió su PC» la primera vez (*Más información › Ejecutar de todas formas*). Firmarlo requiere un certificado de firma de código.
 
 - **Corregido (6 nov 2026, prueba en Windows):** «Quitar de la lista» fallaba con *WinError 32* porque el reproductor integrado tenía abierto el vídeo del trabajo, y el traslado (copiar y borrar) dejaba la carpeta a medio borrar con una copia completa en la papelera. Ahora se suelta el vídeo antes, el traslado es todo o nada y los restos antiguos se apartan a `papelera\<id>-restos` al abrir. Pendiente de confirmar en Windows.
 
@@ -155,3 +186,11 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 10. Con una presentación grabada (diapositivas), marcar **Resumen** e **Informe con capturas**, Word y PDF. Revisar: capturas sin repetidas, minutos correctos, citas literales, sección «Notas de verificación».
 11. En el mismo trabajo, **Opciones…** → quitar el PDF y desmarcar «Mostrar los minutos» → debe terminar en segundos (sin volver a analizar).
 12. Marcar solo **Transcripción completa** (sin subtítulos) → Word con el texto en párrafos.
+
+### v0.5
+
+13. Descargar el instalador desde *Actions › Instalador de Windows › Artifacts*, instalarlo y abrirlo: debe ofrecer los trabajos de la copia anterior.
+14. Pestaña **Informe** de un trabajo con capturas: desmarcar una, corregir un punto, «Actualizar documentos» (segundos, sin IA). En el Editor, «Capturar fotograma» y volver a actualizar (esta vez sí analiza).
+15. Ajustes › Hablantes › descargar modelos; crear un trabajo de una entrevista con «Identificar quién habla» y el número de personas; poner nombres en el Editor y «Regenerar archivos».
+16. Vocabulario con un nombre que Whisper suela escribir mal; comprobar el resultado.
+17. Ajustes › Herramientas › «Actualizar yt-dlp» y descargar un vídeo de YouTube.

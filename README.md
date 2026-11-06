@@ -2,7 +2,7 @@
 
 Aplicación de escritorio para Windows que descarga o importa vídeos, los transcribe con Whisper, traduce los subtítulos con un modelo local (Ollama), genera TXT, SRT, VTT y vídeos con subtítulos incrustados o seleccionables, y crea —si lo pides— resúmenes, informes con capturas y transcripciones en Word y PDF. Todo se procesa en el propio ordenador.
 
-> Estado: **versión 0.4**. Qué está probado y qué falta validar en Windows: [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Arquitectura y decisiones: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Requisitos: [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
+> Estado: **versión 0.5**. Qué está probado y qué falta validar en Windows: [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Arquitectura y decisiones: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Requisitos: [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
 
 ## Qué hace
 
@@ -21,6 +21,9 @@ Aplicación de escritorio para Windows que descarga o importa vídeos, los trans
   - *Capturas como imágenes*: un JPG por cada imagen distinta (las repetidas se descartan).
 
   Se generan con Ollama en local (`gemma3:4b` también «ve» las capturas). Las citas se comprueban contra la transcripción (si no son literales pasan a paráfrasis) y las cifras contra el audio y las capturas (si no aparecen, se marcan «cifra no verificada»). Cambiar el formato o los minutos vuelve a maquetar sin volver a llamar al modelo.
+- **Revisión del informe** (pestaña *Informe*): marca qué capturas salen, añade un fotograma desde el Editor («Capturar fotograma») y corrige título, resumen, apartados y puntos antes de crear el Word/PDF. Tus textos se guardan aparte y no se pierden al volver a crear los documentos.
+- **Hablantes**: identifica quién habla (en local, con número de personas automático o fijo), pon nombres y corrige frases en el Editor; los nombres aparecen en TXT, JSON y Word/PDF y, si quieres, en los subtítulos.
+- **Vocabulario y glosario por trabajo**: nombres y siglas que Whisper debe escribir bien, y un glosario de traducción propio del trabajo que se suma al general.
 - **Control de trabajos**: cambiar idiomas, modelo o vídeo de un trabajo existente, rehacer una etapa concreta y reanudar la cola automáticamente al abrir.
 - **Exportación**: TXT limpio, SRT, VTT y JSON con tiempos; vídeo **sin subtítulos**, con **pistas seleccionables** (sin recodificar) y/o con **subtítulos incrustados** (estilo configurable), en el formato elegido.
 - **Cola de trabajos** no bloqueante, con progreso, tiempo transcurrido, registro por trabajo, cancelación y errores explicados.
@@ -29,11 +32,23 @@ Aplicación de escritorio para Windows que descarga o importa vídeos, los trans
 
 ## Instalación en Windows
 
+### Con el instalador (recomendado)
+
+1. Descarga `MediaIntelligenceStudio-Setup-0.5.0.exe` (ver más abajo de dónde sale) y ábrelo. Se instala para tu usuario, sin permisos de administrador, en `%LOCALAPPDATA%\Programs\Media Intelligence Studio`, con acceso en el menú Inicio y, si quieres, en el Escritorio.
+2. La primera vez, si encuentra tu copia anterior (p. ej. `D:\Whisper\MediaIntelligenceStudio`), te ofrece **seguir usando sus trabajos y ajustes**. No mueve ni borra nada de esa carpeta.
+3. Lleva incluidos Python, faster-whisper, la identificación de hablantes, yt-dlp, Deno y los diccionarios. Sigue usando lo que ya tienes: Ollama (con `gemma3:4b`), FFmpeg y, si no descargas el modelo rápido, el Whisper de `D:\Whisper\.venv`.
+4. **Actualizar**: *Ajustes › General › Buscar actualizaciones* descarga la versión nueva, comprueba su suma SHA-256, la instala y vuelve a abrir la aplicación. yt-dlp se actualiza aparte en *Ajustes › Herramientas*.
+5. **Desinstalar**: como cualquier programa (*Configuración › Aplicaciones*). Tus ajustes (`%LOCALAPPDATA%\MediaIntelligenceStudio`) y trabajos (por defecto `C:\Users\<tú>\Media Intelligence Studio`) se conservan.
+
+**De dónde sale el instalador.** Cada vez que se sube código a una rama `dev/…`, GitHub lo compila en un Windows limpio, lo instala en silencio, comprueba que arranca, transcribe con faster-whisper y se desinstala bien (*Actions › Instalador de Windows*). El resultado se descarga en esa ejecución, en *Artifacts*. Para que «Buscar actualizaciones» lo encuentre, hay que **publicar una versión** (etiqueta `v0.5.0`: el flujo deja un borrador con el instalador y su `.sha256` para que lo publiques tú). Como el repositorio es privado, la aplicación necesita además un *token* de GitHub de solo lectura (*Contents: Read*), que se guarda en el Administrador de credenciales de Windows.
+
+### Desde el código (copia portátil, como hasta la v0.4)
+
 Requisitos previos (ya los tienes en `D:\Whisper`): Python 3.10–3.13, FFmpeg, el entorno de Whisper y Ollama con `gemma3:4b`.
 
 1. Descarga el código en `D:\Whisper\MediaIntelligenceStudio`:
-   - con Git: `git clone -b dev/v0.4 https://github.com/giromunt/media-intelligence-studio D:\Whisper\MediaIntelligenceStudio`
-   - o sin Git: en GitHub, botón **Code › Download ZIP** de la rama `dev/v0.4`, y descomprime el contenido en esa carpeta.
+   - con Git: `git clone -b dev/v0.5 https://github.com/giromunt/media-intelligence-studio D:\Whisper\MediaIntelligenceStudio`
+   - o sin Git: en GitHub, botón **Code › Download ZIP** de la rama `dev/v0.5`, y descomprime el contenido en esa carpeta.
 2. Haz doble clic en **`Instalar.bat`**. Crea un entorno aislado `.venv` dentro de la carpeta, instala PySide6, yt-dlp, Deno, faster-whisper, el corrector ortográfico y lo necesario para Word, descarga los diccionarios (unos 10 MB, de LibreOffice), **pregunta** si quieres descargar el modelo rápido de Whisper (unos 1,5 GB desde huggingface.co; puedes hacerlo después en Ajustes › Whisper), crea accesos directos y muestra un diagnóstico.
 3. Abre **Media Intelligence Studio** desde el Escritorio (no aparece ninguna consola).
 
@@ -49,6 +64,8 @@ La instalación no modifica nada fuera de su carpeta. `D:\Whisper` se usa en sol
 
 ## Dónde se guarda todo
 
+En la versión instalada, `data\` es `%LOCALAPPDATA%\MediaIntelligenceStudio` y la carpeta de trabajo, la que elijas en *Ajustes › General*. En la copia portátil:
+
 ```
 MediaIntelligenceStudio\
   data\settings.json, data\logs\       ajustes y registros (no se suben a Git)
@@ -57,16 +74,18 @@ MediaIntelligenceStudio\
       job.log                          registro legible del trabajo
       source\                          descargas (los archivos locales se usan en su sitio)
       work\                            audio.wav, transcript.json, translations\, *.edited.json
-      work\captures\, work\analysis\    capturas detectadas y análisis (caché)
+      work\captures\, work\analysis\    capturas, selección, análisis y textos revisados (report.edited.json)
+      work\speakers.json              hablantes: turnos, nombres y cambios manuales
       outputs\                         TXT, SRT, VTT, JSON, vídeos, .docx/.pdf, capturas\
   data\models\faster-whisper\         modelo rápido de Whisper (si lo descargas)
+  data\models\speakers\               modelos de hablantes (si los descargas)
   workspace\papelera\                  trabajos quitados de la lista (recuperables)
 ```
 
 ## Privacidad
 
 - La transcripción, la traducción, la descripción de capturas y los resúmenes se ejecutan en local. La aplicación **rechaza** cualquier dirección de IA que no sea de este equipo (`localhost`), antes de abrir la conexión; hay una prueba automática que lo verifica.
-- Conexiones externas que sí hace, siempre por acción del usuario: descargar el vídeo que pides (yt-dlp), los diccionarios ortográficos durante la instalación o actualización (github.com/LibreOffice) el modelo rápido de faster-whisper (huggingface.co) solo cuando pulsas «Descargar» y lo confirmas y, solo si lo activas en Ajustes, modelos de Whisper que falten. Ninguna de ellas envía tus vídeos, audios o textos.
+- Conexiones externas que sí hace, siempre por acción del usuario: descargar el vídeo que pides (yt-dlp), los diccionarios ortográficos durante la instalación o actualización (github.com/LibreOffice) el modelo rápido de faster-whisper (huggingface.co) y los modelos de hablantes (github.com/k2-fsa) solo cuando pulsas «Descargar» y lo confirmas, la consulta de actualizaciones (github.com) solo si la pides o la activas, y, solo si lo activas en Ajustes, modelos de Whisper que falten. Ninguna de ellas envía tus vídeos, audios o textos.
 - No se implementan mecanismos para eludir DRM. Las cookies del navegador (opcionales) solo sirven para contenido al que ya tienes acceso.
 
 ## Desarrollo
@@ -79,6 +98,8 @@ MediaIntelligenceStudio\
 .venv\Scripts\python -m mis.cli process https://youtu.be/xxxx --mode media --format mp4 --start 12:30 --end 14:05
 .venv\Scripts\python -m mis.cli process "D:\videos\clase.mp4" --lang es --docs summary report --doc-formats docx pdf --captures
 .venv\Scripts\python -m mis.cli fw-download --model medium
+pyinstaller packaging\mis.spec --noconfirm   :: versión empaquetada en dist\MediaIntelligenceStudio
+iscc /DMyAppVersion=0.5.0 packaging\installer.iss
 ```
 
 Las pruebas usan FFmpeg real (vídeos generados con nombres con espacios, acentos y comillas), el *worker* real de Whisper con paquetes `whisper` y `faster_whisper` simulados, un servidor Ollama simulado en `localhost` (texto e imágenes) y una presentación sintética para la detección de capturas.

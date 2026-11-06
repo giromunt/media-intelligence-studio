@@ -46,11 +46,15 @@ PROBE = textwrap.dedent(
     w = MainWindow(s, st, q, run_diagnostics=False); w.show(); w.reload_jobs(select=job.id); app.processEvents()
     scr = app.primaryScreen().availableGeometry()
     out = {"screen": [scr.width(), scr.height()], "items": {}}
+    from PySide6.QtWidgets import QWidget
     def rec(name, wd):
         wd.show(); app.processEvents()
         g = wd.frameGeometry(); m = wd.minimumSizeHint()
+        wide = sorted(((c.minimumSizeHint().width(), type(c).__name__ + ":" + c.objectName()
+                        + ("/" + c.text()[:30] if hasattr(c, "text") and callable(c.text) else ""))
+                       for c in wd.findChildren(QWidget) if c.isVisible()), reverse=True)[:8]
         out["items"][name] = {"size": [g.width(), g.height()], "min": [m.width(), m.height()],
-                              "inside": scr.contains(g)}
+                              "inside": scr.contains(g), "widest": wide}
     rec("main", w)
     d = NewJobDialog(s, ["https://youtu.be/x", tmp + "/a.mp4"], w); rec("new_job", d)
     d.trim.setChecked(True); app.processEvents(); rec("new_job_trim", d)
@@ -71,10 +75,12 @@ def test_windows_fit_small_screens(tmp_path, label):
                                             "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1}]}))
     probe = tmp_path / "probe.py"
     probe.write_text(PROBE, encoding="utf-8")
-    env = dict(os.environ, QT_QPA_PLATFORM=f"offscreen:configfile={cfg}", QT_AUDIO_BACKEND="alsa")
-    res = subprocess.run([sys.executable, str(probe), str(ROOT)], capture_output=True, text=True, env=env, timeout=120)
+    # Ruta relativa: en Windows, «C:» dentro de QT_QPA_PLATFORM se confunde con el separador de opciones.
+    env = dict(os.environ, QT_QPA_PLATFORM=f"offscreen:configfile={cfg.name}", QT_AUDIO_BACKEND="alsa")
+    res = subprocess.run([sys.executable, str(probe), str(ROOT)], capture_output=True, text=True, env=env,
+                         timeout=120, cwd=str(tmp_path))
     line = next((ln for ln in res.stdout.splitlines() if ln.startswith("RESULT")), None)
-    assert line, res.stderr[-2000:]
+    assert line, f"rc={res.returncode} {res.stdout[-1000:]} {res.stderr[-2000:]}"
     data = json.loads(line[len("RESULT"):])
     assert data["screen"] == [w, h]
     for name, info in data["items"].items():

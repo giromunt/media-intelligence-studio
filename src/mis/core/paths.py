@@ -30,15 +30,22 @@ def _writable(path: Path) -> bool:
         return False
 
 
+def is_installed() -> bool:
+    """Versión instalada con el instalador (no portátil): datos en el perfil del usuario."""
+    return bool(getattr(sys, "frozen", False)) and not (app_root() / "portable.txt").exists()
+
+
 def data_dir() -> Path:
-    """Ajustes y registros. Por defecto ``<app>/data`` (instalación portátil)."""
+    """Ajustes y registros. ``<app>/data`` en la copia portátil (código fuente);
+    ``%LOCALAPPDATA%\\MediaIntelligenceStudio`` en la versión instalada, para que
+    actualizar o desinstalar el programa no toque los datos."""
     override = os.environ.get("MIS_DATA_DIR")
     if override:
         p = Path(override)
         p.mkdir(parents=True, exist_ok=True)
         return p
     local = app_root() / "data"
-    if _writable(local):
+    if not is_installed() and _writable(local):
         return local
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
     p = base / APP_ID
@@ -47,6 +54,9 @@ def data_dir() -> Path:
 
 
 def default_workspace() -> Path:
+    if is_installed():
+        # Fuera de Documentos: OneDrive suele sincronizarlo y los vídeos ocupan mucho.
+        return Path.home() / "Media Intelligence Studio"
     return app_root() / "workspace"
 
 

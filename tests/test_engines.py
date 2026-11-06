@@ -46,7 +46,7 @@ def test_probe_and_extract_audio(sample_video, tmp_path, settings):
 def test_burn_and_soft_subtitles(sample_video, tmp_path, settings):
     t = ff.FFmpegTools.from_settings(settings)
     info = ff.probe(t, sample_video)
-    out_dir = tmp_path / "salidas: ñ, 'raro'"
+    out_dir = tmp_path / "salidas; ñ, 'raro' [1]"  # «:» no es válido en Windows; «;», «[» y «'» sí
     srt_es = tmp_path / "es.srt"
     srt_es.write_text("1\n00:00:00,500 --> 00:00:03,000\nHola, ¿qué tal? àéíòú\n", encoding="utf-8")
     srt_en = tmp_path / "en.srt"

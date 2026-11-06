@@ -135,6 +135,32 @@ class _FwDownload(QThread):
             self.done.emit(False, f"No se ha podido descargar el modelo ({type(exc).__name__}).")
 
 
+class _Task(QThread):
+    """Tarea en segundo plano cancelable (descargas pedidas por el usuario)."""
+
+    done = Signal(bool, str)
+    step = Signal(str)
+
+    def __init__(self, fn, parent=None) -> None:
+        super().__init__(parent)
+        from mis.core.cancel import CancelToken
+
+        self.fn, self.token = fn, CancelToken()
+
+    def run(self) -> None:
+        from mis.core.errors import CancelledError, MISError
+
+        try:
+            self.fn(self.token, lambda _f, text: self.step.emit(text))
+            self.done.emit(True, "")
+        except CancelledError:
+            self.done.emit(False, "")
+        except MISError as exc:
+            self.done.emit(False, f"{exc.message}\n{exc.hint}")
+        except Exception as exc:  # noqa: BLE001 - no mostrar trazas al usuario
+            self.done.emit(False, f"No se ha podido completar la descarga ({type(exc).__name__}).")
+
+
 def _hint(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setObjectName("Muted")
@@ -170,6 +196,32 @@ class SettingsDialog(QDialog):
         self.resume_queue = QCheckBox("Reanudar automáticamente la cola al abrir la aplicación")
         self.resume_queue.setChecked(s.resume_queue_on_start)
         gf.addRow("", self.resume_queue)
+        from mis import __version__
+        from mis.core import updates
+
+        self.upd_status = QLabel(f"Versión instalada: {__version__}"
+                                 + ("" if updates.can_self_update() else " (copia de código fuente: se actualiza con Actualizar.bat)"))
+        self.upd_status.setWordWrap(True)
+        self.upd_btn = QPushButton("Buscar actualizaciones")
+        self.upd_btn.clicked.connect(self._check_updates)
+        self._upd_task: _Task | None = None
+        self._release = None
+        ub = QWidget()
+        ubl = QVBoxLayout(ub)
+        ubl.setContentsMargins(0, 8, 0, 0)
+        ubl.addWidget(self.upd_status)
+        ubl.addWidget(self.upd_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        gf.addRow("Actualizaciones", ub)
+        self.check_updates = QCheckBox("Comprobar si hay una versión nueva al abrir la aplicación")
+        self.check_updates.setChecked(s.check_updates_on_start)
+        gf.addRow("", self.check_updates)
+        self.gh_token = QLineEdit()
+        self.gh_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.gh_token.setPlaceholderText("Guardado en el Administrador de credenciales de Windows"
+                                         if updates.get_token() else "Solo si el repositorio es privado")
+        gf.addRow("Token de GitHub", self.gh_token)
+        gf.addRow("", _hint("Solo se consulta github.com (la última versión publicada) cuando lo pides o si "
+                            "activas la casilla. El token debe ser de solo lectura (Contents: Read)."))
         tabs.addTab(scrollable(g), "General")
 
         # Herramientas
@@ -185,6 +237,13 @@ class SettingsDialog(QDialog):
         tf.addRow("Buscar herramientas en", self.search_root)
         tf.addRow("", _hint("Si dejas un campo vacío se busca en el PATH y, después, dentro de esta carpeta "
                             "(solo lectura; nunca se modifica su contenido)."))
+        self.ytdlp_btn = QPushButton("Actualizar yt-dlp")
+        self.ytdlp_btn.setToolTip("Descarga la última versión oficial de yt-dlp desde github.com (verificada). "
+                                  "Úsalo si YouTube o X dejan de descargar.")
+        self.ytdlp_btn.clicked.connect(self._update_ytdlp)
+        self.ytdlp_btn.setVisible(tools.is_frozen())
+        self._ytdlp_task: _Task | None = None
+        tf.addRow("", self.ytdlp_btn)
         tabs.addTab(scrollable(t), "Herramientas")
 
         # Whisper
@@ -311,7 +370,12 @@ class SettingsDialog(QDialog):
         self.margin = QSpinBox()
         self.margin.setRange(0, 200)
         self.margin.setValue(s.burn_margin_v)
-        sf.addRow("Margen inferior", self.margin)
+        self.position = QComboBox()
+        self.position.addItem("Abajo", "bottom")
+        self.position.addItem("Arriba", "top")
+        self.position.setCurrentIndex(max(0, self.position.findData(s.burn_position)))
+        sf.addRow("Posición", self.position)
+        sf.addRow("Margen vertical", self.margin)
         self.crf = QSpinBox()
         self.crf.setRange(14, 30)
         self.crf.setValue(s.burn_crf)
@@ -336,6 +400,7 @@ class SettingsDialog(QDialog):
             w.valueChanged.connect(self.preview.update)
         self.font.textChanged.connect(self.preview.update)
         self.box.toggled.connect(self.preview.update)
+        self.position.currentIndexChanged.connect(self.preview.update)
         self.color_text.changed.connect(self.preview.update)
         self.color_outline.changed.connect(self.preview.update)
         tabs.addTab(st_wrap, "Subtítulos")
@@ -377,6 +442,33 @@ class SettingsDialog(QDialog):
         anf.addRow("Máximo de capturas", self.max_caps)
         tabs.addTab(scrollable(an), "Análisis")
 
+        # Hablantes
+        sp = QWidget()
+        spf = QFormLayout(sp)
+        spf.addRow("", _hint("Para saber quién habla en cada frase. Se hace en este equipo con dos modelos pequeños; "
+                             "el audio no sale del ordenador."))
+        self.spk_status = QLabel()
+        self.spk_status.setWordWrap(True)
+        self.spk_btn = QPushButton()
+        self.spk_btn.clicked.connect(self._download_speakers)
+        self._spk_task: _Task | None = None
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 8)
+        bl.addWidget(self.spk_status)
+        bl.addWidget(self.spk_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        spf.addRow("Modelos", box)
+        self.spk_threshold = QSpinBox()
+        self.spk_threshold.setRange(10, 90)
+        self.spk_threshold.setSuffix(" %")
+        self.spk_threshold.setValue(int(round(s.speaker_threshold * 100)))
+        spf.addRow("Umbral de agrupación", self.spk_threshold)
+        spf.addRow("", _hint("Solo se usa con «número automático» de personas. Más bajo = separa más voces; "
+                             "si junta dos personas en una, bájalo; si parte a una persona en dos, súbelo. "
+                             "Lo más fiable es indicar el número de personas al crear el trabajo."))
+        tabs.addTab(scrollable(sp), "Hablantes")
+        self._refresh_speakers()
+
         # Descargas
         d = QWidget()
         df = QFormLayout(d)
@@ -407,6 +499,155 @@ class SettingsDialog(QDialog):
         root.addLayout(btns)
         self._finish_layout()
 
+    # --- actualizaciones ------------------------------------------------------
+    def _token(self):
+        from mis.core import updates
+
+        return self.gh_token.text().strip() or updates.get_token()
+
+    def _check_updates(self) -> None:
+        from mis.core import updates
+
+        if self._upd_task is not None:
+            self._upd_task.token.cancel()
+            return
+        if self._release is not None and self._release.newer and updates.can_self_update():
+            return self._install_update()
+        result = {}
+        token = self._token()
+
+        def work(tok, prog):
+            result["rel"] = updates.check(token)
+
+        def done(ok, msg):
+            self._upd_task = None
+            self.upd_btn.setText("Buscar actualizaciones")
+            if not ok:
+                self.upd_status.setText(msg.replace("\n", " ") or "Consulta cancelada.")
+                return
+            rel = result.get("rel")
+            self._release = rel
+            if rel is None or not rel.newer:
+                from mis import __version__
+
+                self.upd_status.setText(f"Tienes la última versión ({__version__}).")
+            elif updates.can_self_update():
+                self.upd_status.setText(f"Hay una versión nueva: {rel.version}.\n{rel.notes[:400]}")
+                self.upd_btn.setText(f"Descargar e instalar la {rel.version}")
+            else:
+                self.upd_status.setText(f"Hay una versión nueva: {rel.version}. En esta copia de código fuente, "
+                                        "actualiza con Actualizar.bat o usa el instalador.")
+
+        self.upd_status.setText("Consultando github.com…")
+        self._upd_task = _Task(work, self)
+        self._upd_task.done.connect(done)
+        self.upd_btn.setText("Cancelar")
+        self._upd_task.start()
+
+    def _install_update(self) -> None:
+        from mis.core import updates
+
+        rel = self._release
+        mb = rel.size / 1e6 if rel.size else 0
+        if QMessageBox.question(
+            self, "Instalar actualización",
+            f"Se descargará la versión {rel.version} (unos {mb:.0f} MB) desde github.com y se instalará. "
+            "La aplicación se cerrará y volverá a abrirse sola. Los trabajos y ajustes se conservan.\n\n"
+            "Si hay un trabajo en curso, se reanudará al volver a abrir.\n\n¿Continuar?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        result = {}
+        token = self._token()
+
+        def work(tok, prog):
+            result["path"] = updates.download_installer(rel, token, tok, prog)
+
+        def done(ok, msg):
+            self._upd_task = None
+            if not ok:
+                self.upd_btn.setText(f"Descargar e instalar la {rel.version}")
+                if msg:
+                    QMessageBox.warning(self, "Actualización", msg)
+                return
+            try:
+                updates.launch_installer(result["path"])
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.warning(self, "Actualización", str(getattr(exc, "message", exc)))
+                return
+            from PySide6.QtWidgets import QApplication
+
+            QApplication.instance().quit()
+
+        self._upd_task = _Task(work, self)
+        self._upd_task.step.connect(self.upd_status.setText)
+        self._upd_task.done.connect(done)
+        self.upd_btn.setText("Cancelar descarga")
+        self._upd_task.start()
+
+    def _update_ytdlp(self) -> None:
+        from mis.core import updates
+
+        if self._ytdlp_task is not None:
+            self._ytdlp_task.token.cancel()
+            return
+        if QMessageBox.question(self, "Actualizar yt-dlp",
+                                "Se descargará la última versión oficial de yt-dlp (unos 18 MB) desde github.com "
+                                "y se comprobará su suma SHA-256.\n\n¿Continuar?") != QMessageBox.StandardButton.Yes:
+            return
+
+        def done(ok, msg):
+            self._ytdlp_task = None
+            self.ytdlp_btn.setText("Actualizar yt-dlp")
+            if ok:
+                QMessageBox.information(self, "yt-dlp", "yt-dlp actualizado. Las próximas descargas usarán esta versión.")
+            elif msg:
+                QMessageBox.warning(self, "yt-dlp", msg)
+
+        self._ytdlp_task = _Task(lambda tok, prog: updates.update_ytdlp(tok, prog), self)
+        self._ytdlp_task.step.connect(lambda t: self.ytdlp_btn.setText(t[:40]))
+        self._ytdlp_task.done.connect(done)
+        self._ytdlp_task.start()
+
+    # --- hablantes ----------------------------------------------------------
+    def _refresh_speakers(self) -> None:
+        from mis.engines import speakers
+
+        if self._spk_task is not None:
+            return
+        if speakers.models_ready():
+            self.spk_status.setText("✓ Modelos descargados.")
+            self.spk_btn.setVisible(False)
+        else:
+            self.spk_status.setText(f"Necesita descargar una vez dos modelos (unos {speakers.DOWNLOAD_MB} MB) "
+                                    f"desde {speakers.SOURCE_HOST}.")
+            self.spk_btn.setText("Descargar modelos de hablantes")
+            self.spk_btn.setVisible(True)
+
+    def _download_speakers(self) -> None:
+        from mis.engines import speakers
+
+        if self._spk_task is not None:
+            self._spk_task.token.cancel()
+            return
+        if QMessageBox.question(
+            self, "Descargar modelos",
+            f"Se descargarán dos modelos (unos {speakers.DOWNLOAD_MB} MB) desde {speakers.SOURCE_HOST}: "
+            "segmentación pyannote 3.0 (licencia MIT) y reconocimiento de voz WeSpeaker (Apache 2.0).\n\n"
+            "Solo se descargan los modelos: tus audios no salen del equipo.\n\n¿Descargar ahora?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._spk_task = _Task(lambda tok, prog: speakers.download_models(tok, prog), self)
+        self._spk_task.step.connect(self.spk_status.setText)
+        self._spk_task.done.connect(self._speakers_done)
+        self.spk_btn.setText("Cancelar descarga")
+        self._spk_task.start()
+
+    def _speakers_done(self, ok: bool, message: str) -> None:
+        self._spk_task = None
+        self._refresh_speakers()
+        if not ok and message:
+            QMessageBox.warning(self, "Modelos de hablantes", message)
+
     # --- faster-whisper ---------------------------------------------------
     def _refresh_fw(self) -> None:
         from mis.engines import fastwhisper
@@ -415,7 +656,7 @@ class SettingsDialog(QDialog):
         if self._fw_thread is not None:
             return
         if not fastwhisper.package_available():
-            self.fw_status.setText("faster-whisper no está instalado. Ejecuta Actualizar.bat.")
+            self.fw_status.setText("faster-whisper no está instalado. " + tools.repair_hint())
             self.fw_btn.setVisible(False)
         elif fastwhisper.model_ready(self.settings, model):
             self.fw_status.setText(f"✓ Modelo rápido «{model}» descargado. Con el motor «Automático» se usa siempre.")
@@ -456,9 +697,10 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Descarga del modelo", message)
 
     def reject(self) -> None:
-        if self._fw_thread is not None:
-            self._fw_thread.token.cancel()
-            self._fw_thread.wait(10000)
+        for t in (self._fw_thread, self._spk_task, self._upd_task, self._ytdlp_task):
+            if t is not None:
+                t.token.cancel()
+                t.wait(10000)
         super().reject()
 
     def _finish_layout(self) -> None:
@@ -477,6 +719,7 @@ class SettingsDialog(QDialog):
         s.burn_outline = self.outline.value()
         s.burn_box_background = self.box.isChecked()
         s.burn_margin_v = self.margin.value()
+        s.burn_position = self.position.currentData()
         return s
 
     def _save(self) -> None:
@@ -491,6 +734,13 @@ class SettingsDialog(QDialog):
         s.workspace_dir = self.workspace.text()
         s.copy_local_sources = self.copy_sources.isChecked()
         s.resume_queue_on_start = self.resume_queue.isChecked()
+        s.check_updates_on_start = self.check_updates.isChecked()
+        if self.gh_token.text().strip():
+            from mis.core import updates
+
+            if not updates.set_token(self.gh_token.text().strip()):
+                QMessageBox.warning(self, "Token de GitHub",
+                                    "No se ha podido guardar el token en el almacén de credenciales.")
         s.spellcheck_translations = self.spellcheck.isChecked()
         s.ffmpeg_path = self.ffmpeg.text()
         s.ffprobe_path = self.ffprobe.text()
@@ -519,6 +769,7 @@ class SettingsDialog(QDialog):
         s.burn_outline = self.outline.value()
         s.burn_box_background = self.box.isChecked()
         s.burn_margin_v = self.margin.value()
+        s.burn_position = self.position.currentData()
         s.burn_crf = self.crf.value()
         s.analysis_model = self.analysis_model.text().strip()
         s.vision_model = self.vision_model.text().strip()
@@ -526,6 +777,7 @@ class SettingsDialog(QDialog):
         s.capture_sensitivity = self.cap_sens.value() / 100.0
         s.capture_interval = self.cap_interval.value()
         s.max_captures = self.max_caps.value()
+        s.speaker_threshold = self.spk_threshold.value() / 100.0
         s.download_quality = self.quality.currentData()
         s.cookies_from_browser = self.cookies.currentData()
         for path in (s.ffmpeg_path, s.ffprobe_path, s.ytdlp_path, s.whisper_python):

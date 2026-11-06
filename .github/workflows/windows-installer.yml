@@ -1,0 +1,118 @@
+name: Instalador de Windows
+
+on:
+  push:
+    branches: ["dev/**"]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Pruebas en Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install -e . --no-deps
+      - name: FFmpeg
+        run: choco install ffmpeg -y --no-progress
+      - name: Pruebas
+        run: |
+          $env:Path = "C:\ProgramData\chocolatey\bin;" + $env:Path
+          python -m pytest -q -p no:cacheprovider
+
+  installer:
+    name: Compilar el instalador
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write   # solo se usa para adjuntar el instalador a una versión publicada (etiquetas v*)
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.16.0
+          pip install -e . --no-deps
+      - name: Versión
+        id: ver
+        run: |
+          $v = python -c "import mis; print(mis.__version__)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Diccionarios ortográficos (LibreOffice)
+        run: |
+          $env:MIS_DATA_DIR = "$PWD\build\data"
+          python -m mis.cli dictionaries
+      - name: Empaquetar (PyInstaller)
+        run: pyinstaller packaging/mis.spec --noconfirm --clean
+      - name: Autocomprobación del paquete
+        run: dist\MediaIntelligenceStudio\mis-worker.exe selftest
+      - name: Instalador (Inno Setup)
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+            $env:Path = "${env:ProgramFiles(x86)}\Inno Setup 6;" + $env:Path
+          }
+          iscc /DMyAppVersion=${{ steps.ver.outputs.version }} packaging\installer.iss
+      - name: Suma SHA-256
+        run: |
+          $f = Get-Item "dist\installer\MediaIntelligenceStudio-Setup-*.exe"
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          "$h  $($f.Name)" | Out-File -Encoding ascii -NoNewline "$($f.FullName).sha256"
+      - name: Probar instalación silenciosa, arranque y desinstalación
+        timeout-minutes: 20
+        run: |
+          $f = Get-Item "dist\installer\MediaIntelligenceStudio-Setup-*.exe"
+          $dir = "$env:RUNNER_TEMP\MIS"
+          # -Wait esperaría también a los procesos hijos: se espera solo al instalador, con límite.
+          $p = Start-Process $f.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/MERGETASKS=!desktopicon" -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "el instalador no termina" }
+          if ($p.ExitCode -ne 0) { throw "el instalador ha fallado: $($p.ExitCode)" }
+          if (Get-Process MediaIntelligenceStudio -ErrorAction SilentlyContinue) { throw "con /VERYSILENT no debe abrirse la app" }
+          & "$dir\mis-worker.exe" selftest
+          if ($LASTEXITCODE -ne 0) { throw "selftest tras instalar" }
+          & "$dir\mis-worker.exe" cli diagnose
+          # faster-whisper real (modelo tiny) dentro de la app instalada
+          $fw = "$env:RUNNER_TEMP\fw\tiny"
+          & "$dir\mis-worker.exe" fw-download tiny $fw
+          if (-not (Test-Path "$fw\model.bin")) { throw "no se ha descargado el modelo tiny" }
+          python -c "import wave,math,struct; w=wave.open(r'$env:RUNNER_TEMP\tono.wav','wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b''.join(struct.pack('<h', int(3000*math.sin(i/8))) for i in range(48000))); w.close()"
+          $out = & "$dir\mis-worker.exe" whisper --audio "$env:RUNNER_TEMP\tono.wav" --output "$env:RUNNER_TEMP\fw.json" --model tiny --model-path $fw --backend faster-whisper --language es
+          $out | Write-Output
+          if (-not ($out -match '"type": "done"')) { throw "faster-whisper no ha terminado en la app instalada" }
+          $u = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -PassThru
+          if (-not $u.WaitForExit(300000)) { throw "el desinstalador no termina" }
+          Start-Sleep -Seconds 5  # el desinstalador se copia a TEMP y termina en segundo plano
+          if (Test-Path "$dir\MediaIntelligenceStudio.exe") { throw "la desinstalación no ha quitado el programa" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MediaIntelligenceStudio-Setup-${{ steps.ver.outputs.version }}
+          path: dist/installer/*
+          retention-days: 30
+      - name: Adjuntar a la versión publicada
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/installer/*
+          draft: true

@@ -42,7 +42,8 @@ from mis.ui.layout import flow_row
 from mis.ui.player import Player
 from mis.ui.theme import C, mono_font
 
-COL_START, COL_END, COL_ORIG, COL_TR, COL_FLAGS = range(5)
+COL_START, COL_END, COL_ORIG, COL_TR, COL_FLAGS, COL_SPK = range(6)
+ROLE_SPEAKER = Qt.ItemDataRole.UserRole + 2
 ROLE_COMMITTED = Qt.ItemDataRole.UserRole + 1
 NUDGE = 0.1
 
@@ -98,6 +99,7 @@ class SegmentEditor(QWidget):
     saved = Signal()
     regenerate_requested = Signal()
     trim_requested = Signal(object, object)  # inicio, fin en segundos del original (None = sin límite)
+    frame_requested = Signal(float)  # captura para el informe, en segundos del medio de trabajo
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -110,6 +112,7 @@ class SegmentEditor(QWidget):
         self._loading = False
         self._current_row = -1
         self.offset = 0.0  # subtítulos → archivo reproducido (por recorte)
+        self.spk = None  # SpeakerData del trabajo, si identifica hablantes
         self.mark_in: float | None = None  # en segundos del archivo reproducido
         self.mark_out: float | None = None
         self.undo = QUndoStack(self)
@@ -140,7 +143,12 @@ class SegmentEditor(QWidget):
         self.follow = QCheckBox("Seguir la reproducción")
         self.follow.setChecked(True)
         self.show_lang.setToolTip("El subtítulo se dibuja sobre el vídeo con el estilo de Ajustes › Subtítulos")
-        self.view_row = flow_row(self.show_lang_label, self.show_lang, self.follow, hspacing=8)
+        self.names_btn = QPushButton("Nombres de hablantes…")
+        self.names_btn.setProperty("kind", "flat")
+        self.names_btn.setToolTip("Pon nombre a cada voz («Hablante 1» → «Ana»)")
+        self.names_btn.clicked.connect(self._rename_speakers)
+        self.names_btn.setVisible(False)
+        self.view_row = flow_row(self.show_lang_label, self.show_lang, self.follow, self.names_btn, hspacing=8)
         ll.addWidget(self.view_row)
 
         self.set_start_btn = QPushButton("Inicio = ahora")
@@ -190,7 +198,10 @@ class SegmentEditor(QWidget):
         self.apply_trim_btn = QPushButton("Aplicar recorte")
         self.apply_trim_btn.setProperty("kind", "primary")
         self.apply_trim_btn.clicked.connect(self._apply_trim)
-        tb.addWidget(flow_row(self.in_btn, self.out_btn, self.clear_trim_btn, self.apply_trim_btn))
+        self.frame_btn = QPushButton("Capturar fotograma")
+        self.frame_btn.setToolTip("Añade la imagen actual del vídeo a las capturas del informe (pestaña Informe)")
+        self.frame_btn.clicked.connect(lambda: self.frame_requested.emit(self.player.position - self.offset))
+        tb.addWidget(flow_row(self.in_btn, self.out_btn, self.clear_trim_btn, self.apply_trim_btn, self.frame_btn))
         ll.addWidget(trim_box)
         self.trim_box = trim_box
         self.player.duration_changed.connect(lambda _d: self._refresh_trim())
@@ -247,8 +258,8 @@ class SegmentEditor(QWidget):
         self.replace_bar.setVisible(False)
         lay.addWidget(self.replace_bar)
 
-        self.model = QStandardItemModel(0, 5)
-        self.model.setHorizontalHeaderLabels(["Inicio", "Fin", "Original", "Traducción", "Revisar"])
+        self.model = QStandardItemModel(0, 6)
+        self.model.setHorizontalHeaderLabels(["Inicio", "Fin", "Original", "Traducción", "Revisar", "Hablante"])
         self.model.itemChanged.connect(self._changed)
         self.table = QTableView()
         self.table.setModel(self.model)
@@ -272,6 +283,10 @@ class SegmentEditor(QWidget):
         hh.setSectionResizeMode(COL_FLAGS, QHeaderView.ResizeMode.Interactive)
         hh.setStretchLastSection(False)
         self.table.setColumnWidth(COL_FLAGS, 120)
+        hh.setSectionResizeMode(COL_SPK, QHeaderView.ResizeMode.ResizeToContents)
+        hh.moveSection(hh.visualIndex(COL_SPK), 2)  # después de Inicio/Fin
+        self.table.setColumnHidden(COL_SPK, True)
+        self.table.doubleClicked.connect(self._speaker_clicked)
         lay.addWidget(self.table, 1)
 
         self.info = QLabel()
@@ -463,6 +478,8 @@ class SegmentEditor(QWidget):
         mono = mono_font(9)
         segs = self.orig.segments if self.orig else []
         tsegs = self.trans.segments if self.trans and len(self.trans.segments) == len(segs) else None
+        self._load_speakers()
+        spk_ids = self.spk.ids_for(segs) if self.spk else None
         for i, s in enumerate(segs):
             row = []
             for t in (s.start, s.end):
@@ -482,12 +499,20 @@ class SegmentEditor(QWidget):
                 fl.setToolTip("\n".join(flags))
                 tr_item.setBackground(QColor(C["signal_soft"]))
             row.append(fl)
+            sid = spk_ids[i] if spk_ids else None
+            sp = QStandardItem((self.spk.name(sid) or "") if self.spk else "")
+            sp.setEditable(False)
+            sp.setData(sid, ROLE_SPEAKER)
+            sp.setToolTip("Doble clic para cambiar el hablante de esta frase")
+            row.append(sp)
             for it in row:
                 it.setData(it.text(), ROLE_COMMITTED)
             self.model.appendRow(row)
         self.table.setColumnHidden(COL_TR, tsegs is None)
         any_flags = bool(tsegs) and any(sg.flags for sg in tsegs)
         self.table.setColumnHidden(COL_FLAGS, not any_flags)
+        self.table.setColumnHidden(COL_SPK, self.spk is None)
+        self.names_btn.setVisible(self.spk is not None)
         self.table.resizeRowsToContents()
         self._dirty_orig = self._dirty_tr = False
         self._current_row = -1
@@ -497,6 +522,73 @@ class SegmentEditor(QWidget):
         self._update_info()
         self._update_buttons()
         self._push_cues()
+
+    # ------------------------------------------------------------------
+    # Hablantes
+    # ------------------------------------------------------------------
+    def _load_speakers(self) -> None:
+        from mis.engines.speakers import SpeakerData
+
+        self.spk = None
+        if self.job is not None and self.job.options.speakers:
+            self.spk = SpeakerData.load(self.job.work_dir)
+
+    def _speaker_clicked(self, index) -> None:
+        if index.column() != COL_SPK or self.spk is None or self.orig is None:
+            return
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QMenu
+
+        row = index.row()
+        seg = self.orig.segments[row]
+        menu = QMenu(self)
+        ids = self.spk.speaker_ids()
+        acts = {menu.addAction(self.spk.name(i)): i for i in ids}
+        new_id = f"S{max([int(i[1:]) for i in ids if i[1:].isdigit()] or [0]) + 1}"
+        acts[menu.addAction(f"Otra persona ({self.spk.name(new_id)})")] = new_id
+        menu.addSeparator()
+        auto = menu.addAction("Automático")
+        act = menu.exec(QCursor.pos())
+        if act is None:
+            return
+        self.spk.set_override(seg, None if act is auto else acts[act])
+        self._save_speakers()
+
+    def _save_speakers(self) -> None:
+        assert self.spk is not None and self.job is not None
+        self.spk.save(self.job.work_dir)
+        ids = self.spk.ids_for(self.orig.segments) if self.orig else []
+        self._loading = True
+        for r, sid in enumerate(ids):
+            it = self.model.item(r, COL_SPK)
+            if it is not None:
+                it.setText(self.spk.name(sid) or "")
+                it.setData(sid, ROLE_SPEAKER)
+        self._loading = False
+        self.info.setText("Hablantes actualizados. Pulsa «Regenerar archivos» para aplicarlo a TXT, subtítulos y documentos.")
+
+    def _rename_speakers(self) -> None:
+        if self.spk is None:
+            return
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Nombres de hablantes")
+        form = QFormLayout(dlg)
+        edits = {}
+        for sid in self.spk.speaker_ids():
+            ed = QLineEdit(self.spk.names.get(sid, ""))
+            ed.setPlaceholderText(self.spk.name(sid))
+            edits[sid] = ed
+            form.addRow(f"Voz {sid[1:]}", ed)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.spk.names = {sid: ed.text().strip() for sid, ed in edits.items() if ed.text().strip()}
+        self._save_speakers()
 
     def append_live(self, start: float, end: float, text: str) -> None:
         """Muestra segmentos que llegan mientras Whisper trabaja (solo lectura)."""
@@ -511,7 +603,7 @@ class SegmentEditor(QWidget):
             row.append(it)
         txt = QStandardItem(text)
         txt.setEditable(False)
-        row += [txt, QStandardItem(""), QStandardItem("")]
+        row += [txt, QStandardItem(""), QStandardItem(""), QStandardItem("")]
         self._loading = True
         self.model.appendRow(row)
         self._loading = False
@@ -762,6 +854,15 @@ class SegmentEditor(QWidget):
                     return False
             doc = SubtitleDocument(segs, self.orig.language, dict(self.orig.meta))
             docs.save_transcript_edits(self.job, doc)
+            if self.spk is not None and self.spk.overrides and len(segs) == len(self.orig.segments):
+                # Los cambios de hablante hechos a mano siguen a su frase aunque cambie el inicio.
+                moved = {}
+                for old, new in zip(self.orig.segments, segs):
+                    k = str(int(round(old.start * 1000)))
+                    if k in self.spk.overrides:
+                        moved[str(int(round(new.start * 1000)))] = self.spk.overrides[k]
+                self.spk.overrides = moved
+                self.spk.save(self.job.work_dir)
         if self.trans is not None and self._dirty_tr:
             # Los tiempos de las traducciones siguen siempre a la transcripción.
             code = self.lang.currentData()

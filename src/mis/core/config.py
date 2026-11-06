@@ -58,6 +58,9 @@ class Settings:
     capture_interval: float = 1.0  # segundos entre muestras
     max_captures: int = 60
 
+    # --- Hablantes ---
+    speaker_threshold: float = 0.3  # más bajo = separa más voces (solo con número automático)
+
     # --- Subtítulos ---
     max_line_chars: int = 42
     max_lines: int = 2
@@ -72,6 +75,7 @@ class Settings:
     burn_outline: int = 2
     burn_box_background: bool = False
     burn_margin_v: int = 28
+    burn_position: str = "bottom"  # bottom | top
     burn_crf: int = 20
     burn_preset: str = "medium"
 
@@ -81,6 +85,7 @@ class Settings:
 
     # --- Cola ---
     resume_queue_on_start: bool = True
+    check_updates_on_start: bool = False  # consulta github.com al abrir (solo la versión instalada)
 
     # --- Interfaz / último trabajo ---
     last_options: dict = field(default_factory=dict)
@@ -102,6 +107,8 @@ class Settings:
     def search_root(self) -> Path:
         if self.tools_search_root:
             return Path(self.tools_search_root)
+        if paths.is_installed():
+            return guess_tools_root() or paths.app_root().parent
         return paths.app_root().parent
 
     def to_dict(self) -> dict:
@@ -119,6 +126,29 @@ class Settings:
                 s.translation_temperature = 0.1
             s.settings_version = 2
         return s
+
+
+def guess_tools_root() -> Path | None:
+    """Versión instalada: carpeta con las herramientas existentes (p. ej. ``D:\\Whisper``).
+
+    Busca una carpeta «Whisper» en la raíz de cada unidad que contenga un entorno
+    Python o FFmpeg. Solo comprueba existencia de rutas; no lee ni modifica nada.
+    """
+    import string
+
+    letters = string.ascii_uppercase[2:] if os.name == "nt" else ""
+    roots = [Path(f"{d}:\\") for d in letters] if letters else [Path.home()]
+    for root in roots:
+        try:
+            if not root.exists():
+                continue
+            for name in ("Whisper", "whisper"):
+                cand = root / name
+                if (cand / ".venv").is_dir() or any(cand.glob("ffmpeg*")):
+                    return cand
+        except OSError:
+            continue
+    return None
 
 
 def settings_path() -> Path:

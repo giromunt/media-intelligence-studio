@@ -26,6 +26,7 @@ SHORT_STAGE = {
     "transcribe": "Transcripción",
     "translate": "Traducción",
     "export": "Subtítulos",
+    "speakers": "Hablantes",
     "captures": "Capturas",
     "analysis": "Análisis",
     "documents": "Documentos",

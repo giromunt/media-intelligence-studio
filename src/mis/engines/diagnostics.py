@@ -65,12 +65,12 @@ def check_ytdlp(settings: Settings) -> list[Check]:
     out = []
     cmd = tools.ytdlp_command(settings)
     if not cmd:
-        out.append(Check("ytdlp", "yt-dlp", ERROR, message="No instalado", hint="Ejecuta Instalar.bat de nuevo."))
+        out.append(Check("ytdlp", "yt-dlp", ERROR, message="No instalado", hint=tools.repair_hint()))
     else:
         res = run_quick([*cmd, "--version"], timeout=40)
         if res.ok and res.stdout_tail:
             out.append(Check("ytdlp", "yt-dlp", OK, res.stdout_tail[-1].strip(), " ".join(cmd),
-                             "Para actualizarlo (YouTube cambia a menudo) usa Actualizar.bat."))
+                             "YouTube cambia a menudo: " + tools.ytdlp_update_hint()))
         else:
             out.append(Check("ytdlp", "yt-dlp", ERROR, path=" ".join(cmd), message="No se puede ejecutar",
                              hint=res.stderr_text()[:300]))
@@ -173,13 +173,25 @@ def check_ollama(settings: Settings) -> list[Check]:
     return checks
 
 
+def check_speakers() -> Check:
+    from mis.engines import speakers, tools
+
+    name = "Identificación de hablantes"
+    if not speakers.package_available() and not tools.is_frozen():
+        return Check("speakers", name, WARN, message="No instalado.", hint=tools.repair_hint())
+    if speakers.models_ready():
+        return Check("speakers", name, OK, path=str(speakers.models_dir()), message="Modelos descargados.")
+    return Check("speakers", name, WARN, message="Faltan los modelos (solo hacen falta si identificas hablantes).",
+                 hint=f"Descárgalos en Ajustes › Hablantes (unos {speakers.DOWNLOAD_MB} MB).")
+
+
 def check_fast_whisper(settings: Settings) -> Check:
     from mis.engines import fastwhisper
 
     name = "Transcripción rápida (faster-whisper)"
     if not fastwhisper.package_available():
         return Check("faster_whisper", name, WARN, message="No instalado en la aplicación.",
-                     hint="Ejecuta Actualizar.bat para instalarlo.")
+                     hint=tools.repair_hint())
     models = fastwhisper.installed_models(settings)
     model = settings.whisper_model
     if model in models:
@@ -212,7 +224,7 @@ def check_dictionaries(settings: Settings) -> Check:
         return Check("dictionaries", "Revisión ortográfica", OK, message="Desactivada en Ajustes › Traducción.")
     if not langs:
         return Check("dictionaries", "Revisión ortográfica", WARN, message="Sin diccionarios instalados.",
-                     hint="Ejecuta Actualizar.bat (descarga unos 10 MB de diccionarios de LibreOffice).")
+                     hint=tools.repair_hint() + " (descarga unos 10 MB de diccionarios de LibreOffice).")
     from mis.core import languages as L
 
     return Check("dictionaries", "Revisión ortográfica", OK, message=", ".join(L.name(x) for x in langs),
@@ -239,6 +251,7 @@ def run_all(settings: Settings) -> list[Check]:
     checks += check_ytdlp(settings)
     checks += check_whisper(settings)
     checks.append(check_fast_whisper(settings))
+    checks.append(check_speakers())
     checks += check_ollama(settings)
     checks.append(check_dictionaries(settings))
     checks.append(privacy_check(settings))

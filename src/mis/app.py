@@ -34,6 +34,48 @@ def _install_excepthook() -> None:
     sys.excepthook = hook
 
 
+def _first_run(settings):
+    """Versión instalada, primera vez: ofrecer los trabajos y ajustes de una copia portátil anterior."""
+    from mis.core import migration, paths
+    from mis.core.config import settings_path
+
+    if not paths.is_installed() or settings_path().exists():
+        return settings
+    try:
+        found = migration.find_previous_installs(migration.default_roots(settings))
+    except Exception:  # noqa: BLE001 - nunca impedir que la app arranque
+        log.exception("Búsqueda de instalaciones anteriores")
+        return settings
+    if not found:
+        return settings
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    if len(found) == 1:
+        prev = found[0]
+        ok = QMessageBox.question(
+            None, "Trabajos anteriores",
+            f"Se ha encontrado una copia anterior de la aplicación en:\n{prev.label}\n\n"
+            "¿Quieres seguir usando sus trabajos y ajustes? No se moverá ni borrará nada de esa carpeta.",
+        ) == QMessageBox.StandardButton.Yes
+    else:
+        labels = [p.label for p in found] + ["Empezar sin trabajos anteriores"]
+        choice, ok = QInputDialog.getItem(None, "Trabajos anteriores",
+                                          "Se han encontrado copias anteriores. ¿Cuál quieres seguir usando?",
+                                          labels, 0, False)
+        ok = ok and choice in labels[:-1]
+        prev = found[labels.index(choice)] if ok else None
+    if not ok or prev is None:
+        from mis.core.config import save_settings
+
+        save_settings(settings)  # no volver a preguntar
+        return settings
+    try:
+        return migration.import_previous(prev)
+    except OSError as exc:
+        QMessageBox.warning(None, "Trabajos anteriores", f"No se han podido importar los ajustes.\n{exc}")
+        return settings
+
+
 def main(argv: list[str] | None = None) -> int:
     from mis.core.logging_setup import setup_logging
 
@@ -62,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     apply_theme(app)
     _install_excepthook()
 
-    settings = load_settings()
+    settings = _first_run(load_settings())
     window = MainWindow(settings)
     window.show()
     return app.exec()

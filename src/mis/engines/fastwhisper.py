@@ -30,6 +30,8 @@ SOURCE_HOST = "huggingface.co"
 
 
 def package_available() -> bool:
+    if tools.is_frozen():
+        return True  # incluido en la versión instalada (lo usa mis-worker.exe)
     return importlib.util.find_spec("faster_whisper") is not None
 
 
@@ -80,7 +82,7 @@ def select_engine(settings: Settings, model: str) -> Engine:
             if not package_available():
                 raise DependencyError(
                     "faster-whisper no está instalado en la aplicación.",
-                    hint="Ejecuta «Actualizar.bat» o elige «openai-whisper» en Ajustes › Whisper.",
+                    hint=tools.repair_hint() + " O elige «openai-whisper» en Ajustes › Whisper.",
                 )
             raise DependencyError(
                 f"El modelo «{model}» de faster-whisper no está descargado.",
@@ -108,11 +110,14 @@ def download(settings: Settings, model: str, cancel: CancelToken | None = None,
     """Descarga el modelo (operación externa explícita). Atómico: carpeta temporal + renombrado."""
     if not package_available():
         raise DependencyError("faster-whisper no está instalado en la aplicación.",
-                              hint="Ejecuta «Actualizar.bat».")
+                              hint=tools.repair_hint())
     dest = model_path(settings, model)
     tmp = dest.with_name(dest.name + ".descargando")
     tmp.parent.mkdir(parents=True, exist_ok=True)
-    args = [tools.console_python(), "-c", _DOWNLOAD_SCRIPT, model, str(tmp)]
+    if tools.is_frozen():
+        args = [*tools.app_worker_command("fw-download"), model, str(tmp)]
+    else:
+        args = [tools.console_python(), "-c", _DOWNLOAD_SCRIPT, model, str(tmp)]
     try:
         res = run_process(args, on_stderr=on_log, cancel=cancel, env=child_env(), tail=60, tool_name="faster-whisper")
     except BaseException:

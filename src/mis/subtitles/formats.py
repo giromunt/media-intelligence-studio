@@ -358,24 +358,48 @@ def to_vtt(segments: list[Segment]) -> str:
     return "\n".join(parts)
 
 
-def to_txt(segments: list[Segment], paragraph_gap: float = 2.0, paragraph_chars: int = 700) -> str:
-    """Texto limpio en párrafos (sin marcas de tiempo)."""
+def to_txt(segments: list[Segment], paragraph_gap: float = 2.0, paragraph_chars: int = 700,
+           speakers: list[str | None] | None = None) -> str:
+    """Texto limpio en párrafos (sin marcas de tiempo); «Nombre: …» si se conocen los hablantes."""
     paragraphs: list[str] = []
     cur: list[str] = []
     cur_len = 0
     prev_end: float | None = None
-    for s in segments:
+    who: str | None = None
+
+    def flush() -> None:
+        if cur:
+            paragraphs.append((f"{who}: " if who else "") + " ".join(cur))
+
+    for i, s in enumerate(segments):
         text = " ".join(s.text.split())
         if not text:
             continue
+        spk = speakers[i] if speakers and i < len(speakers) else None
         gap = (s.start - prev_end) if prev_end is not None else 0
         ends_sentence = bool(cur) and cur[-1][-1:] in ".!?…"
-        if cur and (gap >= paragraph_gap or (cur_len >= paragraph_chars and ends_sentence)):
-            paragraphs.append(" ".join(cur))
+        if cur and (gap >= paragraph_gap or (cur_len >= paragraph_chars and ends_sentence)
+                    or (speakers is not None and spk != who)):
+            flush()
             cur, cur_len = [], 0
+        if not cur:
+            who = spk
         cur.append(text)
         cur_len += len(text) + 1
         prev_end = s.end
-    if cur:
-        paragraphs.append(" ".join(cur))
+    flush()
     return "\n\n".join(paragraphs) + ("\n" if paragraphs else "")
+
+
+def with_speaker_prefixes(segments: list[Segment], speakers: list[str | None]) -> list[Segment]:
+    """Copia de los segmentos con «Nombre: » delante cuando cambia el hablante (para subtítulos)."""
+    out, prev = [], None
+    for i, s in enumerate(segments):
+        spk = speakers[i] if i < len(speakers) else None
+        text = s.text
+        if spk and spk != prev:
+            text = f"{spk}: {text.lstrip()}"
+        if spk:
+            prev = spk
+        out.append(Segment(s.start, s.end, text, list(s.flags)))
+    return out

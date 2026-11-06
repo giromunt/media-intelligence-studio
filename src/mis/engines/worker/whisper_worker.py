@@ -164,6 +164,17 @@ def openai_model_file(name: str, model_dir: str | None) -> str | None:
     return os.path.join(root, os.path.basename(url))
 
 
+def _prompt(args, keep: list) -> str:
+    """Contexto inicial para Whisper: vocabulario del trabajo + final del texto ya transcrito."""
+    vocab = (args.vocabulary or "").strip()[:200]
+    tail = " ".join(s["text"] for s in keep[-6:]).strip()
+    if not vocab:
+        return tail[-400:]
+    if not tail:
+        return vocab
+    return vocab + ". " + tail[-(398 - len(vocab)):]
+
+
 def run_openai(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[str | None, int]:
     try:
         import torch  # type: ignore
@@ -212,8 +223,10 @@ def run_openai(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
         condition_on_previous_text=True,
     )
     if keep:
-        kwargs["initial_prompt"] = " ".join(s["text"] for s in keep[-6:])[-400:]
+        kwargs["initial_prompt"] = _prompt(args, keep)
         kwargs["clip_timestamps"] = [float(offset)]
+    elif args.vocabulary:
+        kwargs["initial_prompt"] = _prompt(args, [])
     emit({"type": "status", "message": "Transcribiendo…" if not keep else f"Reanudando desde {offset:.1f} s…"})
     sys.stdout = VerboseCapture(on_segment, on_language)
     try:
@@ -225,6 +238,8 @@ def run_openai(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
                 raise
             kwargs.pop("clip_timestamps")
             kwargs.pop("initial_prompt", None)
+            if args.vocabulary:
+                kwargs["initial_prompt"] = _prompt(args, [])
             keep.clear()
             writer.segments.clear()
             result = model.transcribe(audio, **kwargs)
@@ -246,6 +261,8 @@ def run_faster(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
         raise WorkerError("backend_missing", f"faster-whisper no está instalado en este entorno: {exc}")
     emit({"type": "status", "message": f"Cargando el modelo {args.model}…"})
     try:
+        if args.model_path and not os.path.isfile(os.path.join(args.model_path, "model.bin")):
+            raise WorkerError("model_missing", f"El modelo «{args.model}» de faster-whisper no está descargado.")
         if args.model_path:  # modelo descargado por la aplicación: nunca se conecta a Internet
             model = WhisperModel(args.model_path, device="cpu", compute_type=args.compute_type or "int8",
                                  cpu_threads=args.threads or 0, local_files_only=True)
@@ -267,12 +284,16 @@ def run_faster(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
     kwargs = dict(language=language, task="transcribe", vad_filter=True, beam_size=5)
     if keep:
         kwargs["clip_timestamps"] = [float(keep[-1]["end"])]
-        kwargs["initial_prompt"] = " ".join(s["text"] for s in keep[-6:])[-400:]
+        kwargs["initial_prompt"] = _prompt(args, keep)
+    elif args.vocabulary:
+        kwargs["initial_prompt"] = _prompt(args, [])
     try:
         segments, info = model.transcribe(audio, **kwargs)
     except TypeError:
         kwargs.pop("clip_timestamps", None)
         kwargs.pop("initial_prompt", None)
+        if args.vocabulary:
+            kwargs["initial_prompt"] = _prompt(args, [])
         keep.clear()
         writer.segments.clear()
         segments, info = model.transcribe(audio, **kwargs)
@@ -341,6 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--compute-type", default="int8")
     p.add_argument("--partial", default="")
+    p.add_argument("--vocabulary", default="", help="nombres y términos que deben escribirse así")
     p.add_argument("--probe", action="store_true", help="solo comprobar instalación")
     args = p.parse_args(argv)
 
