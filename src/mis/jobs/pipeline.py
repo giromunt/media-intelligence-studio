@@ -513,6 +513,11 @@ class Pipeline(AnalysisStagesMixin):
         partial.unlink(missing_ok=True)
         job.detected_language = doc.language
         job.engines["whisper"] = doc.meta
+        if doc.meta.get("elapsed_s"):
+            from mis.core import eta
+
+            eta.record_transcription(str(doc.meta.get("engine")), job.options.whisper_model,
+                                     job.work_duration(), float(doc.meta["elapsed_s"]))
         self.log(f"Transcripción terminada: {len(doc.segments)} segmentos · idioma {languages.name(doc.language)}.")
         self._set_stage(Stage.TRANSCRIBE, StageState.DONE, f"{len(doc.segments)} segmentos · {languages.name(doc.language)}")
 

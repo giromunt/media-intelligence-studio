@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mis.core import languages
+from mis.core import eta, languages
 from mis.engines.downloader import QUALITY_LABELS
 from mis.jobs.model import STAGE_ACTIVITY, STAGE_LABELS, STATUS_LABELS, Job, JobStatus, SourceKind, Stage
 from mis.subtitles.formats import format_clock
@@ -84,6 +84,8 @@ class JobView(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.job: Job | None = None
+        self.settings = None  # lo asigna la ventana principal (para estimar el tiempo restante)
+        self._eta = eta.Eta()
         self._started_at: float | None = None
         self._log_loaded_for: str | None = None
 
@@ -414,6 +416,7 @@ class JobView(QWidget):
 
     def on_started(self) -> None:
         self._started_at = time.monotonic()
+        self._eta.reset(None)
         self.preview.clear("Transcripción en directo")
 
     def on_progress(self, fraction: float, text: str) -> None:
@@ -422,11 +425,25 @@ class JobView(QWidget):
         else:
             self.bar.setRange(0, 1000)
             self.bar.setValue(int(fraction * 1000))
-        stage_hint = ""
-        if fraction >= 0 and self.job and self.job.current_stage == "transcribe":
-            stage_hint = " · % según la posición en el audio"
-        self.progress_text.setText(text + stage_hint)
+        stage = self.job.current_stage if self.job else None
+        prior = None
+        if stage == "transcribe" and self.job is not None:
+            prior = eta.expected_transcription(self.job.options.whisper_model, self.job.work_duration(),
+                                               self._whisper_backend())
+        remaining = self._eta.update(stage, None if fraction < 0 else fraction, prior_total=prior)
+        hint = eta.format_remaining(remaining)
+        self.progress_text.setText(text + (f" · {hint}" if hint else ""))
         self._tick()
+
+    def _whisper_backend(self) -> str | None:
+        if self.settings is None or self.job is None:
+            return None
+        try:
+            from mis.engines.fastwhisper import select_engine
+
+            return select_engine(self.settings, self.job.options.whisper_model).backend
+        except Exception:  # sin motor configurado: no hay estimación previa
+            return None
 
     def _tick(self) -> None:
         if self._started_at is not None:

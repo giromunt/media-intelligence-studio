@@ -187,3 +187,103 @@ def test_trimmed_job_documents_show_original_minutes(settings, sample_video, fak
     doc = [o for o in job.outputs if o.variant == "doc-transcript"][0]
     assert ".recorte" in doc.path or "_" in doc.path
     assert "[0:01]" in docx_text(job.path(doc.path))
+
+
+# --- faster-whisper y tiempo restante ------------------------------------------
+
+FAKE_FW = '''
+import json, os
+from types import SimpleNamespace
+CALLS = os.environ.get("FAKE_FW_LOG")
+
+def download_model(size, output_dir=None, **kw):
+    os.makedirs(output_dir, exist_ok=True)
+    for name in ("model.bin", "config.json", "tokenizer.json"):
+        open(os.path.join(output_dir, name), "w").write("{}")
+    return output_dir
+
+class WhisperModel:
+    def __init__(self, path, device=None, compute_type=None, cpu_threads=0, local_files_only=False, **kw):
+        if CALLS:
+            open(CALLS, "a").write(json.dumps({"path": path, "local": local_files_only, "ct": compute_type}) + "\\n")
+        self.path = path
+
+    def transcribe(self, audio, language=None, **kw):
+        segs = [SimpleNamespace(start=0.0, end=2.0, text=" Hola rápido."),
+                SimpleNamespace(start=2.0, end=4.0, text=" Hoy hablamos de 3 temas.")]
+        return iter(segs), SimpleNamespace(language=language or "es", language_probability=0.99)
+'''
+
+
+@pytest.fixture
+def fake_fw(tmp_path, monkeypatch, settings):
+    pkg = tmp_path / "fwpkg" / "faster_whisper"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text(FAKE_FW, encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(pkg.parent))
+    monkeypatch.setenv("FAKE_FW_LOG", str(tmp_path / "fw.log"))
+    settings.whisper_backend = "auto"
+    settings.whisper_python = str(tmp_path / "no-existe" / "python.exe")
+    settings.fw_model_dir = str(tmp_path / "fw-models")
+    return tmp_path / "fw.log"
+
+
+def test_engine_selection(settings, fake_fw, monkeypatch):
+    from mis.core.errors import DependencyError
+    from mis.engines import fastwhisper, tools
+
+    monkeypatch.setattr(tools, "whisper_python", lambda s: None)
+    with pytest.raises(DependencyError):  # ni modelo rápido ni Python con Whisper
+        fastwhisper.select_engine(settings, "small")
+    settings.whisper_backend = "faster-whisper"
+    with pytest.raises(DependencyError, match="no está descargado"):
+        fastwhisper.select_engine(settings, "small")
+    fastwhisper.download(settings, "small")  # (paquete simulado: no sale a Internet)
+    assert fastwhisper.installed_models(settings) == ["small"]
+    eng = fastwhisper.select_engine(settings, "small")
+    assert eng.backend == "faster-whisper" and eng.model_path.endswith("small")
+    settings.whisper_backend = "auto"
+    assert fastwhisper.select_engine(settings, "small").backend == "faster-whisper"
+    monkeypatch.setattr(tools, "whisper_python", lambda s: tools.Path("/usr/bin/python3"))
+    assert fastwhisper.select_engine(settings, "medium").backend == "openai-whisper"  # medium no descargado
+
+
+@needs_ffmpeg
+def test_pipeline_uses_faster_whisper_offline(settings, sample_video, fake_fw, fake_ollama):
+    from mis.engines import fastwhisper
+
+    fastwhisper.download(settings, "medium")
+    ok, job = run(settings, sample_video, doc_transcript=True, doc_formats=["docx"], **BASE)
+    assert ok, job.error
+    assert job.engines["whisper"]["engine"] == "faster-whisper"
+    call = json.loads(fake_fw.read_text().splitlines()[0])
+    assert call["local"] is True and call["path"].endswith("medium") and call["ct"] == "int8"
+    assert "Hola rápido." in docx_text(job.path([o for o in job.outputs if o.variant == "doc-transcript"][0].path))
+
+
+def test_eta_estimates_and_formats():
+    from mis.core.eta import Eta, format_remaining
+
+    e = Eta()
+    assert e.update("transcribe", 0.01, now=0.0) is None
+    assert e.update("transcribe", 0.02, now=5.0) is None  # aún poco avance
+    r = e.update("transcribe", 0.25, now=30.0)
+    assert r == pytest.approx(90.0)
+    r2 = e.update("transcribe", 0.5, now=60.0)
+    assert 55 <= r2 <= 90
+    assert e.update("translate", 0.1, now=61.0) is None  # nueva etapa: se reinicia
+    assert format_remaining(30) == "queda menos de 1 min"
+    assert format_remaining(300) == "quedan ~5 min"
+    assert format_remaining(3900) == "quedan ~1 h 05 min"
+    p = Eta()
+    assert p.update("transcribe", 0.0, now=0.0, prior_total=600) == pytest.approx(600)
+
+
+def test_transcription_speed_history():
+    from mis.core import eta
+
+    assert eta.expected_transcription("medium", 600) is None
+    eta.record_transcription("faster-whisper", "medium", 600, 300)
+    assert eta.expected_transcription("medium", 1200, "faster-whisper") == pytest.approx(600)
+    eta.record_transcription("faster-whisper", "medium", 5, 300)  # demasiado corto: se ignora
+    assert eta.expected_transcription("medium", 600) == pytest.approx(300)

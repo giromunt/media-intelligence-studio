@@ -246,14 +246,18 @@ def run_faster(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
         raise WorkerError("backend_missing", f"faster-whisper no está instalado en este entorno: {exc}")
     emit({"type": "status", "message": f"Cargando el modelo {args.model}…"})
     try:
-        model = WhisperModel(
-            args.model,
-            device="cpu",
-            compute_type=args.compute_type or "int8",
-            cpu_threads=args.threads or 0,
-            download_root=args.model_dir or None,
-            local_files_only=not args.allow_download,
-        )
+        if args.model_path:  # modelo descargado por la aplicación: nunca se conecta a Internet
+            model = WhisperModel(args.model_path, device="cpu", compute_type=args.compute_type or "int8",
+                                 cpu_threads=args.threads or 0, local_files_only=True)
+        else:
+            model = WhisperModel(
+                args.model,
+                device="cpu",
+                compute_type=args.compute_type or "int8",
+                cpu_threads=args.threads or 0,
+                download_root=args.model_dir or None,
+                local_files_only=not args.allow_download,
+            )
     except Exception as exc:  # el modelo no está en caché y no se permite descargar
         msg = str(exc)
         if not args.allow_download and ("local" in msg.lower() or "snapshot" in msg.lower() or "not found" in msg.lower()):
@@ -332,6 +336,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--backend", default="auto")
     p.add_argument("--language", default="auto")
     p.add_argument("--model-dir", default="")
+    p.add_argument("--model-path", default="", help="carpeta local de un modelo faster-whisper")
     p.add_argument("--allow-download", type=int, default=0)
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--compute-type", default="int8")
