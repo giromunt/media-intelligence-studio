@@ -157,6 +157,13 @@ class AnalysisStagesMixin:
 
         return LocalLLM(OllamaClient(self.settings.ollama_url, timeout=max(300, self.settings.analysis_timeout_s)), model)
 
+    def _doc_speakers(self, segments):
+        if not self.job.options.speakers:
+            return None
+        from mis.engines import speakers
+
+        return speakers.labels_for_job(self.job.work_dir, segments)
+
     def _doc_time_offset(self) -> float:
         """Minuto del vídeo original en el que empieza el archivo procesado (recortes)."""
         return self.job.doc_time_offset()
@@ -261,6 +268,11 @@ class AnalysisStagesMixin:
             self._set_stage(Stage.ANALYSIS, StageState.SKIPPED, "No solicitado")
             return
         segments = self._segments()
+        labels = self._doc_speakers(segments)
+        if labels:  # el modelo sabe quién dice qué (y puede atribuir citas)
+            from mis.subtitles.formats import with_speaker_prefixes
+
+            segments = with_speaker_prefixes(segments, labels)
         # Las capturas que el usuario quita no cambian el análisis (solo se dejan de
         # maquetar); las que añade sí, porque hay que escribir sobre ellas.
         caps = self._capture_list(include_excluded=True) if (o.doc_report or o.doc_guide) else []
@@ -376,7 +388,8 @@ class AnalysisStagesMixin:
                 lname = languages.name(lang) if lang != "original" else "Original"
                 note = ("Traducción automática local; revísala antes de usarla." if kind == "Traducción" else "")
                 td = render.TranscriptDoc(job.source_info.get("title") or job.title,
-                                          f"{lname} ({kind.lower()})", render.transcript_paragraphs(d.segments), note)
+                                          f"{lname} ({kind.lower()})", render.transcript_paragraphs(
+                                              d.segments, speakers=self._doc_speakers(d.segments)), note)
                 for fmt in fmts:
                     dest = job.outputs_dir / f"{stem}.transcripcion.{lang}.{fmt}"
                     writer = render.write_transcript_docx if fmt == "docx" else render.write_transcript_pdf

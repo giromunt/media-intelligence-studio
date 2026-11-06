@@ -109,6 +109,27 @@ class EngineFactory:
         return Translator(self.settings)
 
 
+def vocabulary_prompt(vocabulary: str, glossary: str = "") -> str:
+    """Nombres y términos del trabajo (y los términos de origen del glosario) para Whisper."""
+    from mis.engines.translator import parse_glossary
+
+    terms: list[str] = []
+    for chunk in (vocabulary or "").replace(";", "\n").replace(",", "\n").splitlines():
+        t = chunk.strip()
+        if t and t not in terms:
+            terms.append(t)
+    for a, _b in parse_glossary(glossary):
+        if a not in terms:
+            terms.append(a)
+    return ", ".join(terms)[:200]
+
+
+def merge_glossaries(general: list[tuple[str, str]], job: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """El glosario del trabajo manda sobre el general para el mismo término."""
+    own = {a.lower() for a, _b in job}
+    return [p for p in general if p[0].lower() not in own] + job
+
+
 class Pipeline(AnalysisStagesMixin):
     def __init__(
         self,
@@ -471,8 +492,10 @@ class Pipeline(AnalysisStagesMixin):
 
         wav = job.work_dir / "audio.wav"
         s = self.settings
+        vocab = vocabulary_prompt(job.options.vocabulary)  # (el glosario solo afecta a la traducción)
         key = fingerprint(
-            "whisper", file_identity(wav), job.options.whisper_model, job.options.source_language, s.whisper_backend
+            "whisper", file_identity(wav), job.options.whisper_model, job.options.source_language, s.whisper_backend,
+            *([vocab] if vocab else []),  # sin vocabulario, la huella es la de versiones anteriores
         )
         if self._reusable(Stage.TRANSCRIBE, key, [out]):
             self._set_stage(Stage.TRANSCRIBE, StageState.DONE, "Reutilizado (ya transcrito)")
@@ -493,6 +516,7 @@ class Pipeline(AnalysisStagesMixin):
             language=job.options.source_language,
             duration=job.work_duration(),
             partial=partial,
+            vocabulary=vocab,
         )
         self.log(f"Transcribiendo con Whisper ({job.options.whisper_model}, {lang_txt}).")
         doc = transcriber.transcribe(
@@ -536,6 +560,41 @@ class Pipeline(AnalysisStagesMixin):
     # ------------------------------------------------------------------
     # 4. Traducción
     # ------------------------------------------------------------------
+    def stage_speakers(self) -> None:
+        from mis.engines import speakers
+
+        job = self.job
+        o = job.options
+        if o.media_only or not o.speakers:
+            self._set_stage(Stage.SPEAKERS, StageState.SKIPPED, "No solicitado")
+            return
+        wav = job.work_dir / "audio.wav"
+        if not wav.exists():
+            self._set_stage(Stage.SPEAKERS, StageState.SKIPPED, "Sin audio (subtítulos importados)")
+            return
+        key = fingerprint("speakers", file_identity(wav), o.num_speakers,
+                          self.settings.speaker_threshold if o.num_speakers <= 0 else None, speakers.MODEL_VERSION)
+        prev = speakers.SpeakerData.load(job.work_dir)
+        if prev is not None and prev.key == key and Stage.SPEAKERS.value not in self.forced:
+            self._set_stage(Stage.SPEAKERS, StageState.DONE, f"Reutilizado ({len(prev.speaker_ids())} voces)", key)
+            return
+        how = f"{o.num_speakers} personas" if o.num_speakers > 0 else "número automático"
+        self._set_stage(Stage.SPEAKERS, StageState.RUNNING, f"Identificando hablantes ({how})", key)
+        self.log(f"Identificando hablantes en este equipo ({how}).")
+        turns = speakers.diarize(self.settings, wav, job.work_dir / "speakers.raw.json", o.num_speakers,
+                                 self.cancel, self.progress, self.log)
+        data = speakers.SpeakerData(key, turns)
+        if prev is not None:
+            # Conservar los nombres puestos por el usuario; los cambios por segmento ya no encajan.
+            data.names = {k: v for k, v in prev.names.items() if k in {t.speaker for t in turns}}
+            if prev.overrides:
+                self.log("Aviso: los hablantes se han vuelto a identificar; revisa los cambios hechos a mano.")
+        data.save(job.work_dir)
+        job.engines["speakers"] = {"engine": "sherpa-onnx", "models": speakers.MODEL_VERSION,
+                                   "num_speakers": o.num_speakers}
+        n = len(data.speaker_ids())
+        self._set_stage(Stage.SPEAKERS, StageState.DONE, f"{n} voz" if n == 1 else f"{n} voces")
+
     def stage_translate(self) -> None:
         job = self.job
         targets = [] if job.options.media_only else job.effective_targets()
@@ -548,7 +607,7 @@ class Pipeline(AnalysisStagesMixin):
         s = self.settings
         from mis.engines.translator import TranslationConfig, parse_glossary
 
-        glossary = parse_glossary(s.glossary)
+        glossary = merge_glossaries(parse_glossary(s.glossary), parse_glossary(job.options.glossary))
         rec = job.stage(Stage.TRANSLATE)
         prev_keys: dict = dict(rec.info.get("keys", {}))
         # La huella depende solo del texto: corregir tiempos no obliga a retraducir.
@@ -603,10 +662,21 @@ class Pipeline(AnalysisStagesMixin):
     # ------------------------------------------------------------------
     # 5. Exportación de subtítulos
     # ------------------------------------------------------------------
+    def _speaker_labels(self, doc: SubtitleDocument) -> list[str | None] | None:
+        if not self.job.options.speakers:
+            return None
+        from mis.engines import speakers
+
+        return speakers.labels_for_job(self.job.work_dir, doc.segments)
+
     def _prepared(self, doc: SubtitleDocument) -> list[Segment]:
         s = self.settings
+        segments = doc.segments
+        labels = self._speaker_labels(doc) if self.job.options.speaker_in_subtitles else None
+        if labels:
+            segments = subfmt.with_speaker_prefixes(segments, labels)
         return subfmt.prepare_for_export(
-            doc.segments,
+            segments,
             max_chars=s.max_line_chars,
             max_lines=s.max_lines,
             split_long=s.split_long_segments,
@@ -651,9 +721,15 @@ class Pipeline(AnalysisStagesMixin):
                     elif kind == "vtt":
                         text = subfmt.to_vtt(prepared)
                     elif kind == "txt":
-                        text = subfmt.to_txt(doc.segments)
+                        text = subfmt.to_txt(doc.segments, speakers=self._speaker_labels(doc))
                     elif kind == "json":
-                        text = json.dumps(doc.to_dict(), ensure_ascii=False, indent=1)
+                        data = doc.to_dict()
+                        labels = self._speaker_labels(doc)
+                        if labels:
+                            for seg_d, who in zip(data["segments"], labels):
+                                if who:
+                                    seg_d["speaker"] = who
+                        text = json.dumps(data, ensure_ascii=False, indent=1)
                     else:
                         continue
                     # BOM en SRT/TXT para que el Bloc de notas y algunos reproductores
@@ -721,6 +797,8 @@ class Pipeline(AnalysisStagesMixin):
                 burn_lang = next(iter(by_lang))
         style = [s.burn_font, s.burn_font_size, s.burn_primary_color, s.burn_outline_color, s.burn_outline,
                  s.burn_box_background, s.burn_margin_v, s.burn_crf, s.burn_preset]
+        if s.burn_position != "bottom":
+            style.append(s.burn_position)  # (abajo: misma huella que en versiones anteriores)
         planned: list[tuple[str, Path, str]] = []
         ident = file_identity(work)
         if "plain" in wanted:

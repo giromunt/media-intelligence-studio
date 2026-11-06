@@ -61,6 +61,7 @@ class TranscriptionRequest:
     language: str | None
     duration: float
     partial: Path | None = None
+    vocabulary: str = ""  # nombres y términos del trabajo (contexto para Whisper)
 
 
 class Transcriber:
@@ -91,6 +92,7 @@ class Transcriber:
             "--threads", str(int(s.whisper_threads or 0)),
             "--compute-type", s.faster_whisper_compute_type or "int8",
             "--partial", str(req.partial or ""),
+            "--vocabulary", req.vocabulary,
         ]
 
     def transcribe(

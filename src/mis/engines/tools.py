@@ -81,6 +81,34 @@ def console_python() -> str:
     return str(exe)
 
 
+WORKER_DIR = Path(__file__).with_name("worker")
+WORKER_SCRIPTS = {"whisper": "whisper_worker.py", "diarize": "diarize_worker.py"}
+
+
+def is_frozen() -> bool:
+    """True en la versión instalada (empaquetada con PyInstaller)."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def worker_exe() -> Path:
+    """Ejecutable de consola que acompaña a la app instalada (procesos auxiliares)."""
+    return Path(sys.executable).with_name("mis-worker.exe" if sys.platform == "win32" else "mis-worker")
+
+
+def app_worker_command(name: str) -> list[str]:
+    """Orden para lanzar un proceso auxiliar de la aplicación (``whisper``, ``diarize``, ``python-c`` …).
+
+    Con el código fuente se usa el intérprete de la app y el script del worker; en
+    la versión instalada, ``mis-worker.exe <nombre>`` (no hay intérprete suelto).
+    """
+    if is_frozen():
+        return [str(worker_exe()), name]
+    script = WORKER_SCRIPTS.get(name)
+    if script is None:
+        raise KeyError(name)
+    return [console_python(), "-u", str(WORKER_DIR / script)]
+
+
 def ytdlp_command(settings: Settings) -> list[str] | None:
     if settings.ytdlp_path and Path(settings.ytdlp_path).is_file():
         return [settings.ytdlp_path]

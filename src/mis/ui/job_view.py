@@ -188,6 +188,7 @@ class JobView(QWidget):
             ("clip", "Volver a recortar"),
             ("transcribe", "Volver a transcribir"),
             ("translate", "Volver a traducir"),
+            ("speakers", "Volver a identificar hablantes"),
             ("captures", "Volver a buscar capturas"),
             ("analysis", "Volver a analizar (resumen, informe, guía)"),
             ("video", "Volver a generar el vídeo"),

@@ -85,6 +85,9 @@ FAKE_WHISPER = textwrap.dedent(
 
     class _Model:
         def transcribe(self, audio, language=None, verbose=None, clip_timestamps=None, initial_prompt=None, **kw):
+            if os.environ.get("FAKE_WHISPER_LOG"):
+                with open(os.environ["FAKE_WHISPER_LOG"], "a", encoding="utf-8") as fh:
+                    fh.write((initial_prompt or "") + "\\n")
             start = float(clip_timestamps[0]) if clip_timestamps else 0.0
             if language is None:
                 print("Detecting language using up to the first 30 seconds.")

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QPlainTextEdit,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -295,6 +296,35 @@ class NewJobDialog(QDialog):
         dl.addWidget(self.doc_options)
         root.addWidget(self.docs_box)
 
+        # --- Hablantes y vocabulario -------------------------------------------
+        self.voices_box = QGroupBox("Hablantes y vocabulario")
+        vl = QVBoxLayout(self.voices_box)
+        vl.setSpacing(6)
+        self.speakers_cb = QCheckBox("Identificar quién habla")
+        self.speakers_cb.setToolTip("Añade «Hablante 1/2…» (o los nombres que pongas) al TXT, al Word y, si quieres, "
+                                    "a los subtítulos. Se hace en este equipo.")
+        self.num_speakers = QComboBox()
+        self.num_speakers.addItem("Número automático", 0)
+        for n in range(2, 9):
+            self.num_speakers.addItem(f"{n} personas", n)
+        self.speaker_subs = QCheckBox("Poner el nombre en los subtítulos")
+        self.speakers_cb.toggled.connect(self._refresh_voices)
+        vl.addWidget(flow_row(self.speakers_cb, self.num_speakers, self.speaker_subs, hspacing=10))
+        self.speakers_hint = QLabel()
+        self.speakers_hint.setObjectName("Faint")
+        self.speakers_hint.setWordWrap(True)
+        vl.addWidget(self.speakers_hint)
+        self.vocabulary = QLineEdit()
+        self.vocabulary.setPlaceholderText("Nombres y términos, separados por comas (p. ej. Talarico, NIIF, Innovamat)")
+        self.vocabulary.setToolTip("Ayuda a Whisper a escribir bien nombres propios, siglas y tecnicismos.")
+        vl.addWidget(self.vocabulary)
+        self.glossary = QPlainTextEdit()
+        self.glossary.setPlaceholderText("Glosario de traducción de este trabajo, uno por línea: término = traducción\n"
+                                         "(se suma al glosario general de Ajustes)")
+        self.glossary.setFixedHeight(64)
+        vl.addWidget(self.glossary)
+        root.addWidget(self.voices_box)
+
         # --- Recorte -----------------------------------------------------------
         trim_box = QGroupBox("Recorte")
         trl = QVBoxLayout(trim_box)
@@ -417,6 +447,12 @@ class NewJobDialog(QDialog):
         self.doc_lang.setCurrentIndex(max(0, self.doc_lang.findData(opts.doc_language)))
         self._refresh_docs()
         self._refresh_engine()
+        self.speakers_cb.setChecked(opts.speakers)
+        self.num_speakers.setCurrentIndex(max(0, self.num_speakers.findData(opts.num_speakers)))
+        self.speaker_subs.setChecked(opts.speaker_in_subtitles)
+        self.vocabulary.setText(opts.vocabulary)
+        self.glossary.setPlainText(opts.glossary)
+        self._refresh_voices()
 
     def _fill_formats(self, current: str) -> None:
         current = current or self.format.currentData() or "mp4"
@@ -490,6 +526,7 @@ class NewJobDialog(QDialog):
         self.video_row.setVisible(not media)
         self.subs_row.setVisible(not media)
         self.docs_box.setVisible(not media)
+        self.voices_box.setVisible(not media)
         self._fill_formats(self.format.currentData())
         self._refresh()
         self._refresh_video_hint()
@@ -536,6 +573,25 @@ class NewJobDialog(QDialog):
                                      "descarga el modelo rápido en Ajustes › Whisper.")
         else:
             self.engine_hint.setText("Motor Whisper normal.")
+
+    def _refresh_voices(self) -> None:
+        if not hasattr(self, "speakers_hint"):
+            return
+        from mis.engines import speakers
+
+        on = self.speakers_cb.isChecked()
+        self.num_speakers.setEnabled(on)
+        self.speaker_subs.setEnabled(on)
+        if on and not speakers.models_ready():
+            self.speakers_hint.setText(f"Antes hay que descargar los modelos (unos {speakers.DOWNLOAD_MB} MB): "
+                                       "Ajustes › Hablantes.")
+            self.speakers_hint.setVisible(True)
+        elif on:
+            self.speakers_hint.setText("Indicar el número de personas da mejores resultados. "
+                                       "Podrás poner nombres y corregir frases en el Editor.")
+            self.speakers_hint.setVisible(True)
+        else:
+            self.speakers_hint.setVisible(False)
 
     def _refresh_docs(self) -> None:
         if not hasattr(self, "doc_hint"):
@@ -679,6 +735,11 @@ class NewJobDialog(QDialog):
             doc_formats=doc_formats or ["docx"],
             doc_timestamps=self.doc_ts.isChecked(),
             doc_language=self.doc_lang.currentData() or "es",
+            speakers=self.speakers_cb.isChecked() and not media_mode,
+            num_speakers=int(self.num_speakers.currentData() or 0),
+            speaker_in_subtitles=self.speaker_subs.isChecked(),
+            vocabulary=self.vocabulary.text().strip(),
+            glossary=self.glossary.toPlainText().strip(),
         )
         self.result_sources = [(SourceKind(k), v) for k, v in items]
         self.accept()

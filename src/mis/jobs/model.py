@@ -32,6 +32,7 @@ class Stage(str, Enum):
     CLIP = "clip"
     AUDIO = "audio"
     TRANSCRIBE = "transcribe"
+    SPEAKERS = "speakers"
     TRANSLATE = "translate"
     EXPORT = "export"
     CAPTURES = "captures"
@@ -40,7 +41,7 @@ class Stage(str, Enum):
     VIDEO = "video"
 
 
-STAGE_ORDER = [Stage.ACQUIRE, Stage.CLIP, Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT,
+STAGE_ORDER = [Stage.ACQUIRE, Stage.CLIP, Stage.AUDIO, Stage.TRANSCRIBE, Stage.SPEAKERS, Stage.TRANSLATE, Stage.EXPORT,
                Stage.CAPTURES, Stage.ANALYSIS, Stage.DOCUMENTS, Stage.VIDEO]
 
 STAGE_LABELS = {
@@ -48,6 +49,7 @@ STAGE_LABELS = {
     Stage.CLIP: "Recorte",
     Stage.AUDIO: "Extracción de audio",
     Stage.TRANSCRIBE: "Transcripción",
+    Stage.SPEAKERS: "Identificación de hablantes",
     Stage.TRANSLATE: "Traducción",
     Stage.EXPORT: "Exportación de subtítulos",
     Stage.CAPTURES: "Capturas de diapositivas y gráficos",
@@ -62,6 +64,7 @@ STAGE_ACTIVITY = {
     Stage.CLIP: "Recortando",
     Stage.AUDIO: "Preparando audio",
     Stage.TRANSCRIBE: "Transcribiendo",
+    Stage.SPEAKERS: "Identificando hablantes",
     Stage.TRANSLATE: "Traduciendo",
     Stage.EXPORT: "Exportando",
     Stage.CAPTURES: "Buscando capturas",
@@ -71,7 +74,7 @@ STAGE_ACTIVITY = {
 }
 
 # Etapas que solo existen en el modo «Subtítulos y transcripción».
-SUBTITLE_STAGES = (Stage.AUDIO, Stage.TRANSCRIBE, Stage.TRANSLATE, Stage.EXPORT,
+SUBTITLE_STAGES = (Stage.AUDIO, Stage.TRANSCRIBE, Stage.SPEAKERS, Stage.TRANSLATE, Stage.EXPORT,
                    Stage.CAPTURES, Stage.ANALYSIS, Stage.DOCUMENTS)
 
 DOC_FORMATS = ("docx", "pdf")
@@ -146,6 +149,12 @@ class JobOptions:
     doc_language: str = "es"  # idioma de resumen, informe y guía
     captures: bool = False  # guardar las capturas como imágenes
     describe_captures: bool = True  # describir capturas con IA (visión)
+    # v0.5: hablantes y glosarios del trabajo
+    speakers: bool = False  # identificar quién habla (diarización local)
+    num_speakers: int = 0  # 0 = automático
+    speaker_in_subtitles: bool = False  # «Nombre:» en SRT/VTT y vídeos (TXT y Word siempre lo llevan)
+    vocabulary: str = ""  # nombres y términos que Whisper debe escribir así
+    glossary: str = ""  # «término = traducción», se suma al glosario general
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -326,6 +335,8 @@ class Job:
             if st == Stage.CLIP and not o.trimmed:
                 continue
             if st == Stage.TRANSLATE and not o.target_languages:
+                continue
+            if st == Stage.SPEAKERS and not o.speakers:
                 continue
             if st == Stage.CAPTURES and not o.wants_captures:
                 continue

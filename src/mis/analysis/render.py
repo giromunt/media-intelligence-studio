@@ -374,32 +374,37 @@ def write_pdf(report: Report, captures_dir: Path, dest: Path, opts: RenderOption
 class TranscriptDoc:
     title: str
     language_label: str
-    paragraphs: list[tuple[float, str]]  # (inicio, texto)
+    paragraphs: list[tuple]  # (inicio, texto[, hablante])
     note: str = ""
 
 
-def transcript_paragraphs(segments, gap: float = 2.0, max_chars: int = 700) -> list[tuple[float, str]]:
-    """Agrupa segmentos en párrafos legibles conservando el instante de inicio."""
-    out: list[tuple[float, str]] = []
+def transcript_paragraphs(segments, gap: float = 2.0, max_chars: int = 700,
+                          speakers: list[str | None] | None = None) -> list[tuple[float, str, str | None]]:
+    """Agrupa segmentos en párrafos legibles conservando el instante de inicio
+    (y el hablante, si se conoce: cada cambio de hablante abre párrafo)."""
+    out: list[tuple[float, str, str | None]] = []
     cur: list[str] = []
     start = 0.0
     size = 0
     prev_end = None
-    for seg in segments:
+    who: str | None = None
+    for i, seg in enumerate(segments):
         text = " ".join(seg.text.split())
         if not text:
             continue
-        new_para = cur and ((seg.start - prev_end) >= gap or (size >= max_chars and cur[-1][-1:] in ".!?…"))
+        spk = speakers[i] if speakers and i < len(speakers) else None
+        new_para = cur and ((seg.start - prev_end) >= gap or (size >= max_chars and cur[-1][-1:] in ".!?…")
+                            or (speakers is not None and spk != who))
         if new_para:
-            out.append((start, " ".join(cur)))
+            out.append((start, " ".join(cur), who))
             cur, size = [], 0
         if not cur:
-            start = seg.start
+            start, who = seg.start, spk
         cur.append(text)
         size += len(text) + 1
         prev_end = seg.end
     if cur:
-        out.append((start, " ".join(cur)))
+        out.append((start, " ".join(cur), who))
     return out
 
 
@@ -431,11 +436,15 @@ def write_transcript_docx(td: TranscriptDoc, dest: Path, opts: RenderOptions) ->
         n = doc.add_paragraph()
         nr = n.add_run(td.note)
         nr.font.size, nr.font.color.rgb = Pt(9), muted
-    for start, text in td.paragraphs:
+    for para in td.paragraphs:
+        start, text, who = (tuple(para) + (None,))[:3]
         p = doc.add_paragraph()
         if opts.include_timestamps:
             t = p.add_run(f"[{format_clock(start + opts.time_offset)}]  ")
             t.font.size, t.font.color.rgb, t.bold = Pt(9), muted, True
+        if who:
+            w = p.add_run(f"{who}: ")
+            w.bold = True
         p.add_run(text)
     cp = doc.core_properties
     cp.title = td.title
@@ -457,10 +466,12 @@ def transcript_html(td: TranscriptDoc, opts: RenderOptions) -> str:
     ]
     if td.note:
         out.append(f"<p style='color:#5E6876; font-size:8.5pt'>{e(td.note)}</p>")
-    for start, text in td.paragraphs:
+    for para in td.paragraphs:
+        start, text, who = (tuple(para) + (None,))[:3]
         ts = (f"<b style='color:#5E6876; font-size:8.5pt'>[{format_clock(start + opts.time_offset)}]</b>&nbsp; "
               if opts.include_timestamps else "")
-        out.append(f"<p>{ts}{e(text)}</p>")
+        name = f"<b>{e(who)}:</b> " if who else ""
+        out.append(f"<p>{ts}{name}{e(text)}</p>")
     out.append("</body></html>")
     return "\n".join(out)
 

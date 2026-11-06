@@ -58,6 +58,9 @@ class Settings:
     capture_interval: float = 1.0  # segundos entre muestras
     max_captures: int = 60
 
+    # --- Hablantes ---
+    speaker_threshold: float = 0.3  # más bajo = separa más voces (solo con número automático)
+
     # --- Subtítulos ---
     max_line_chars: int = 42
     max_lines: int = 2
@@ -72,6 +75,7 @@ class Settings:
     burn_outline: int = 2
     burn_box_background: bool = False
     burn_margin_v: int = 28
+    burn_position: str = "bottom"  # bottom | top
     burn_crf: int = 20
     burn_preset: str = "medium"
 

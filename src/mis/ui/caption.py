@@ -30,7 +30,10 @@ def paint_caption(p: QPainter, frame: QRectF, text: str, s: Settings) -> None:
     outline = max(0.0, s.burn_outline * scale)
     fill = QColor(s.burn_primary_color)
     border = QColor(s.burn_outline_color)
-    bottom = frame.bottom() - margin_v
+    if s.burn_position == "top":  # Alignment=8 de libass: la primera línea pegada al margen superior
+        bottom = frame.top() + margin_v + len(lines) * line_h
+    else:
+        bottom = frame.bottom() - margin_v
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing)

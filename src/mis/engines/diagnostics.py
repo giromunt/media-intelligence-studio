@@ -173,6 +173,18 @@ def check_ollama(settings: Settings) -> list[Check]:
     return checks
 
 
+def check_speakers() -> Check:
+    from mis.engines import speakers, tools
+
+    name = "Identificación de hablantes"
+    if not speakers.package_available() and not tools.is_frozen():
+        return Check("speakers", name, WARN, message="No instalado.", hint="Ejecuta Actualizar.bat.")
+    if speakers.models_ready():
+        return Check("speakers", name, OK, path=str(speakers.models_dir()), message="Modelos descargados.")
+    return Check("speakers", name, WARN, message="Faltan los modelos (solo hacen falta si identificas hablantes).",
+                 hint=f"Descárgalos en Ajustes › Hablantes (unos {speakers.DOWNLOAD_MB} MB).")
+
+
 def check_fast_whisper(settings: Settings) -> Check:
     from mis.engines import fastwhisper
 
@@ -239,6 +251,7 @@ def run_all(settings: Settings) -> list[Check]:
     checks += check_ytdlp(settings)
     checks += check_whisper(settings)
     checks.append(check_fast_whisper(settings))
+    checks.append(check_speakers())
     checks += check_ollama(settings)
     checks.append(check_dictionaries(settings))
     checks.append(privacy_check(settings))

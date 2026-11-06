@@ -135,6 +135,32 @@ class _FwDownload(QThread):
             self.done.emit(False, f"No se ha podido descargar el modelo ({type(exc).__name__}).")
 
 
+class _Task(QThread):
+    """Tarea en segundo plano cancelable (descargas pedidas por el usuario)."""
+
+    done = Signal(bool, str)
+    step = Signal(str)
+
+    def __init__(self, fn, parent=None) -> None:
+        super().__init__(parent)
+        from mis.core.cancel import CancelToken
+
+        self.fn, self.token = fn, CancelToken()
+
+    def run(self) -> None:
+        from mis.core.errors import CancelledError, MISError
+
+        try:
+            self.fn(self.token, lambda _f, text: self.step.emit(text))
+            self.done.emit(True, "")
+        except CancelledError:
+            self.done.emit(False, "")
+        except MISError as exc:
+            self.done.emit(False, f"{exc.message}\n{exc.hint}")
+        except Exception as exc:  # noqa: BLE001 - no mostrar trazas al usuario
+            self.done.emit(False, f"No se ha podido completar la descarga ({type(exc).__name__}).")
+
+
 def _hint(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setObjectName("Muted")
@@ -311,7 +337,12 @@ class SettingsDialog(QDialog):
         self.margin = QSpinBox()
         self.margin.setRange(0, 200)
         self.margin.setValue(s.burn_margin_v)
-        sf.addRow("Margen inferior", self.margin)
+        self.position = QComboBox()
+        self.position.addItem("Abajo", "bottom")
+        self.position.addItem("Arriba", "top")
+        self.position.setCurrentIndex(max(0, self.position.findData(s.burn_position)))
+        sf.addRow("Posición", self.position)
+        sf.addRow("Margen vertical", self.margin)
         self.crf = QSpinBox()
         self.crf.setRange(14, 30)
         self.crf.setValue(s.burn_crf)
@@ -336,6 +367,7 @@ class SettingsDialog(QDialog):
             w.valueChanged.connect(self.preview.update)
         self.font.textChanged.connect(self.preview.update)
         self.box.toggled.connect(self.preview.update)
+        self.position.currentIndexChanged.connect(self.preview.update)
         self.color_text.changed.connect(self.preview.update)
         self.color_outline.changed.connect(self.preview.update)
         tabs.addTab(st_wrap, "Subtítulos")
@@ -377,6 +409,33 @@ class SettingsDialog(QDialog):
         anf.addRow("Máximo de capturas", self.max_caps)
         tabs.addTab(scrollable(an), "Análisis")
 
+        # Hablantes
+        sp = QWidget()
+        spf = QFormLayout(sp)
+        spf.addRow("", _hint("Para saber quién habla en cada frase. Se hace en este equipo con dos modelos pequeños; "
+                             "el audio no sale del ordenador."))
+        self.spk_status = QLabel()
+        self.spk_status.setWordWrap(True)
+        self.spk_btn = QPushButton()
+        self.spk_btn.clicked.connect(self._download_speakers)
+        self._spk_task: _Task | None = None
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 8)
+        bl.addWidget(self.spk_status)
+        bl.addWidget(self.spk_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        spf.addRow("Modelos", box)
+        self.spk_threshold = QSpinBox()
+        self.spk_threshold.setRange(10, 90)
+        self.spk_threshold.setSuffix(" %")
+        self.spk_threshold.setValue(int(round(s.speaker_threshold * 100)))
+        spf.addRow("Umbral de agrupación", self.spk_threshold)
+        spf.addRow("", _hint("Solo se usa con «número automático» de personas. Más bajo = separa más voces; "
+                             "si junta dos personas en una, bájalo; si parte a una persona en dos, súbelo. "
+                             "Lo más fiable es indicar el número de personas al crear el trabajo."))
+        tabs.addTab(scrollable(sp), "Hablantes")
+        self._refresh_speakers()
+
         # Descargas
         d = QWidget()
         df = QFormLayout(d)
@@ -406,6 +465,46 @@ class SettingsDialog(QDialog):
         btns.addWidget(ok)
         root.addLayout(btns)
         self._finish_layout()
+
+    # --- hablantes ----------------------------------------------------------
+    def _refresh_speakers(self) -> None:
+        from mis.engines import speakers
+
+        if self._spk_task is not None:
+            return
+        if speakers.models_ready():
+            self.spk_status.setText("✓ Modelos descargados.")
+            self.spk_btn.setVisible(False)
+        else:
+            self.spk_status.setText(f"Necesita descargar una vez dos modelos (unos {speakers.DOWNLOAD_MB} MB) "
+                                    f"desde {speakers.SOURCE_HOST}.")
+            self.spk_btn.setText("Descargar modelos de hablantes")
+            self.spk_btn.setVisible(True)
+
+    def _download_speakers(self) -> None:
+        from mis.engines import speakers
+
+        if self._spk_task is not None:
+            self._spk_task.token.cancel()
+            return
+        if QMessageBox.question(
+            self, "Descargar modelos",
+            f"Se descargarán dos modelos (unos {speakers.DOWNLOAD_MB} MB) desde {speakers.SOURCE_HOST}: "
+            "segmentación pyannote 3.0 (licencia MIT) y reconocimiento de voz WeSpeaker (Apache 2.0).\n\n"
+            "Solo se descargan los modelos: tus audios no salen del equipo.\n\n¿Descargar ahora?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._spk_task = _Task(lambda tok, prog: speakers.download_models(tok, prog), self)
+        self._spk_task.step.connect(self.spk_status.setText)
+        self._spk_task.done.connect(self._speakers_done)
+        self.spk_btn.setText("Cancelar descarga")
+        self._spk_task.start()
+
+    def _speakers_done(self, ok: bool, message: str) -> None:
+        self._spk_task = None
+        self._refresh_speakers()
+        if not ok and message:
+            QMessageBox.warning(self, "Modelos de hablantes", message)
 
     # --- faster-whisper ---------------------------------------------------
     def _refresh_fw(self) -> None:
@@ -456,9 +555,10 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Descarga del modelo", message)
 
     def reject(self) -> None:
-        if self._fw_thread is not None:
-            self._fw_thread.token.cancel()
-            self._fw_thread.wait(10000)
+        for t in (self._fw_thread, self._spk_task):
+            if t is not None:
+                t.token.cancel()
+                t.wait(10000)
         super().reject()
 
     def _finish_layout(self) -> None:
@@ -477,6 +577,7 @@ class SettingsDialog(QDialog):
         s.burn_outline = self.outline.value()
         s.burn_box_background = self.box.isChecked()
         s.burn_margin_v = self.margin.value()
+        s.burn_position = self.position.currentData()
         return s
 
     def _save(self) -> None:
@@ -519,6 +620,7 @@ class SettingsDialog(QDialog):
         s.burn_outline = self.outline.value()
         s.burn_box_background = self.box.isChecked()
         s.burn_margin_v = self.margin.value()
+        s.burn_position = self.position.currentData()
         s.burn_crf = self.crf.value()
         s.analysis_model = self.analysis_model.text().strip()
         s.vision_model = self.vision_model.text().strip()
@@ -526,6 +628,7 @@ class SettingsDialog(QDialog):
         s.capture_sensitivity = self.cap_sens.value() / 100.0
         s.capture_interval = self.cap_interval.value()
         s.max_captures = self.max_caps.value()
+        s.speaker_threshold = self.spk_threshold.value() / 100.0
         s.download_quality = self.quality.currentData()
         s.cookies_from_browser = self.cookies.currentData()
         for path in (s.ffmpeg_path, s.ffprobe_path, s.ytdlp_path, s.whisper_python):
