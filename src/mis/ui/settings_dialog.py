@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Signal
+from PySide6.QtCore import QRectF, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -111,6 +111,30 @@ class ColorButton(QPushButton):
             self.changed.emit()
 
 
+class _FwDownload(QThread):
+    done = Signal(bool, str)
+
+    def __init__(self, settings: Settings, model: str, parent=None) -> None:
+        super().__init__(parent)
+        from mis.core.cancel import CancelToken
+
+        self.settings, self.model, self.token = settings, model, CancelToken()
+
+    def run(self) -> None:
+        from mis.core.errors import CancelledError, MISError
+        from mis.engines import fastwhisper
+
+        try:
+            fastwhisper.download(self.settings, self.model, cancel=self.token)
+            self.done.emit(True, "")
+        except CancelledError:
+            self.done.emit(False, "")
+        except MISError as exc:
+            self.done.emit(False, f"{exc.message}\n{exc.hint}")
+        except Exception as exc:  # noqa: BLE001 - no mostrar trazas al usuario
+            self.done.emit(False, f"No se ha podido descargar el modelo ({type(exc).__name__}).")
+
+
 def _hint(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setObjectName("Muted")
@@ -166,12 +190,23 @@ class SettingsDialog(QDialog):
         # Whisper
         w = QWidget()
         wf = QFormLayout(w)
+        self.fw_status = QLabel()
+        self.fw_status.setWordWrap(True)
+        self.fw_btn = QPushButton("Descargar modelo rápido")
+        self.fw_btn.clicked.connect(self._download_fw)
+        self._fw_thread: _FwDownload | None = None
+        fw_box = QWidget()
+        fwl = QVBoxLayout(fw_box)
+        fwl.setContentsMargins(0, 0, 0, 8)
+        fwl.addWidget(self.fw_status)
+        fwl.addWidget(self.fw_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        wf.addRow("Transcripción rápida", fw_box)
         cands = tools.whisper_python_candidates(s)
         self.whisper_python = PathField(s.whisper_python, str(cands[0]) if cands else "python.exe con Whisper", "file", exe)
         wf.addRow("Python con Whisper", self.whisper_python)
         wf.addRow("", _hint("Por defecto se usa el entorno existente D:\\Whisper\\.venv si está presente."))
         self.backend = QComboBox()
-        for k, v in (("auto", "Automático"), ("openai-whisper", "openai-whisper"), ("faster-whisper", "faster-whisper (más rápido en CPU)")):
+        for k, v in (("auto", "Automático (rápido si el modelo está descargado)"), ("openai-whisper", "openai-whisper (D:\\Whisper)"), ("faster-whisper", "Solo faster-whisper")):
             self.backend.addItem(v, k)
         self.backend.setCurrentIndex(max(0, self.backend.findData(s.whisper_backend)))
         wf.addRow("Motor", self.backend)
@@ -179,6 +214,7 @@ class SettingsDialog(QDialog):
         for m in WHISPER_MODELS:
             self.model.addItem(f"{m} — {MODEL_HINTS.get(m, '')}", m)
         self.model.setCurrentIndex(max(0, self.model.findData(s.whisper_model)))
+        self.model.currentIndexChanged.connect(self._refresh_fw)
         wf.addRow("Modelo por defecto", self.model)
         self.model_dir = PathField(s.whisper_model_dir, str(tools.default_whisper_cache()), "dir")
         wf.addRow("Carpeta de modelos", self.model_dir)
@@ -193,6 +229,7 @@ class SettingsDialog(QDialog):
         self.threads.setValue(s.whisper_threads)
         wf.addRow("Hilos de CPU", self.threads)
         tabs.addTab(scrollable(w), "Whisper")
+        self._refresh_fw()
 
         # Traducción
         tr = QWidget()
@@ -303,6 +340,43 @@ class SettingsDialog(QDialog):
         self.color_outline.changed.connect(self.preview.update)
         tabs.addTab(st_wrap, "Subtítulos")
 
+        # Análisis (resúmenes, informes y capturas)
+        an = QWidget()
+        anf = QFormLayout(an)
+        anf.addRow("", _hint("Resúmenes, informes y descripción de capturas se generan con Ollama en este equipo. "
+                             "Vacío = el mismo modelo que la traducción."))
+        self.analysis_model = QLineEdit(s.analysis_model)
+        self.analysis_model.setPlaceholderText(s.ollama_model)
+        anf.addRow("Modelo para resúmenes", self.analysis_model)
+        self.vision_model = QLineEdit(s.vision_model)
+        self.vision_model.setPlaceholderText(s.ollama_model)
+        anf.addRow("Modelo con visión", self.vision_model)
+        anf.addRow("", _hint("Debe admitir imágenes (gemma3:4b sí; gemma3:1b no). Con 16 GB de RAM, "
+                             "evita modelos de más de 12B."))
+        self.analysis_timeout = QSpinBox()
+        self.analysis_timeout.setRange(60, 7200)
+        self.analysis_timeout.setSuffix(" s")
+        self.analysis_timeout.setValue(s.analysis_timeout_s)
+        anf.addRow("Tiempo máximo por petición", self.analysis_timeout)
+        self.cap_sens = QSpinBox()
+        self.cap_sens.setRange(0, 100)
+        self.cap_sens.setSuffix(" %")
+        self.cap_sens.setValue(int(round(s.capture_sensitivity * 100)))
+        anf.addRow("Sensibilidad de capturas", self.cap_sens)
+        anf.addRow("", _hint("Más alta = detecta cambios pequeños (una línea nueva en una diapositiva); "
+                             "más baja = solo cambios de diapositiva o de pantalla."))
+        self.cap_interval = QDoubleSpinBox()
+        self.cap_interval.setRange(0.25, 10)
+        self.cap_interval.setSingleStep(0.25)
+        self.cap_interval.setSuffix(" s")
+        self.cap_interval.setValue(s.capture_interval)
+        anf.addRow("Revisar la imagen cada", self.cap_interval)
+        self.max_caps = QSpinBox()
+        self.max_caps.setRange(1, 500)
+        self.max_caps.setValue(s.max_captures)
+        anf.addRow("Máximo de capturas", self.max_caps)
+        tabs.addTab(scrollable(an), "Análisis")
+
         # Descargas
         d = QWidget()
         df = QFormLayout(d)
@@ -332,6 +406,60 @@ class SettingsDialog(QDialog):
         btns.addWidget(ok)
         root.addLayout(btns)
         self._finish_layout()
+
+    # --- faster-whisper ---------------------------------------------------
+    def _refresh_fw(self) -> None:
+        from mis.engines import fastwhisper
+
+        model = self.model.currentData() or "medium"
+        if self._fw_thread is not None:
+            return
+        if not fastwhisper.package_available():
+            self.fw_status.setText("faster-whisper no está instalado. Ejecuta Actualizar.bat.")
+            self.fw_btn.setVisible(False)
+        elif fastwhisper.model_ready(self.settings, model):
+            self.fw_status.setText(f"✓ Modelo rápido «{model}» descargado. Con el motor «Automático» se usa siempre.")
+            self.fw_btn.setVisible(False)
+        else:
+            mb = fastwhisper.DOWNLOAD_MB.get(model, 0)
+            self.fw_status.setText(f"Transcribe unas 3–4 veces más rápido en CPU con la misma calidad. "
+                                   f"Necesita descargar una vez el modelo «{model}» (unos {mb:,} MB).".replace(",", "."))
+            self.fw_btn.setVisible(True)
+            self.fw_btn.setText(f"Descargar modelo rápido «{model}»")
+
+    def _download_fw(self) -> None:
+        from mis.engines import fastwhisper
+
+        if self._fw_thread is not None:
+            self._fw_thread.token.cancel()
+            return
+        model = self.model.currentData() or "medium"
+        mb = fastwhisper.DOWNLOAD_MB.get(model, 0)
+        answer = QMessageBox.question(
+            self, "Descargar modelo",
+            f"Se descargará el modelo «{model}» de faster-whisper desde {fastwhisper.SOURCE_HOST} "
+            f"(unos {mb:,} MB).\n\nSolo se descarga el modelo: tus vídeos, audios y textos no salen del equipo."
+            "\n\n¿Descargar ahora?".replace(",", "."),
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._fw_thread = _FwDownload(self.settings, model, self)
+        self._fw_thread.done.connect(self._fw_done)
+        self.fw_status.setText(f"Descargando «{model}»… puedes seguir usando la aplicación cuando termine.")
+        self.fw_btn.setText("Cancelar descarga")
+        self._fw_thread.start()
+
+    def _fw_done(self, ok: bool, message: str) -> None:
+        self._fw_thread = None
+        self._refresh_fw()
+        if not ok and message:
+            QMessageBox.warning(self, "Descarga del modelo", message)
+
+    def reject(self) -> None:
+        if self._fw_thread is not None:
+            self._fw_thread.token.cancel()
+            self._fw_thread.wait(10000)
+        super().reject()
 
     def _finish_layout(self) -> None:
         for form in self.findChildren(QFormLayout):
@@ -392,6 +520,12 @@ class SettingsDialog(QDialog):
         s.burn_box_background = self.box.isChecked()
         s.burn_margin_v = self.margin.value()
         s.burn_crf = self.crf.value()
+        s.analysis_model = self.analysis_model.text().strip()
+        s.vision_model = self.vision_model.text().strip()
+        s.analysis_timeout_s = self.analysis_timeout.value()
+        s.capture_sensitivity = self.cap_sens.value() / 100.0
+        s.capture_interval = self.cap_interval.value()
+        s.max_captures = self.max_caps.value()
         s.download_quality = self.quality.currentData()
         s.cookies_from_browser = self.cookies.currentData()
         for path in (s.ffmpeg_path, s.ffprobe_path, s.ytdlp_path, s.whisper_python):

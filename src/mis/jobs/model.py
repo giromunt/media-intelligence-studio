@@ -318,9 +318,12 @@ class Job:
         o = self.options
         out = []
         for st in STAGE_ORDER:
+            if self.stage(st).state in ("error", "running"):
+                out.append(st)  # nunca ocultar dónde está o dónde falló
+                continue
             if o.media_only and st in SUBTITLE_STAGES:
                 continue
-            if st == Stage.CLIP and not o.trimmed and self.stage(st).state != "error":
+            if st == Stage.CLIP and not o.trimmed:
                 continue
             if st == Stage.TRANSLATE and not o.target_languages:
                 continue

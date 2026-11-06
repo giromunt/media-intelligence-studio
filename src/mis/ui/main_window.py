@@ -148,7 +148,7 @@ class MainWindow(QMainWindow):
         brand.setSpacing(0)
         title = QLabel("Media Intelligence Studio")
         title.setObjectName("AppTitle")
-        self.brand_sub = QLabel("Transcribe, traduce y subtitula en local")
+        self.brand_sub = QLabel("Transcribe, traduce, subtitula y resume en local")
         self.brand_sub.setObjectName("AppSub")
         brand.addWidget(title)
         brand.addWidget(self.brand_sub)

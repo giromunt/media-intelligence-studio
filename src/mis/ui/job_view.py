@@ -179,14 +179,19 @@ class JobView(QWidget):
             f"QToolButton:hover {{ border-color:{C['faint']}; }} QToolButton::menu-indicator {{ image: none; }}"
         )
         menu = QMenu(self.redo_btn)
+        self._redo_actions: dict = {}
+        menu.aboutToShow.connect(self._refresh_redo_menu)
         for stage, label in (
             ("acquire", "Volver a descargar o importar"),
             ("clip", "Volver a recortar"),
             ("transcribe", "Volver a transcribir"),
             ("translate", "Volver a traducir"),
+            ("captures", "Volver a buscar capturas"),
+            ("analysis", "Volver a analizar (resumen, informe, guía)"),
             ("video", "Volver a generar el vídeo"),
         ):
             act = menu.addAction(label)
+            self._redo_actions[stage] = act
             act.triggered.connect(lambda _=False, st=stage: self.job and self.redo_requested.emit(self.job.id, st))
         self.redo_btn.setMenu(menu)
         self.redo_btn.setToolTip("Repite una etapa aunque ya esté hecha (el resto se reutiliza)")
@@ -435,6 +440,13 @@ class JobView(QWidget):
         self.progress_text.setText(text + (f" · {hint}" if hint else ""))
         self._tick()
 
+    def _refresh_redo_menu(self) -> None:
+        if not self.job:
+            return
+        visible = {st.value for st in self.job.visible_stages()}
+        for stage, act in self._redo_actions.items():
+            act.setVisible(stage in visible or stage == "acquire")
+
     def _whisper_backend(self) -> str | None:
         if self.settings is None or self.job is None:
             return None
@@ -483,12 +495,23 @@ class JobView(QWidget):
             return
         order = {"srt": 1, "vtt": 2, "txt": 3, "json": 4}
         video_variants = ("plain", "soft", "burned")
-        for o in sorted(job.outputs, key=lambda o: (0 if o.variant in video_variants else order.get(o.kind, 9),
-                                                    o.language or "")):
+        doc_order = {"doc-report": 0, "doc-guide": 1, "doc-summary": 2, "doc-transcript": 3, "captures": 4}
+
+        def rank(o):
+            if o.variant in video_variants:
+                return (0, 0, "")
+            if o.variant in doc_order:
+                return (1, doc_order[o.variant], (o.language or "") + o.kind)
+            return (2, order.get(o.kind, 9), o.language or "")
+
+        for o in sorted(job.outputs, key=rank):
             p = job.path(o.path)
             exists = p.exists()
-            size = f"{p.stat().st_size / 1e6:.1f} MB" if exists and p.stat().st_size > 1e6 else (
-                f"{p.stat().st_size / 1e3:.0f} KB" if exists else "no encontrado")
+            if exists and p.is_dir():
+                size = f"{sum(1 for _ in p.glob('*.jpg'))} imágenes"
+            else:
+                size = f"{p.stat().st_size / 1e6:.1f} MB" if exists and p.stat().st_size > 1e6 else (
+                    f"{p.stat().st_size / 1e3:.0f} KB" if exists else "no encontrado")
             item = QListWidgetItem(f"{o.label}\n{p.name}  ·  {size}")
             item.setData(Qt.ItemDataRole.UserRole, str(p))
             item.setToolTip(str(p))
@@ -536,6 +559,15 @@ class JobView(QWidget):
             names = {"plain": "sin subtítulos", "soft": "pistas seleccionables", "burn": "incrustados"}
             add("Vídeos", ", ".join(names[v] for v in o.video_outputs if v in names) or "No")
         add("Formato", o.output_format.upper())
+        if not o.media_only:
+            doc_names = [n for flag, n in ((o.doc_transcript, "transcripción"), (o.doc_summary, "resumen"),
+                                           (o.doc_report, "informe con capturas"), (o.doc_guide, "guía paso a paso"))
+                         if flag]
+            if doc_names:
+                fmts = " y ".join({"docx": "Word", "pdf": "PDF"}[f] for f in o.doc_formats if f in ("docx", "pdf"))
+                add("Documentos", ", ".join(doc_names) + f" ({fmts}" + ("" if o.doc_timestamps else ", sin minutos") + ")")
+            if o.captures:
+                add("Capturas", "Guardadas como imágenes")
         if o.trimmed:
             add("Recorte", f"{format_clock(o.trim_start or 0)} – "
                 f"{format_clock(o.trim_end) if o.trim_end is not None else 'final'}"

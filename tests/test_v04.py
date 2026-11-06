@@ -123,7 +123,7 @@ def test_report_with_captures_and_vision(settings, slideshow, fake_whisper, fake
     img = fake_ollama.vision_requests[0]["messages"][1]["images"][0]
     assert base64.b64decode(img)[:2] == b"\xff\xd8"  # JPEG real enviado al modelo local
     doc = [o for o in job.outputs if o.variant == "doc-report"][0]
-    assert docx_images(job.path(doc.path)) >= 1
+    assert docx_images(job.path(doc.path)) == 3  # también las diapositivas posteriores a la última frase
     caps = [o for o in job.outputs if o.variant == "captures"][0]
     assert len(list(job.path(caps.path).glob("*.jpg"))) == 3
     # Segunda ejecución: capturas y descripciones reutilizadas
@@ -287,3 +287,70 @@ def test_transcription_speed_history():
     assert eta.expected_transcription("medium", 1200, "faster-whisper") == pytest.approx(600)
     eta.record_transcription("faster-whisper", "medium", 5, 300)  # demasiado corto: se ignora
     assert eta.expected_transcription("medium", 600) == pytest.approx(300)
+
+
+# --- Interfaz -------------------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_pdf_documents_from_queue_thread(qtbot, settings, slideshow, fake_whisper, fake_ollama):
+    """Los PDF se maquetan con Qt en el hilo de la cola, no en el de la interfaz."""
+    from mis.jobs.model import JobStatus, SourceKind
+    from mis.jobs.queue import JobQueue
+
+    store = JobStore(settings.resolved_workspace())
+    q = JobQueue(store, lambda: settings)
+    try:
+        job = store.create(SourceKind.FILE, str(slideshow), JobOptions(
+            **BASE, doc_transcript=True, doc_report=True, doc_formats=["pdf"]))
+        with qtbot.waitSignal(q.finished, timeout=120000):
+            q.enqueue(job.id)
+        job = store.load(job.id)
+        assert job.status == JobStatus.COMPLETED.value, job.error
+        pdfs = [job.path(o.path) for o in job.outputs if o.kind == "pdf"]
+        assert len(pdfs) == 2 and all(p.read_bytes()[:4] == b"%PDF" for p in pdfs)
+    finally:
+        q.shutdown()
+
+
+def test_new_job_dialog_documents_are_independent(qtbot, settings, tmp_path):
+    from mis.ui.new_job_dialog import NewJobDialog
+
+    f = tmp_path / "Clase.mp4"
+    f.write_bytes(b"x")
+    dlg = NewJobDialog(settings, [str(f)])
+    qtbot.addWidget(dlg)
+    assert not dlg.doc_options.isVisible()
+    for cb in dlg.fmt_checks.values():
+        cb.setChecked(False)
+    dlg.doc_checks["doc_summary"].setChecked(True)  # solo el resumen, sin subtítulos
+    dlg.pdf_cb.setChecked(False)
+    dlg.docx_cb.setChecked(True)
+    dlg._accept()
+    o = dlg.result_options
+    assert o is not None and o.formats == []
+    assert o.doc_summary and not o.doc_report and not o.doc_transcript and not o.captures
+    assert o.doc_formats == ["docx"] and o.wants_analysis and not o.wants_captures
+
+    dlg2 = NewJobDialog(settings, [str(f)])
+    qtbot.addWidget(dlg2)
+    dlg2.doc_checks["doc_transcript"].setChecked(True)
+    dlg2.docx_cb.setChecked(False)
+    dlg2.pdf_cb.setChecked(False)
+    import mis.ui.new_job_dialog as nj
+
+    shown = []
+    nj.QMessageBox.warning = lambda *a, **k: shown.append(a[1])
+    dlg2._accept()
+    assert dlg2.result_options is None and shown == ["Documentos"]
+
+
+def test_stage_strip_shows_only_used_stages(settings):
+    from mis.jobs.model import Job, SourceKind
+
+    store = JobStore(settings.resolved_workspace())
+    job = store.create(SourceKind.FILE, "/x.mp4", JobOptions(formats=["srt"], doc_summary=True))
+    names = [s.value for s in job.visible_stages()]
+    assert names == ["acquire", "audio", "transcribe", "export", "analysis", "documents"]
+    job.stage(Stage.TRANSLATE).state = "error"
+    assert "translate" in [s.value for s in job.visible_stages()]

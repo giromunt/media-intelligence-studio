@@ -156,6 +156,9 @@ def make_chunks(segments: list[Segment], captures: list[dict], use_captures: boo
     if use_captures:  # capturas anteriores al primer segmento
         early = [c for c in captures if c["t"] < chunks[0].start - 1]
         chunks[0].captures = early + chunks[0].captures
+        # … y posteriores al último (diapositivas finales sin voz): no se pierden.
+        late = [c for c in captures if c["t"] >= chunks[-1].end and c not in chunks[-1].captures]
+        chunks[-1].captures += late
     return chunks
 
 

@@ -174,6 +174,11 @@ class NewJobDialog(QDialog):
         tf.addRow("Idioma del audio", self.lang)
         tf.addRow("", lang_hint)
         tf.addRow("Modelo Whisper", self.model)
+        self.engine_hint = QLabel()
+        self.engine_hint.setObjectName("Faint")
+        self.engine_hint.setWordWrap(True)
+        tf.addRow("", self.engine_hint)
+        self.model.currentIndexChanged.connect(self._refresh_engine)
         mid.addWidget(tr_box, 1)
         tl_box = QGroupBox("Traducir a")
         tg = QGridLayout(tl_box)
@@ -234,6 +239,61 @@ class NewJobDialog(QDialog):
         self.video_hint.setWordWrap(True)
         ol.addWidget(self.video_hint)
         root.addWidget(out_box)
+
+        # --- Documentos e informes (cada uno opcional) -------------------------
+        self.docs_box = QGroupBox("Documentos e informes")
+        dl = QVBoxLayout(self.docs_box)
+        dl.setSpacing(6)
+        intro = QLabel("Marca solo lo que necesites; cada documento es independiente. "
+                       "Todo se genera en este equipo con Ollama, sin enviar nada fuera.")
+        intro.setObjectName("Muted")
+        intro.setWordWrap(True)
+        dl.addWidget(intro)
+        self.doc_checks: dict[str, QCheckBox] = {}
+        doc_items = (
+            ("doc_transcript", "Transcripción completa", "el texto íntegro en párrafos, sin IA"),
+            ("doc_summary", "Resumen", "resumen ejecutivo, puntos clave y citas con su minuto"),
+            ("doc_report", "Informe con capturas", "lo que se dijo junto a las diapositivas y gráficos"),
+            ("doc_guide", "Guía paso a paso", "para tutoriales y demostraciones de programas"),
+            ("captures", "Capturas como imágenes", "un JPG por cada diapositiva o pantalla distinta"),
+        )
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(4)
+        for row, (key, title, desc) in enumerate(doc_items):
+            cb = QCheckBox(title)
+            cb.toggled.connect(self._refresh_docs)
+            self.doc_checks[key] = cb
+            d = QLabel(desc)
+            d.setObjectName("Faint")
+            d.setWordWrap(True)
+            grid.addWidget(cb, row, 0)
+            grid.addWidget(d, row, 1)
+        grid.setColumnStretch(1, 1)
+        dl.addLayout(grid)
+        self.doc_options = QWidget()
+        dol = QVBoxLayout(self.doc_options)
+        dol.setContentsMargins(0, 4, 0, 0)
+        dol.setSpacing(6)
+        self.doc_translations = QCheckBox("Incluir también la transcripción de cada traducción")
+        self.describe_caps = QCheckBox("Describir las capturas con IA (lee textos y cifras de cada imagen; más lento)")
+        dol.addWidget(self.doc_translations)
+        dol.addWidget(self.describe_caps)
+        self.docx_cb = QCheckBox("Word")
+        self.pdf_cb = QCheckBox("PDF")
+        self.doc_ts = QCheckBox("Mostrar los minutos")
+        self.doc_lang = QComboBox()
+        for code in TARGET_CHOICES:
+            self.doc_lang.addItem(languages.name(code), code)
+        self.doc_lang_label = QLabel("Idioma del resumen")
+        dol.addWidget(flow_row(QLabel("Formato:"), self.docx_cb, self.pdf_cb, self.doc_ts, hspacing=12))
+        dol.addWidget(flow_row(self.doc_lang_label, self.doc_lang, hspacing=8))
+        self.doc_hint = QLabel()
+        self.doc_hint.setObjectName("Muted")
+        self.doc_hint.setWordWrap(True)
+        dol.addWidget(self.doc_hint)
+        dl.addWidget(self.doc_options)
+        root.addWidget(self.docs_box)
 
         # --- Recorte -----------------------------------------------------------
         trim_box = QGroupBox("Recorte")
@@ -347,6 +407,16 @@ class NewJobDialog(QDialog):
         (self.cut_exact if opts.trim_exact else self.cut_fast).setChecked(True)
         self.section_dl.setChecked(opts.section_download)
         self._refresh_trim()
+        for key, cb in self.doc_checks.items():
+            cb.setChecked(bool(getattr(opts, key)))
+        self.doc_translations.setChecked(opts.doc_transcript_translations)
+        self.describe_caps.setChecked(opts.describe_captures)
+        self.docx_cb.setChecked("docx" in opts.doc_formats)
+        self.pdf_cb.setChecked("pdf" in opts.doc_formats)
+        self.doc_ts.setChecked(opts.doc_timestamps)
+        self.doc_lang.setCurrentIndex(max(0, self.doc_lang.findData(opts.doc_language)))
+        self._refresh_docs()
+        self._refresh_engine()
 
     def _fill_formats(self, current: str) -> None:
         current = current or self.format.currentData() or "mp4"
@@ -419,6 +489,7 @@ class NewJobDialog(QDialog):
         self.files_row.setVisible(not media)
         self.video_row.setVisible(not media)
         self.subs_row.setVisible(not media)
+        self.docs_box.setVisible(not media)
         self._fill_formats(self.format.currentData())
         self._refresh()
         self._refresh_video_hint()
@@ -446,6 +517,55 @@ class NewJobDialog(QDialog):
         self.ok_btn.setEnabled(n > 0)
         if self.edit_job is None:
             self.ok_btn.setText("Añadir a la cola" if n <= 1 else f"Añadir {n} trabajos a la cola")
+
+    def _refresh_engine(self) -> None:
+        if not hasattr(self, "engine_hint"):
+            return
+        from mis.engines import fastwhisper
+
+        model = self.model.currentData() or self.settings.whisper_model
+        try:
+            eng = fastwhisper.select_engine(self.settings, model)
+        except Exception as exc:  # sin motor: se informa, el trabajo mostrará el error con solución
+            self.engine_hint.setText(getattr(exc, "message", "Whisper no está disponible."))
+            return
+        if eng.backend == "faster-whisper":
+            self.engine_hint.setText("Motor rápido (faster-whisper): unas 3–4 veces más rápido en CPU.")
+        elif fastwhisper.package_available():
+            self.engine_hint.setText("Motor Whisper normal. Para transcribir unas 3–4 veces más rápido, "
+                                     "descarga el modelo rápido en Ajustes › Whisper.")
+        else:
+            self.engine_hint.setText("Motor Whisper normal.")
+
+    def _refresh_docs(self) -> None:
+        if not hasattr(self, "doc_hint"):
+            return
+        on = {k for k, cb in self.doc_checks.items() if cb.isChecked()}
+        docs_on = bool(on - {"captures"})
+        ai = bool(on & {"doc_summary", "doc_report", "doc_guide"})
+        caps = bool(on & {"doc_report", "doc_guide", "captures"})
+        self.doc_options.setVisible(bool(on))
+        self.doc_translations.setVisible("doc_transcript" in on)
+        self.describe_caps.setVisible(bool(on & {"doc_report", "doc_guide"}))
+        for w in (self.docx_cb, self.pdf_cb, self.doc_ts):
+            w.setEnabled(docs_on)
+        self.doc_lang.setVisible(ai)
+        self.doc_lang_label.setVisible(ai)
+        model = self.settings.resolved_analysis_model()
+        texts = []
+        if ai:
+            texts.append(f"Resumen e informe con {model}: un vídeo de una hora puede tardar 10–30 min en CPU. "
+                         "Las citas y cifras se comprueban contra la transcripción.")
+        if caps:
+            texts.append("Las capturas se toman cuando cambia la imagen (diapositivas, gráficos, pantallas); "
+                         "las repetidas se descartan.")
+        if "doc_guide" in on:
+            texts.append("La guía solo se crea si el vídeo explica pasos concretos.")
+        self.doc_hint.setText(" ".join(texts))
+        self.doc_hint.setVisible(bool(texts))
+
+    def _doc_formats(self) -> list[str]:
+        return [f for f, cb in (("docx", self.docx_cb), ("pdf", self.pdf_cb)) if cb.isChecked()]
 
     def _refresh_trim(self) -> None:
         on = self.trim.isChecked()
@@ -511,8 +631,15 @@ class NewJobDialog(QDialog):
                 return
         formats = [k for k, cb in self.fmt_checks.items() if cb.isChecked()]
         outs = self._video_outputs()
-        if not media_mode and not formats and not outs:
-            QMessageBox.warning(self, "Resultados", "Elige al menos un archivo de texto o un tipo de vídeo.")
+        docs = {k: cb.isChecked() and not media_mode for k, cb in self.doc_checks.items()}
+        doc_formats = self._doc_formats()
+        wants_docs = any(v for k, v in docs.items() if k != "captures")
+        if wants_docs and not doc_formats:
+            QMessageBox.warning(self, "Documentos", "Elige Word, PDF o ambos para los documentos.")
+            return
+        if not media_mode and not formats and not outs and not any(docs.values()):
+            QMessageBox.warning(self, "Resultados",
+                                "Elige al menos un archivo de texto, un tipo de vídeo o un documento.")
             return
         t_start = t_end = None
         if self.trim.isChecked():
@@ -542,6 +669,16 @@ class NewJobDialog(QDialog):
             trim_end=t_end,
             trim_exact=self.cut_exact.isChecked(),
             section_download=self.section_dl.isChecked(),
+            doc_transcript=docs["doc_transcript"],
+            doc_transcript_translations=self.doc_translations.isChecked(),
+            doc_summary=docs["doc_summary"],
+            doc_report=docs["doc_report"],
+            doc_guide=docs["doc_guide"],
+            captures=docs["captures"],
+            describe_captures=self.describe_caps.isChecked(),
+            doc_formats=doc_formats or ["docx"],
+            doc_timestamps=self.doc_ts.isChecked(),
+            doc_language=self.doc_lang.currentData() or "es",
         )
         self.result_sources = [(SourceKind(k), v) for k, v in items]
         self.accept()

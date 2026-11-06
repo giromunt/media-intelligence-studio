@@ -1,24 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2B5C88"/>
-      <stop offset="1" stop-color="#132A42"/>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#11C5B5"/><stop offset="0.5" stop-color="#2F7BF2"/><stop offset="1" stop-color="#7B3FF2"/>
     </linearGradient>
-    <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
-      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="caption" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#F7D35A"/>
-      <stop offset="1" stop-color="#F2B92A"/>
+    <linearGradient id="h" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#tile)"/>
-  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#glow)"/>
-  <rect x="9.5" y="9.5" width="237" height="237" rx="56.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="3"/>
-  <!-- reproducción -->
-  <path d="M102 54 L102 140 L172 97 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="20" stroke-linejoin="round"/>
-  <!-- subtítulos: línea traducida (amarillo) sobre la original (blanco translúcido) -->
-  <rect x="50" y="168" width="156" height="24" rx="12" fill="url(#caption)"/>
-  <rect x="80" y="202" width="96" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.42"/>
+  <rect x="8" y="8" width="240" height="240" rx="60" fill="url(#g)"/>
+  <rect x="8" y="8" width="240" height="240" rx="60" fill="url(#h)"/>
+  <!-- onda de voz que se convierte en texto -->
+  <g fill="#FFFFFF">
+    <rect x="44" y="104" width="14" height="48" rx="7"/>
+    <rect x="68" y="80" width="14" height="96" rx="7"/>
+    <rect x="92" y="62" width="14" height="132" rx="7"/>
+    <rect x="116" y="88" width="14" height="80" rx="7"/>
+  </g>
+  <g>
+    <rect x="144" y="94" width="72" height="16" rx="8" fill="#FFFFFF"/>
+    <rect x="144" y="120" width="56" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.85"/>
+    <rect x="144" y="146" width="64" height="16" rx="8" fill="#FFD84D"/>
+  </g>
 </svg>

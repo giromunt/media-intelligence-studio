@@ -113,9 +113,14 @@ def download(settings: Settings, model: str, cancel: CancelToken | None = None,
     tmp = dest.with_name(dest.name + ".descargando")
     tmp.parent.mkdir(parents=True, exist_ok=True)
     args = [tools.console_python(), "-c", _DOWNLOAD_SCRIPT, model, str(tmp)]
-    res = run_process(args, on_stderr=on_log, cancel=cancel, env=child_env(), tail=60, tool_name="faster-whisper")
+    try:
+        res = run_process(args, on_stderr=on_log, cancel=cancel, env=child_env(), tail=60, tool_name="faster-whisper")
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)  # descarga cancelada: no dejar restos
+        raise
     if not res.ok or not (tmp / "model.bin").is_file():
         detail = res.stderr_text()
+        shutil.rmtree(tmp, ignore_errors=True)
         raise DependencyError(
             f"No se ha podido descargar el modelo «{model}».",
             hint=f"Comprueba la conexión a Internet (se descarga de {SOURCE_HOST}) y el espacio libre en disco.",

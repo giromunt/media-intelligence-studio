@@ -329,7 +329,9 @@ def html_to_pdf(build_html, dest: Path, title: str) -> Path:
     if QGuiApplication.instance() is None:  # uso desde la línea de órdenes
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         global _PDF_APP
-        _PDF_APP = QGuiApplication([])
+        from PySide6.QtWidgets import QApplication  # (sirve también si después se abre una ventana)
+
+        _PDF_APP = QApplication([])
     doc = QTextDocument()
     counter = [0]
 
