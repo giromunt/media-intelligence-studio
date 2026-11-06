@@ -46,11 +46,15 @@ PROBE = textwrap.dedent(
     w = MainWindow(s, st, q, run_diagnostics=False); w.show(); w.reload_jobs(select=job.id); app.processEvents()
     scr = app.primaryScreen().availableGeometry()
     out = {"screen": [scr.width(), scr.height()], "items": {}}
+    from PySide6.QtWidgets import QWidget
     def rec(name, wd):
         wd.show(); app.processEvents()
         g = wd.frameGeometry(); m = wd.minimumSizeHint()
+        wide = sorted(((c.minimumSizeHint().width(), type(c).__name__ + ":" + c.objectName()
+                        + ("/" + c.text()[:30] if hasattr(c, "text") and callable(c.text) else ""))
+                       for c in wd.findChildren(QWidget) if c.isVisible()), reverse=True)[:8]
         out["items"][name] = {"size": [g.width(), g.height()], "min": [m.width(), m.height()],
-                              "inside": scr.contains(g)}
+                              "inside": scr.contains(g), "widest": wide}
     rec("main", w)
     d = NewJobDialog(s, ["https://youtu.be/x", tmp + "/a.mp4"], w); rec("new_job", d)
     d.trim.setChecked(True); app.processEvents(); rec("new_job_trim", d)
