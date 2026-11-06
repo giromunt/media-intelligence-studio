@@ -257,6 +257,7 @@ class JobView(QWidget):
         # Pestañas
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
+        self.tabs.setMinimumWidth(420)  # el mínimo de cada pestaña no debe imponerse a la ventana
         self.editor = SegmentEditor()
         self.editor.regenerate_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
         self.editor.trim_requested.connect(lambda a, b: self.job and self.trim_requested.emit(self.job.id, a, b))

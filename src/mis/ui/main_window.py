@@ -203,6 +203,14 @@ class MainWindow(QMainWindow):
         settings = QPushButton("Ajustes")
         settings.clicked.connect(self.show_settings)
         lay.addWidget(settings)
+        self.new_btn = new
+        # Mínimos explícitos: con las fuentes y el escalado de Windows, el mínimo calculado
+        # a partir de los textos superaba el ancho de una pantalla de 1280 px. Los textos se
+        # acortan en resizeEvent cuando la ventana es estrecha.
+        for b, m in ((files, 80), (new, 90), (self.diag_btn, 80), (settings, 70)):
+            b.setMinimumWidth(m)
+        self.brand.setMinimumWidth(0)
+        bar.setMinimumWidth(560)
         return bar
 
     # ------------------------------------------------------------------
@@ -231,6 +239,7 @@ class MainWindow(QMainWindow):
         self.brand_sub.setVisible(w >= 1280)
         self.brand.setVisible(w >= 1080)
         self.import_btn.setText("Importar archivos…" if w >= 980 else "Importar…")
+        self.new_btn.setText("Nuevo trabajo" if w >= 900 else "Nuevo")
         if not getattr(self, "_user_side", True):
             side = max(230, min(330, int(w * 0.24)))
             self.main_split.setSizes([side, max(400, w - side)])
