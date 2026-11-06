@@ -8,7 +8,9 @@ src/mis/
   ui/                     PySide6: ventana, diálogos, editor de segmentos, tema
   jobs/                   modelo de trabajo (manifiesto), almacén, documentos,
                           pipeline por etapas (sin Qt) y cola (Qt)
-  engines/                FFmpeg, yt-dlp, Whisper (worker aislado), Ollama, diagnóstico
+  engines/                FFmpeg, yt-dlp, Whisper (worker aislado, faster-whisper), Ollama,
+                          detección de capturas (scenes), LLM local, diagnóstico
+  analysis/               resumen/informe/guía (summary), visión (vision), Word/PDF (render)
   subtitles/              modelo de segmentos y formatos SRT/VTT/TXT/JSON
   core/                   ajustes, rutas, procesos, cancelación, errores, red, idiomas
 ```
@@ -22,9 +24,12 @@ La interfaz solo habla con `jobs.queue.JobQueue`, que ejecuta `jobs.pipeline.Pip
 | Obtención | URL o archivo | `source/…` o ruta original + metadatos ffprobe/yt-dlp | URL + calidad / ruta + tamaño + fecha |
 | Recorte | medio | `work/clip.*` (o nada si se descargó solo el tramo) | medio + inicio + fin + exacto/rápido |
 | Audio | medio de trabajo (recorte o fuente) | `work/audio.wav` (16 kHz mono) | identidad del medio |
-| Transcripción | WAV o VTT/SRT | `work/transcript.json` | audio + modelo + idioma + motor / hash del VTT |
+| Transcripción | WAV o VTT/SRT | `work/transcript.json` | audio + modelo + idioma + motor elegido en Ajustes / hash del VTT |
 | Traducción | transcripción efectiva | `work/translations/<idioma>.json` | hash de la transcripción + modelo + glosario, por idioma |
 | Exportación | documentos efectivos | `outputs/*.txt/srt/vtt/json` | se regenera siempre (es inmediata) |
+| Capturas | medio de trabajo | `work/captures/*.jpg`, `captures.json`, `selection.json` | medio + sensibilidad + intervalo + máximo |
+| Análisis | transcripción efectiva + capturas | `work/captures/analysis/<id>.json` (visión, por imagen), `work/analysis/report.json` | segmentos + capturas + modo + idioma + modelos |
+| Documentos | análisis + transcripción/traducciones | `outputs/*.transcripcion.<idioma>.docx/pdf`, `*.resumen.*`, `*.informe.*`, `*.guia.*`, `outputs/capturas/` | se regenera siempre (sin IA) |
 | Vídeo y audio | medio de trabajo + SRT | `outputs/<título>[.recorte …].<formato>`, `*.pistas.*`, `*.subtitulado-xx.*` | medio + SRT + estilo + formato |
 
 «Efectivo» significa la versión corregida (`*.edited.json`) si existe.
@@ -51,3 +56,10 @@ La interfaz solo habla con `jobs.queue.JobQueue`, que ejecuta `jobs.pipeline.Pip
 18. **Formatos** (`engines/ffmpeg.FORMATS`): cada formato declara qué códecs admite sin recodificar y con qué recodificar si no. Copiar es siempre la primera opción (sin pérdida, rápido).
 19. **Recorte como etapa de entrada** (`Stage.CLIP`): el tramo se aplica antes de transcribir, de modo que solo se procesa la parte que interesa. Exacto (H.264 CRF 18, visualmente sin pérdida) o rápido (copia, inicio en el fotograma clave anterior). Con enlaces, `--download-sections` evita bajar el vídeo entero. Los tiempos del recorte se guardan en segundos del original; el editor reproduce la fuente y desplaza los subtítulos (`Job.player_offset`) para que todo coincida.
 20. **Compatibilidad de manifiestos**: `JobOptions.from_dict` convierte los campos de v0.1/v0.2 (`video_mode`, `soft_container`) a los nuevos (`video_outputs`, `output_format`).
+21. **Análisis como tres etapas opcionales** (`jobs/analysis_stages.py`): *Capturas*, *Análisis* y *Documentos* se saltan si no se piden; cada documento (transcripción, resumen, informe, guía, capturas) es una casilla independiente. Una sola pasada del modelo alimenta resumen, informe y guía; el modo es «guía» si se pide guía, «multimodal» si hay capturas y «resumen» en otro caso. Cada etapa sustituye solo sus propias salidas (`variant`), de modo que quitar un documento lo retira sin tocar subtítulos ni vídeos.
+22. **Detección de capturas sin IA** (`engines/scenes.py`): FFmpeg entrega fotogramas pequeños en gris cada *n* segundos; se buscan tramos estables, se toma el último fotograma del tramo (diapositiva completa si se construye por pasos), y un dHash descarta repeticiones y pantallas negras. Rápido en CPU y reproducible; la selección manual del usuario se conserva al redetectar.
+23. **Visión local con Ollama** (`analysis/vision.py`, `engines/llm.py`): cada captura se envía en base64 a `gemma3:4b` (o el modelo de visión elegido) con la transcripción cercana solo como contexto. Debe copiar el texto visible tal cual y declarar si la imagen es relevante; personas y videollamadas se descartan del informe. Resultado cacheado por hash de imagen + modelo + idioma + contexto. Antes de empezar se comprueba con `/api/show` que el modelo admite imágenes.
+24. **Resumen verificable** (`analysis/summary.py`): por tramos de ~5.000 caracteres (cortados en los cambios de diapositiva) para caber en el contexto de un modelo pequeño; los puntos se clasifican en cita/observación/inferencia; las citas no literales pasan a paráfrasis y las cifras sin respaldo se marcan. El informe incluye una sección de notas de verificación.
+25. **Word con python-docx y PDF con Qt** (`QTextDocument` + `QPdfWriter`): sin LibreOffice ni navegadores; funciona en el hilo de la cola y desde la línea de órdenes. Los minutos se muestran en tiempo del vídeo original aunque el trabajo esté recortado.
+26. **faster-whisper como motor preferente** (`engines/fastwhisper.py`): se instala con la app y se ejecuta con su Python; el modelo convertido (CTranslate2, int8) se descarga solo bajo petición explícita a `data/models/faster-whisper/<modelo>` y el worker lo carga con `local_files_only`. Con «Automático» se usa si el modelo está descargado; si no, se sigue usando openai-whisper de `D:\Whisper\.venv`. La huella de transcripción no cambia, así que descargar el modelo no obliga a retranscribir trabajos ya hechos.
+27. **Tiempo restante** (`core/eta.py`): por etapa, a partir del avance real y suavizado; antes de tener avance suficiente, la transcripción usa la velocidad medida en trabajos anteriores de este equipo (`data/stats.json`, por motor y modelo).

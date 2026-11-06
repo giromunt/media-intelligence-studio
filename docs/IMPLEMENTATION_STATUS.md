@@ -1,12 +1,12 @@
-# Estado de implementación — v0.3
+# Estado de implementación — v0.4
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
-Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 y v0.3 el mismo día): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8. Sin acceso a YouTube/X, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
+Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4: 6 nov 2026): Linux, Python 3.13, FFmpeg 6.1.1 con libass, PySide6 6.12 (`QT_QPA_PLATFORM=offscreen`), yt-dlp 2026.10.26, Deno 2.9.8, faster-whisper 1.2.1, python-docx 1.2.0, numpy 2.5.3. Sin acceso a YouTube/X ni a huggingface.co, sin modelos de Whisper reales y sin Ollama: esas piezas se han probado con dobles (ver abajo).
 
 ## Resultado de la suite
 
-`python -m pytest` → **127 pruebas superadas** (≈38 s; tres ejecuciones seguidas sin fallos).
+`python -m pytest` → **151 pruebas superadas** (≈50 s, 6 nov 2026).
 
 | Archivo | Qué cubre |
 |---|---|
@@ -20,6 +20,8 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 y v0.3 el mismo d
 | `test_ui_layout.py` | ventanas y diálogos caben en pantallas de 1280×680 (1080p al 150 %), 1097×590 (175 %) y 1366×728; las filas de botones se reparten en varias líneas |
 | `test_v03.py` | modo «solo vídeo o audio» en los 7 formatos (códecs verificados con ffprobe), copia sin recodificar, recorte exacto y rápido, recorte fuera de rango, recorte con transcripción, cambiar/quitar recorte reutilizando la descarga, descarga de solo un tramo con yt-dlp, migración de manifiestos antiguos, diálogo, marcas de entrada/salida en el editor de extremo a extremo, CLI |
 | `test_v02.py` | miniaturas, rehacer etapas, tiempos sin retraducir, editor (deshacer, reemplazar, Inicio/Fin = ahora, ±0,1 s, clic para saltar), reproductor con vídeo real, cola reanudada tras cerrar, logo, vista previa de estilo |
+| `test_scenes.py` | detección de capturas en una presentación sintética real (FFmpeg): diapositivas distintas, repetición descartada, diapositiva construida en dos pasos (se captura la completa), fundido a negro ignorado, sensibilidad, cancelación |
+| `test_v04.py` | documentos opcionales de extremo a extremo (ninguno por defecto; solo transcripción sin IA; con/sin minutos; resumen Word+PDF; informe con capturas y visión; guía; capturas descartadas por irrelevantes; modelo sin visión; modelo de análisis ausente; transcripciones de traducciones; recorte con minutos del original), verificación de citas y cifras, re-maquetado sin llamadas al modelo, PDF generado desde el hilo de la cola, selección y descarga de faster-whisper (paquete simulado, carga sin conexión), tiempo restante e historial de velocidad, diálogo de documentos, barra de etapas |
 | `test_windows_locks.py` | bloqueos transitorios de archivos de Windows (simulados) y garantía de que un trabajo nunca queda «en curso» tras terminar |
 
 ## Criterios de aceptación del MVP (PROJECT_SPEC §8)
@@ -45,7 +47,7 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 y v0.3 el mismo d
 | Cookies del navegador para contenido con sesión | **validar en Windows** |
 | Importación local (selector, arrastrar y soltar, lotes) | probado (arrastrar y soltar: validar en Windows) |
 | Whisper: openai-whisper | probado con simulado · validar con `D:\Whisper\.venv` |
-| Whisper: faster-whisper | **parcial**: implementado, no probado con el motor real |
+| Whisper: faster-whisper | **v0.4**: selección, descarga y worker probados con paquete simulado · **validar en Windows** con el modelo real (velocidad y calidad) |
 | Reanudación de transcripción interrumpida | probado con simulado |
 | Traducción Ollama, glosario, marcas de revisión | probado con simulado |
 | Editor básico de segmentos (texto y tiempos) | probado |
@@ -57,7 +59,28 @@ Entorno de desarrollo usado para las pruebas (4 nov 2026; v0.2 y v0.3 el mismo d
 | Ejecutable empaquetado (PyInstaller) | pendiente (0.2) |
 | Reproductor integrado, editor sincronizado, estilos avanzados | pendiente (0.2) |
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
-| Capturas, análisis visual, informes DOCX/PDF | pendiente (0.3) |
+| Capturas, análisis visual, informes DOCX/PDF | **v0.4** (ver abajo) |
+
+## Novedades v0.4
+
+Alcance pedido por el usuario (5 nov 2026): (1) resumen e informe en Word/PDF con Gemma local, (2) capturas de diapositivas y gráficos junto a lo que se dijo, (3) transcripción más rápida con faster-whisper y tiempo restante, y logo «Voz a texto». Requisito expreso: cada documento es una opción independiente que se puede añadir o quitar. Parte del código de análisis procede de la rama `wip/analisis-multimodal`.
+
+| Función | Estado |
+|---|---|
+| Opciones independientes: transcripción (+ traducciones), resumen, informe con capturas, guía paso a paso, capturas como imágenes; Word y/o PDF; con o sin minutos; idioma del resumen | probado |
+| Quitar un documento lo retira de los resultados sin tocar subtítulos ni vídeos | probado |
+| Detección de capturas (cambios de imagen, sin repetidas) | probado con vídeo sintético · **validar** con presentaciones y grabaciones de pantalla reales (ajustar sensibilidad) |
+| Descripción de capturas con `gemma3:4b` (visión local) | probado con Ollama simulado (se comprueba que se envía el JPEG real) · **validar** calidad real de lectura de textos y cifras |
+| Resumen / informe / guía por tramos con verificación de citas y cifras | probado con modelo simulado · **validar** calidad y tiempos reales con `gemma3:4b` en CPU |
+| Word (python-docx) y PDF (Qt) con capturas numeradas y pie de figura | probado (archivos abiertos y comprobados en las pruebas) · **validar** aspecto en Word/visor de Windows |
+| Cambiar formatos/minutos re-maqueta sin volver a llamar al modelo | probado |
+| faster-whisper por defecto si su modelo está descargado; si no, openai-whisper como antes | probado con paquete simulado |
+| Descarga del modelo rápido solo con consentimiento (Ajustes › Whisper, `Instalar.bat`/`Actualizar.bat`, `mis fw-download`), cancelable y atómica | probado con paquete simulado · **validar** descarga real (≈1,5 GB) |
+| Tiempo restante por etapa, con estimación previa por velocidad histórica | probado (cálculo) · validar en uso real |
+| Ajustes › Análisis (modelos, sensibilidad, intervalo, máximo) y diagnóstico de visión/modelo rápido | probado |
+| Logo «Voz a texto», iconos regenerados, paleta índigo | probado en Linux · validar icono en Windows |
+| Editor de selección de capturas (incluir/excluir manualmente) | **pendiente**: el formato `selection.json` ya existe y se respeta; falta la pantalla |
+| Envío opcional a GPT u otros servicios externos | **pendiente** (requiere consentimiento por envío; no implementado) |
 
 ## Novedades v0.3
 
@@ -93,6 +116,11 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 
 ## Problemas conocidos y riesgos
 
+- **Tiempo del análisis en CPU** (estimación, no medida aún en el equipo real): con `gemma3:4b`, cada tramo de ~5.000 caracteres tarda del orden de 30–90 s y cada captura descrita 20–60 s. Un vídeo de una hora con 40 capturas puede llevar 30–60 min; «Describir las capturas con IA» se puede desactivar para ir más rápido.
+- **Modelos pequeños**: el resumen puede omitir matices; por eso las citas y cifras se verifican y el informe lo indica. Los errores de interpretación no numéricos no se detectan automáticamente.
+- **Capturas**: con vídeo de cámara (personas) casi no hay cambios estables y se generan pocas capturas; en vídeos con mucho movimiento pueden aparecer capturas poco útiles (la visión las descarta como no relevantes).
+- La primera transcripción con faster-whisper tarda algo más (carga del modelo); la estimación previa del tiempo mejora tras el primer trabajo.
+
 - **Corregido (5 nov 2026, prueba en Windows):** el diálogo «Nuevo trabajo / Opciones» no cabía en pantallas con escalado y los botones quedaban fuera de alcance; la ventana principal exigía 1427×952 px. Ahora todas las ventanas se ajustan a la pantalla disponible, los diálogos tienen desplazamiento con los botones siempre visibles, las filas de botones pasan a varias líneas y el panel del trabajo se desplaza si la ventana es baja.
 - **Corregido:** cambiar de vídeo en el reproductor podía bloquear la aplicación de forma intermitente (pausa del primer fotograma dentro de la señal de estado de Qt).
 - **Corregido:** al reanudar la cola tras cerrar, dos trabajos creados en el mismo segundo podían reanudarse en orden inverso.
@@ -117,3 +145,11 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 5. Corregir una línea traducida, guardar, «Regenerar archivos» y abrir el MP4 con pistas en el reproductor de Windows (seleccionar subtítulos).
 6. Pegar un enlace de YouTube y uno de X.
 7. Cerrar la aplicación durante un trabajo, volver a abrir y reanudar.
+
+### v0.4
+
+8. `Actualizar.bat` → aceptar la descarga del modelo rápido (o hacerlo en Ajustes › Whisper). El diagnóstico debe mostrar «Transcripción rápida (faster-whisper)» en verde.
+9. Transcribir el mismo vídeo de unos minutos que con v0.3 y comparar el tiempo; comprobar que aparece «quedan ~N min».
+10. Con una presentación grabada (diapositivas), marcar **Resumen** e **Informe con capturas**, Word y PDF. Revisar: capturas sin repetidas, minutos correctos, citas literales, sección «Notas de verificación».
+11. En el mismo trabajo, **Opciones…** → quitar el PDF y desmarcar «Mostrar los minutos» → debe terminar en segundos (sin volver a analizar).
+12. Marcar solo **Transcripción completa** (sin subtítulos) → Word con el texto en párrafos.
