@@ -170,3 +170,32 @@ def test_download_verifies_and_pins_revision(monkeypatch):
     with pytest.raises(Exception, match="no coincide"):
         nmt.download_model(m)
     assert not nmt.model_ready(m)
+
+
+def test_alternative_engine(settings, monkeypatch):
+    from mis.ui.compare_dialog import alternative
+
+    monkeypatch.setattr(nmt, "model_ready", lambda m: False)
+    name, why = alternative(settings, "en", "ca", "ollama")
+    assert name is None and "Ajustes › Traducción" in why
+    monkeypatch.setattr(nmt, "model_ready", lambda m: True)
+    assert alternative(settings, "en", "ca", "ollama")[0].startswith("Aina")
+    assert "Ollama" in alternative(settings, "en", "ca", "nmt")[0]
+    assert alternative(settings, "en", "fr", "ollama")[0] is None
+
+
+def test_compare_dialog_lets_you_pick(qtbot, settings, fake_aina):
+    from PySide6.QtCore import Qt
+
+    from mis.ui.compare_dialog import CompareDialog
+
+    m = nmt.find("en", "ca")
+    segs = SEGS[:2]
+    dlg = CompareDialog(settings, "en", "ca", m.label, lambda: nmt.NMTTranslator(settings, m), [4, 7], segs,
+                        ["Quin és el quart manament?", "Gemma"], 0.0)
+    qtbot.addWidget(dlg)
+    qtbot.waitUntil(lambda: dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled(), timeout=5000)
+    assert dlg.table.item(0, 3).text() == "WHAT IS THE FOURTH COMMANDMENT?"
+    dlg.table.item(1, 3).setCheckState(Qt.CheckState.Checked)
+    dlg._accept()
+    assert dlg.chosen == {7: "KEEP THE SABBATH PART OF KEEPING THE"}
