@@ -18,6 +18,7 @@ dependencies = [
     "python-docx>=1.1",
     "sherpa-onnx>=1.12",
     "keyring>=24",
+    "sentencepiece>=0.2",
 ]
 
 [project.optional-dependencies]

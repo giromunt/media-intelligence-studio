@@ -1,4 +1,4 @@
-# Estado de implementación — v0.5
+# Estado de implementación — v0.6
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
@@ -63,6 +63,29 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Reproductor integrado, editor sincronizado, estilos avanzados | pendiente (0.2) |
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | **v0.4** (ver abajo) |
+
+## Novedades v0.6
+
+Petición del usuario (9 nov 2026): las traducciones al catalán eran mejorables; los vídeos suelen estar en inglés.
+
+| Función | Estado |
+|---|---|
+| Traductor Aina inglés→catalán (y castellano, francés, alemán, italiano, portugués → catalán) con CTranslate2 | probado con modelo **real** en Windows (CI, ver muestra) y con simulado en el flujo completo |
+| Agrupar subtítulos en frases y repartir la traducción | probado |
+| Glosario con Aina (sustitución previa + comprobación y marca) | probado (lógica) · validar con términos reales |
+| Motor por idioma en Ajustes › Traducción; descarga con consentimiento, revisión fijada y SHA-256 | probado (descarga real en CI: 10 s; simulada en pruebas) |
+| «Otra traducción…» en el Editor: comparar con el otro motor y elegir | probado (diálogo y lógica) · validar en uso |
+| Diagnóstico y `mis.cli nmt-download` | probado |
+
+**Muestra real (CI en Windows, 12 subtítulos, 3,2 s incluida la carga del modelo):**
+
+| Inglés | Catalán (Aina) |
+|---|---|
+| In case anyone is wondering what kind of senator James Talarico will be, | Per si algú es pregunta quina mena de senador serà James Talarico, |
+| What is the fourth commandment? | Quin és el quart manament? |
+| And we're scheduled to give this bill a final vote on what day of the week? | I està previst que votem aquest projecte de llei quin dia de la setmana? |
+| I'm not gonna lie, the numbers this quarter were way better than we expected, | No mentiré, les xifres d'aquest trimestre van ser molt millors del que esperàvem, |
+| You can't just walk in here and threaten him like that. | No pots entrar aquí i amenaçar-lo així. |
 
 ## Novedades v0.5
 

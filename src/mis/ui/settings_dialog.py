@@ -27,10 +27,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mis.core import languages
 from mis.core.config import Settings
 from mis.core.netpolicy import is_local_url
 from mis.engines import tools
-from mis.ui.layout import cap_to_screen, fit_to_screen, scrollable
+from mis.ui.layout import flow_row, cap_to_screen, fit_to_screen, scrollable
 from mis.engines.downloader import QUALITY_LABELS
 from mis.engines.transcriber import MODEL_HINTS, WHISPER_MODELS
 
@@ -293,6 +294,35 @@ class SettingsDialog(QDialog):
         # Traducción
         tr = QWidget()
         trf = QFormLayout(tr)
+        from mis.engines import nmt
+
+        trf.addRow("", _hint("Para el catalán hay traductores especializados del Projecte Aina: más fieles, con "
+                             "mejor catalán y más rápidos que Gemma. Funcionan en este equipo. Para el resto de "
+                             "idiomas se usa el modelo de Ollama."))
+        self.ca_engine = QComboBox()
+        self.ca_engine.addItem("Automático (Aina si está descargado)", "auto")
+        self.ca_engine.addItem("Siempre Aina", "nmt")
+        self.ca_engine.addItem("Siempre el modelo de Ollama", "ollama")
+        self.ca_engine.setCurrentIndex(max(0, self.ca_engine.findData((s.translation_engines or {}).get("ca", "auto"))))
+        trf.addRow("Traducir al catalán con", self.ca_engine)
+        self._nmt_tasks: dict = {}
+        self._nmt_rows: dict = {}
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 6)
+        bl.setSpacing(4)
+        for (src_l, tgt_l), m in nmt.CATALOG.items():
+            if tgt_l != "ca":
+                continue
+            lab = QLabel()
+            lab.setWordWrap(True)
+            btn = QPushButton()
+            btn.setProperty("kind", "flat")
+            btn.clicked.connect(lambda _c=False, m=m: self._download_nmt(m))
+            self._nmt_rows[m.pair] = (m, lab, btn)
+            bl.addWidget(flow_row(lab, btn, hspacing=8))
+        trf.addRow("Traductores Aina", box)
+        self._refresh_nmt()
         self.ollama_url = QLineEdit(s.ollama_url)
         trf.addRow("Dirección de Ollama", self.ollama_url)
         self.ollama_model = QLineEdit(s.ollama_model)
@@ -499,6 +529,48 @@ class SettingsDialog(QDialog):
         root.addLayout(btns)
         self._finish_layout()
 
+    # --- traductores especializados -------------------------------------------
+    def _refresh_nmt(self) -> None:
+        from mis.engines import nmt
+
+        for pair, (m, lab, btn) in self._nmt_rows.items():
+            if pair in self._nmt_tasks:
+                continue
+            ready = nmt.model_ready(m)
+            src = languages.name(m.src)
+            lab.setText(f"{'✓ ' if ready else ''}{src} → catalán" + ("" if ready else f" · unos {m.approx_mb / 1000:.1f} GB".replace(".", ",")))
+            btn.setText("Descargar")
+            btn.setVisible(not ready)
+
+    def _download_nmt(self, m) -> None:
+        from mis.engines import nmt
+
+        task = self._nmt_tasks.get(m.pair)
+        if task is not None:
+            task.token.cancel()
+            return
+        if QMessageBox.question(
+            self, "Descargar traductor",
+            f"Se descargará el traductor {m.label} del Projecte Aina (unos {m.approx_mb / 1000:.1f} GB) desde "
+            f"{nmt.SOURCE_HOST}. Licencia Apache 2.0.\n\nSolo se descarga el modelo: tus textos se traducen en "
+            "este equipo y no salen de él.\n\n¿Descargar ahora?".replace("1.9", "1,9"),
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        _m, lab, btn = self._nmt_rows[m.pair]
+        task = _Task(lambda tok, prog: nmt.download_model(m, tok, prog), self)
+        task.step.connect(lab.setText)
+
+        def done(ok, msg, pair=m.pair):
+            self._nmt_tasks.pop(pair, None)
+            self._refresh_nmt()
+            if not ok and msg:
+                QMessageBox.warning(self, "Traductor", msg)
+
+        task.done.connect(done)
+        self._nmt_tasks[m.pair] = task
+        btn.setText("Cancelar")
+        task.start()
+
     # --- actualizaciones ------------------------------------------------------
     def _token(self):
         from mis.core import updates
@@ -697,7 +769,7 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Descarga del modelo", message)
 
     def reject(self) -> None:
-        for t in (self._fw_thread, self._spk_task, self._upd_task, self._ytdlp_task):
+        for t in (self._fw_thread, self._spk_task, self._upd_task, self._ytdlp_task, *self._nmt_tasks.values()):
             if t is not None:
                 t.token.cancel()
                 t.wait(10000)
@@ -757,6 +829,7 @@ class SettingsDialog(QDialog):
         s.translation_batch_size = self.batch.value()
         s.translation_context_lines = self.context.value()
         s.translation_temperature = self.temp.value()
+        s.translation_engines = {**(s.translation_engines or {}), "ca": self.ca_engine.currentData()}
         s.glossary = self.glossary.toPlainText()
         s.max_line_chars = self.max_chars.value()
         s.max_lines = self.max_lines.value()

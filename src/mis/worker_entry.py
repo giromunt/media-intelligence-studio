@@ -40,7 +40,7 @@ def selftest() -> int:
     import importlib
     import os
 
-    mods = ["faster_whisper", "ctranslate2", "sherpa_onnx", "numpy", "docx", "yt_dlp", "spylls.hunspell",
+    mods = ["faster_whisper", "ctranslate2", "sentencepiece", "sherpa_onnx", "numpy", "docx", "yt_dlp", "spylls.hunspell",
             "PySide6.QtWidgets", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "mis.ui.main_window"]
     failed = []
     for m in mods:

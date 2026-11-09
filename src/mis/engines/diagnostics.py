@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mis import __version__
+from mis.core import languages
 from mis.core.config import Settings
 from mis.core.errors import MISError
 from mis.core.netpolicy import is_local_url
@@ -173,6 +174,23 @@ def check_ollama(settings: Settings) -> list[Check]:
     return checks
 
 
+def check_catalan_translator(settings: Settings) -> Check:
+    from mis.engines import nmt
+
+    name = "Traductor al catalán (Aina)"
+    ready = [m for m in nmt.CATALOG.values() if m.tgt == "ca" and nmt.model_ready(m)]
+    pref = (settings.translation_engines or {}).get("ca", "auto")
+    if pref == "ollama":
+        return Check("nmt_ca", name, OK, message="Desactivado: el catalán se traduce con el modelo de Ollama.")
+    if not nmt.package_available():
+        return Check("nmt_ca", name, WARN, message="No instalado.", hint=tools.repair_hint())
+    if ready:
+        return Check("nmt_ca", name, OK, message="Descargado: " + ", ".join(
+            f"{languages.name(m.src)}→catalán" for m in ready) + ".")
+    return Check("nmt_ca", name, WARN, message="Sin descargar: el catalán se traduce con Gemma (menos fiel).",
+                 hint="Descarga «Inglés → catalán» en Ajustes › Traducción (unos 1,9 GB).")
+
+
 def check_speakers() -> Check:
     from mis.engines import speakers, tools
 
@@ -252,6 +270,7 @@ def run_all(settings: Settings) -> list[Check]:
     checks += check_whisper(settings)
     checks.append(check_fast_whisper(settings))
     checks.append(check_speakers())
+    checks.append(check_catalan_translator(settings))
     checks += check_ollama(settings)
     checks.append(check_dictionaries(settings))
     checks.append(privacy_check(settings))

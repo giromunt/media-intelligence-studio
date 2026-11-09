@@ -14,6 +14,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
+    QDialog,
     QAbstractItemView,
     QCheckBox,
     QComboBox,
@@ -237,7 +238,12 @@ class SegmentEditor(QWidget):
         self.undo_btn.setEnabled(False)
         self.redo_btn.setEnabled(False)
         cmp_label = QLabel("Comparar con")
-        lay.addWidget(flow_row(cmp_label, self.lang, self.search, self.only_flagged, self.replace_toggle,
+        self.alt_btn = QPushButton("Otra traducción…")
+        self.alt_btn.setToolTip("Traduce las frases seleccionadas con el otro motor (Aina o el modelo de Ollama) "
+                                "y elige cuál prefieres")
+        self.alt_btn.clicked.connect(self._compare_engines)
+        self.alt_btn.setVisible(False)
+        lay.addWidget(flow_row(cmp_label, self.lang, self.alt_btn, self.search, self.only_flagged, self.replace_toggle,
                                self.undo_btn, self.redo_btn, hspacing=8))
 
         self.replace_bar = QFrame()
@@ -470,6 +476,7 @@ class SegmentEditor(QWidget):
         job = self.job
         code = self.lang.currentData()
         self.trans = docs.load_translation(job, code) if (job and code) else None
+        self.alt_btn.setVisible(self.trans is not None)
         self._fill()
 
     def _fill(self) -> None:
@@ -807,6 +814,41 @@ class SegmentEditor(QWidget):
             if flagged:
                 parts.append(f"{flagged} traducciones para revisar")
         self.info.setText(" · ".join(parts) + ". Clic para ir al momento; doble clic para corregir.")
+
+    def _compare_engines(self) -> None:
+        from mis.core.config import Settings
+        from mis.ui.compare_dialog import MAX_ROWS, CompareDialog, alternative
+
+        if self.job is None or self.orig is None or self.trans is None:
+            return
+        settings = getattr(self, "settings", None) or Settings()
+        lang = self.lang.currentData()
+        src = self.job.original_language()
+        name, factory = alternative(settings, src, lang, self.trans.meta.get("engine"))
+        if name is None:
+            QMessageBox.information(self, "Otra traducción", factory)
+            return
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()}) or \
+            sorted({i.row() for i in self.table.selectionModel().selectedIndexes()})
+        if not rows:
+            QMessageBox.information(self, "Otra traducción",
+                                    "Selecciona las frases que quieres comparar (Mayús o Ctrl + clic para varias).")
+            return
+        if len(rows) > MAX_ROWS:
+            rows = rows[:MAX_ROWS]
+        originals = [Segment(self.orig.segments[r].start, self.orig.segments[r].end,
+                             self.model.item(r, COL_ORIG).text()) for r in rows]
+        current = [self.model.item(r, COL_TR).text() for r in rows]
+        from mis.engines.translator import parse_glossary
+        from mis.jobs.pipeline import merge_glossaries
+
+        glossary = merge_glossaries(parse_glossary(settings.glossary), parse_glossary(self.job.options.glossary))
+        dlg = CompareDialog(settings, src, lang, name, factory, rows, originals, current,
+                            self.job.doc_time_offset(), glossary, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.chosen:
+            for r, text in dlg.chosen.items():
+                self.model.item(r, COL_TR).setText(text)  # cuenta como edición (se puede deshacer)
+            self.info.setText(f"{len(dlg.chosen)} frases cambiadas por la otra traducción. Guarda para conservarlas.")
 
     def _update_buttons(self) -> None:
         dirty = self.has_unsaved()
