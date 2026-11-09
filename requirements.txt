@@ -15,3 +15,5 @@ python-docx>=1.1
 sherpa-onnx>=1.12
 # v0.5: token de GitHub en el Administrador de credenciales (solo si el repositorio es privado).
 keyring>=24
+# v0.6: traductores especializados (Aina) con CTranslate2; los modelos se descargan solo si lo pides.
+sentencepiece>=0.2

@@ -154,6 +154,28 @@ def cmd_fw_download(args) -> int:
     return 0
 
 
+def cmd_nmt_download(args) -> int:
+    from mis.engines import nmt
+
+    src, _, tgt = args.pair.partition("-")
+    m = nmt.find(src, tgt)
+    if m is None:
+        _safe_print("  Pares disponibles: " + ", ".join(x.pair for x in nmt.CATALOG.values()))
+        return 2
+    if nmt.model_ready(m):
+        _safe_print(f"  {m.label} ya está descargado en {nmt.model_dir(m)}")
+        return 0
+    _safe_print(f"  Descargando {m.label} desde {nmt.SOURCE_HOST} (unos {m.approx_mb} MB). "
+                "Solo se descarga el modelo; no se envía ningún dato tuyo.")
+    try:
+        dest = nmt.download_model(m)
+    except MISError as exc:
+        _safe_print(f"ERROR: {exc.message} {exc.hint}")
+        return 1
+    _safe_print(f"  Listo: {dest}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     setup_logging()
     p = argparse.ArgumentParser(prog="mis")
@@ -183,9 +205,11 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--captures", action="store_true", help="guardar las capturas como imágenes")
     fw = sub.add_parser("fw-download", help="descargar un modelo rápido de faster-whisper (huggingface.co)")
     fw.add_argument("--model", default=None)
+    nd = sub.add_parser("nmt-download", help="descargar un traductor especializado (Aina) desde huggingface.co")
+    nd.add_argument("pair", nargs="?", default="en-ca", help="par de idiomas, p. ej. en-ca")
     args = p.parse_args(argv)
     return {"diagnose": cmd_diagnose, "process": cmd_process, "dictionaries": cmd_dictionaries,
-            "fw-download": cmd_fw_download}[args.cmd](args)
+            "fw-download": cmd_fw_download, "nmt-download": cmd_nmt_download}[args.cmd](args)
 
 
 if __name__ == "__main__":

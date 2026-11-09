@@ -612,11 +612,19 @@ class Pipeline(AnalysisStagesMixin):
         prev_keys: dict = dict(rec.info.get("keys", {}))
         # La huella depende solo del texto: corregir tiempos no obliga a retraducir.
         src_texts = [sg.text for sg in src_doc.segments]
-        keys = {
-            lang: fingerprint("translate", src_texts, lang, s.ollama_model, glossary, s.translation_batch_size,
-                              s.spellcheck_translations)
-            for lang in targets
-        }
+        from mis.engines import nmt
+
+        src_lang = job.original_language()
+        engines = {lang: nmt.choose(s, src_lang, lang) for lang in targets}
+        keys = {}
+        for lang in targets:
+            eng, model = engines[lang]
+            if eng == nmt.ENGINE_NMT:
+                keys[lang] = fingerprint("translate-nmt", src_texts, lang, model.repo, nmt.info(model).get("revision"),
+                                         glossary, s.spellcheck_translations)
+            else:  # (misma huella que en versiones anteriores)
+                keys[lang] = fingerprint("translate", src_texts, lang, s.ollama_model, glossary,
+                                         s.translation_batch_size, s.spellcheck_translations)
         todo = [lang for lang in targets if Stage.TRANSLATE.value in self.forced
                 or prev_keys.get(lang) != keys[lang] or not docs.translation_path(job, lang).exists()]
         overall = fingerprint(keys)
@@ -625,11 +633,26 @@ class Pipeline(AnalysisStagesMixin):
             self._set_stage(Stage.TRANSLATE, StageState.DONE, "Reutilizado (" + ", ".join(languages.name(t) for t in targets) + ")", overall)
             return
         self._set_stage(Stage.TRANSLATE, StageState.RUNNING, "Traduciendo", overall)
-        translator = self.engines.translator()
-        translator.check_ready(s.ollama_model)
+        llm_translator = None
+        used: dict[str, str] = {}
         for n, lang in enumerate(todo, 1):
             self.cancel.raise_if_cancelled()
-            self.log(f"Traduciendo a {languages.name(lang)} con {s.ollama_model} (local) — {len(src_doc.segments)} segmentos.")
+            eng, model = engines[lang]
+            if eng == nmt.ENGINE_NMT:
+                translator = nmt.NMTTranslator(s, model)
+                translator.check_ready()
+                label = model.label
+            else:
+                if llm_translator is None:
+                    llm_translator = self.engines.translator()
+                    llm_translator.check_ready(s.ollama_model)
+                translator = llm_translator
+                label = s.ollama_model
+                if nmt.find(src_lang, lang) is not None and (s.translation_engines or {}).get(lang, "auto") == "auto":
+                    self.log(f"Consejo: para {languages.name(lang)} hay un traductor especializado más fiel y rápido "
+                             "(Ajustes › Traducción › descargar).")
+            used[lang] = label
+            self.log(f"Traduciendo a {languages.name(lang)} con {label} (local) — {len(src_doc.segments)} segmentos.")
             cfg = TranslationConfig(
                 model=s.ollama_model,
                 source_lang=job.original_language(),
@@ -656,7 +679,9 @@ class Pipeline(AnalysisStagesMixin):
             prev_keys[lang] = keys[lang]
             rec.info["keys"] = prev_keys
             job.save()
-        job.engines["translation"] = {"engine": "ollama", "model": s.ollama_model, "url": s.ollama_url}
+        job.engines["translation"] = {"engine": "ollama", "model": s.ollama_model, "url": s.ollama_url,
+                                      "by_language": {**job.engines.get("translation", {}).get("by_language", {}),
+                                                      **used}}
         self._set_stage(Stage.TRANSLATE, StageState.DONE, ", ".join(languages.name(t) for t in targets), overall)
 
     # ------------------------------------------------------------------

@@ -31,7 +31,7 @@ datas += collect_data_files("faster_whisper")  # modelo VAD (silero) en assets
 datas += collect_data_files("yt_dlp")
 
 binaries = []
-for pkg in ("ctranslate2", "sherpa_onnx", "onnxruntime", "av"):
+for pkg in ("ctranslate2", "sherpa_onnx", "onnxruntime", "av", "sentencepiece"):
     try:
         binaries += collect_dynamic_libs(pkg)
     except Exception:
@@ -60,7 +60,7 @@ hidden = (
     + collect_submodules("faster_whisper")
     + collect_submodules("sherpa_onnx")
     + collect_submodules("keyring")
-    + ["ctranslate2", "av", "tokenizers", "huggingface_hub", "onnxruntime", "numpy", "docx",
+    + ["ctranslate2", "sentencepiece", "mis.engines.nmt", "av", "tokenizers", "huggingface_hub", "onnxruntime", "numpy", "docx",
        "spylls.hunspell", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "mis.app", "mis.cli",
        "mis.worker_entry"]
 )
