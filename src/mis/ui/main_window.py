@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QDialog,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -344,7 +345,33 @@ class MainWindow(QMainWindow):
         if files:
             self.new_job(files)
 
+    def new_book_job(self, books: list[str]) -> None:
+        """Traducir libros EPUB: diálogo propio (idioma y glosario) y un trabajo por libro."""
+        from mis.ui.book_dialog import BookDialog
+
+        dlg = BookDialog(self.settings, books, self)
+        if dlg.exec() != BookDialog.DialogCode.Accepted or not dlg.result_options:
+            return
+        last = None
+        for src in dlg.valid_books():
+            try:
+                job = self.store.create(SourceKind.BOOK, src, dlg.result_options, Path(src).stem)
+            except OSError as exc:
+                QMessageBox.critical(self, "No se puede crear el trabajo",
+                                     f"No se puede escribir en la carpeta de trabajo.\n{exc}\n\nElige otra en Ajustes.")
+                return
+            last = job.id
+            self.queue.enqueue(job.id)
+        self.reload_jobs(select=last)
+
     def new_job(self, sources: list[str] | None = None) -> None:
+        books = [s for s in (sources or []) if not s.lower().startswith("http")
+                 and classify_path(Path(s)) == SourceKind.BOOK]
+        if books:
+            self.new_book_job(books)
+            sources = [s for s in sources if s not in books]
+            if not sources:
+                return
         dlg = NewJobDialog(self.settings, sources, self)
         if dlg.exec() != NewJobDialog.DialogCode.Accepted or not dlg.result_options:
             return
@@ -376,8 +403,13 @@ class MainWindow(QMainWindow):
         job = self.jobs.get(job_id)
         if not job or self.queue.is_active(job_id):
             return
-        dlg = NewJobDialog(self.settings, parent=self, edit_job=job)
-        if dlg.exec() != NewJobDialog.DialogCode.Accepted or not dlg.result_options:
+        if job.is_book:
+            from mis.ui.book_dialog import BookDialog
+
+            dlg = BookDialog(self.settings, parent=self, edit_job=job)
+        else:
+            dlg = NewJobDialog(self.settings, parent=self, edit_job=job)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.result_options:
             return
         job = self.store.load(job_id)
         job.options = dlg.result_options
@@ -588,7 +620,7 @@ class MainWindow(QMainWindow):
         if sources:
             self.new_job(sources)
         else:
-            self.status_label.setText("No se reconoce lo que has soltado: usa vídeos, audios, VTT/SRT o enlaces.")
+            self.status_label.setText("No se reconoce lo que has soltado: usa vídeos, audios, VTT/SRT, libros EPUB o enlaces.")
 
     # ------------------------------------------------------------------
     def _save_settings(self) -> None:

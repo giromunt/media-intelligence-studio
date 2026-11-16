@@ -1,0 +1,339 @@
+"""Traducción de libros (EPUB) en local, párrafo a párrafo y reanudable.
+
+Motores, los mismos que para subtítulos:
+
+- **Aina** (traductor especializado) cuando existe para ese par de idiomas y
+  está descargado: rápido (minutos por libro). Traduce frase a frase; el
+  formato en línea se recoloca buscando la traducción del tramo.
+- **Modelo de Ollama** (p. ej. ``gemma3:4b``) para el resto: se le pasan
+  párrafos enteros con el anterior como contexto, el glosario y las marcas de
+  formato ``⟦n⟧`` para que las conserve. Lento en CPU (horas por libro).
+
+Cada párrafo traducido se guarda al momento en ``progress.<idioma>.jsonl``:
+si se cancela o se apaga el equipo, al reanudar se continúa donde se quedó.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Callable
+
+from mis.core import languages
+from mis.core.cancel import CancelToken
+from mis.core.config import Settings
+from mis.core.errors import CancelledError, MISError, TranslationError
+from mis.engines import epub, nmt
+
+ProgressCb = Callable[[float | None, str], None]
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"translations": {"type": "array", "items": {
+        "type": "object", "properties": {"id": {"type": "integer"}, "text": {"type": "string"}},
+        "required": ["id", "text"]}}},
+    "required": ["translations"],
+}
+
+_SENT = re.compile(r"([.!?…][\"'”’)\]]*)\s+(?=[\"'“‘(\[¿¡]*[A-ZÀ-ÖØ-Þ0-9])")
+_ABBR = re.compile(r"(?:^|\s)(?:Mr|Mrs|Ms|Dr|Prof|St|Sr|Sra|Jr|Mt|vs|etc|No|Vol|pp?|[A-Z])\.$")
+
+
+def split_sentences(text: str, max_chars: int = 450) -> list[str]:
+    """Frases de un párrafo (los traductores especializados trabajan frase a frase)."""
+    raw = [p.strip() for p in _SENT.sub("\\1\n", text).split("\n") if p.strip()]
+    parts: list[str] = []
+    for p in raw:  # «Mr. Smith», «J. R. R. Tolkien»: no son fin de frase
+        if parts and _ABBR.search(parts[-1]):
+            parts[-1] += " " + p
+        else:
+            parts.append(p)
+    out: list[str] = []
+    for p in parts:
+        while len(p) > max_chars:  # frase larguísima: cortar en una pausa
+            cut = max(p.rfind(", ", 0, max_chars), p.rfind("; ", 0, max_chars), p.rfind(" ", 0, max_chars))
+            if cut <= 0:
+                break
+            out.append(p[:cut + 1].strip())
+            p = p[cut + 1:].strip()
+        out.append(p)
+    return out or [text]
+
+
+class _Core:
+    """Unidad sin las marcas que la envuelven entera (se reponen al guardar)."""
+
+    def __init__(self, unit: epub.Unit) -> None:
+        self.unit = unit
+        self.id = unit.id
+        self.pre, self.text, self.post = epub.peel(unit.text)
+        self.plain = unit.plain
+        self.has_markup = bool(epub.MARK.search(self.text))
+
+    def wrap(self, translated: str) -> str:
+        return f"{self.pre}{translated}{self.post}"
+
+
+def unit_key(unit) -> str:
+    """Clave por contenido: el mismo texto (p. ej. un título y su entrada en el índice) se traduce una vez."""
+    core = unit if isinstance(unit, _Core) else _Core(unit)
+    return hashlib.sha1(core.text.encode("utf-8")).hexdigest()[:16]
+
+
+class Progress:
+    """Traducciones ya hechas (por contenido del párrafo), en un JSONL que solo crece."""
+
+    def __init__(self, path: Path, signature: str) -> None:
+        self.path = path
+        self.signature = signature
+        self.done: dict[str, dict] = {}
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue  # última línea a medias tras un corte
+                if rec.get("sig") == signature and "k" in rec:
+                    self.done[rec["k"]] = rec
+
+    def get(self, unit) -> dict | None:
+        return self.done.get(unit_key(unit))
+
+    def add(self, unit, text: str, flags: list[str]) -> None:
+        rec = {"sig": self.signature, "k": unit_key(unit), "t": text, "f": flags}
+        self.done[rec["k"]] = rec
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def system_prompt(src: str | None, tgt: str, title: str, glossary: list[tuple[str, str]], markers: bool) -> str:
+    lines = [
+        f"You are a professional literary translator. Translate the paragraphs of the book \"{title}\" "
+        f"from {languages.english_name(src) if src else 'the source language'} into {languages.english_name(tgt)}.",
+        "Rules:",
+        "- Translate faithfully and naturally, as a published translation would read. Keep the author's tone, "
+        "register and paragraph structure. Do not summarise, omit or add anything.",
+        "- Use the typographic conventions of the target language (quotation marks, dialogue dashes).",
+        "- Keep proper names unless they have an established translation. Keep numbers exactly.",
+        "- 'context' is the previous paragraph, for reference only: do not translate it.",
+        "- Return JSON: {\"translations\": [{\"id\": <same id>, \"text\": <translation>}]} with one entry per item, "
+        "in the same order.",
+    ]
+    if markers:
+        lines.append("- Some texts contain formatting marks like ⟦1⟧…⟦/1⟧ or ⟦2/⟧. Copy every mark exactly, "
+                     "wrapping the words that correspond to the original ones. Never translate, drop or add marks.")
+    if glossary:
+        lines.append("Mandatory glossary (source => target):")
+        lines += [f"- {a} => {b}" for a, b in glossary]
+    return "\n".join(lines)
+
+
+class BookTranslator:
+    def __init__(self, settings: Settings, src: str | None, tgt: str, title: str = "",
+                 glossary: list[tuple[str, str]] | None = None, client=None) -> None:
+        self.settings = settings
+        self.src, self.tgt, self.title = src, tgt, title
+        self.glossary = list(glossary or [])
+        self.engine, self.model = nmt.choose(settings, src, tgt)
+        self._client = client
+        self.stats = {"units": 0, "reused": 0, "markup_projected": 0, "failed": 0}
+
+    @property
+    def label(self) -> str:
+        return self.model.label if self.engine == nmt.ENGINE_NMT else f"{self.settings.ollama_model} (Ollama)"
+
+    @property
+    def signature(self) -> str:
+        if self.engine == nmt.ENGINE_NMT:
+            ident = [self.model.repo, nmt.info(self.model).get("revision")]
+        else:
+            ident = [self.settings.ollama_model, self.settings.translation_temperature]
+        return hashlib.sha1(json.dumps([self.engine, ident, self.src, self.tgt, self.glossary],
+                                       ensure_ascii=False).encode()).hexdigest()[:12]
+
+    def check_ready(self) -> None:
+        if self.engine == nmt.ENGINE_NMT:
+            nmt.NMTTranslator(self.settings, self.model).check_ready()
+        else:
+            from mis.engines.translator import Translator
+
+            Translator(self.settings).check_ready(self.settings.ollama_model)
+
+    @property
+    def client(self):
+        if self._client is None:
+            from mis.engines.translator import OllamaClient
+
+            self._client = OllamaClient(self.settings.ollama_url, timeout=max(600, self.settings.translation_timeout_s))
+        return self._client
+
+    # ------------------------------------------------------------------
+    def translate(self, units: list[epub.Unit], progress_file: Path, cancel: CancelToken | None = None,
+                  progress: ProgressCb | None = None, log: Callable[[str], None] | None = None) -> dict[str, str]:
+        store = Progress(progress_file, self.signature)
+        self.stats = {"units": len(units), "reused": 0, "markup_projected": 0, "failed": 0}
+        cores = [_Core(u) for u in units]
+        pending, seen = [], set()
+        for u in cores:
+            k = unit_key(u)
+            if store.get(u) is not None:
+                self.stats["reused"] += 1
+            elif k not in seen:  # párrafos repetidos (p. ej. títulos en el índice) se traducen una vez
+                seen.add(k)
+                pending.append(u)
+        if log and self.stats["reused"]:
+            log(f"Se reutilizan {self.stats['reused']} párrafos ya traducidos.")
+        total_chars = sum(len(u.plain) for u in pending) or 1
+        done_chars = 0
+
+        def tick(n_chars: int) -> None:
+            nonlocal done_chars
+            done_chars += n_chars
+            if progress:
+                progress(min(1.0, done_chars / total_chars),
+                         f"Traduciendo el libro · {done_chars * 100 // total_chars} %")
+
+        if self.engine == nmt.ENGINE_NMT:
+            self._run_nmt(pending, store, cancel, tick)
+        else:
+            self._run_llm(units, pending, store, cancel, tick, log)
+        out = {}
+        for u in cores:
+            rec = store.get(u)
+            if rec is not None:
+                out[u.id] = u.wrap(rec["t"])
+        return out
+
+    # --- traductor especializado ------------------------------------------
+    def _run_nmt(self, pending, store, cancel, tick) -> None:
+        tr = nmt.NMTTranslator(self.settings, self.model)
+        for start in range(0, len(pending), 24):
+            if cancel is not None and cancel.cancelled:
+                raise CancelledError()
+            chunk = pending[start:start + 24]
+            sents, owners = [], []
+            span_src: list[str] = []
+            for i, u in enumerate(chunk):
+                text = u.plain
+                for a, b in self.glossary:
+                    text = nmt._term_re(a).sub(b, text)
+                for s in split_sentences(text):
+                    sents.append(s)
+                    owners.append(i)
+                if u.has_markup:
+                    span_src += [s for s in epub.top_level_spans(u.text) if s not in span_src]
+            got = tr.translate_texts(sents + span_src, cancel)
+            spans = dict(zip(span_src, got[len(sents):]))
+            texts = [""] * len(chunk)
+            for i, t in zip(owners, got[:len(sents)]):
+                texts[i] = (texts[i] + " " + t).strip()
+            for u, t in zip(chunk, texts):
+                flags = []
+                if u.has_markup:
+                    t = epub.project_markers(u.text, t, spans)
+                    self.stats["markup_projected"] += 1
+                if not t.strip():
+                    t, flags = u.text, ["sin traducir"]
+                    self.stats["failed"] += 1
+                store.add(u, t, flags)
+                tick(len(u.plain))
+
+    # --- modelo de lenguaje -----------------------------------------------
+    def _batches(self, pending: list, max_chars: int = 1600, max_items: int = 8):
+        cur, size = [], 0
+        for u in pending:
+            if cur and (size + len(u.text) > max_chars or len(cur) >= max_items):
+                yield cur
+                cur, size = [], 0
+            cur.append(u)
+            size += len(u.text)
+        if cur:
+            yield cur
+
+    def _ask(self, items: list, context: str) -> dict[int, str]:
+        markers = any(u.has_markup for u in items)
+        user = {"context": context[-600:], "items": [{"id": i, "text": u.text} for i, u in enumerate(items)]}
+        data = self.client.chat_json(self.settings.ollama_model,
+                                     system_prompt(self.src, self.tgt, self.title, self.glossary, markers),
+                                     json.dumps(user, ensure_ascii=False), SCHEMA,
+                                     self.settings.translation_temperature,
+                                     num_ctx=8192)
+        out = {}
+        for it in data.get("translations", []) if isinstance(data, dict) else []:
+            try:
+                out[int(it["id"])] = str(it["text"]).strip()
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    def _run_llm(self, units, pending, store, cancel, tick, log) -> None:
+        index = {u.id: i for i, u in enumerate(units)}
+        for batch in self._batches(pending):
+            if cancel is not None and cancel.cancelled:
+                raise CancelledError()
+            first = index.get(batch[0].id, 0)
+            context = units[first - 1].plain if first > 0 else ""
+            try:
+                got = self._ask(batch, context)
+            except TranslationError:
+                got = {}
+            for i, u in enumerate(batch):
+                t = got.get(i, "")
+                if not self._acceptable(u, t):  # reintento individual
+                    if cancel is not None and cancel.cancelled:
+                        raise CancelledError()
+                    try:
+                        t = self._ask([u], context).get(0, "")
+                    except TranslationError:
+                        t = ""
+                flags: list[str] = []
+                if not t.strip() or self._runaway(u, t):
+                    t, flags = u.text, ["sin traducir"]
+                    self.stats["failed"] += 1
+                    if log:
+                        log(f"Aviso: no se ha podido traducir un párrafo («{u.plain[:60]}…»); se deja en el original.")
+                elif u.has_markup and not epub.valid_markers(u.text, t):
+                    t = epub.project_markers(u.text, epub.strip_markers(t))
+                    self.stats["markup_projected"] += 1
+                elif not u.has_markup:
+                    t = epub.strip_markers(t)
+                store.add(u, t, flags)
+                tick(len(u.plain))
+
+    @staticmethod
+    def _runaway(u, t: str) -> bool:
+        """Respuesta desproporcionada (el modelo ha divagado o ha repetido)."""
+        a, b = len(u.plain), len(epub.strip_markers(t))
+        return b > max(60, a * 3) or (a > 80 and b < a * 0.25)
+
+    def _acceptable(self, u, t: str) -> bool:
+        return bool(t.strip()) and not self._runaway(u, t)
+
+
+def translate_book(settings: Settings, source: Path, dest: Path, tgt: str, work_dir: Path,
+                   src: str | None = None, glossary: list[tuple[str, str]] | None = None,
+                   cancel: CancelToken | None = None, progress: ProgressCb | None = None,
+                   log: Callable[[str], None] | None = None, client=None) -> dict:
+    """Traduce ``source`` (EPUB) a ``tgt`` y escribe ``dest``. Devuelve estadísticas."""
+    book = epub.Book(source)
+    try:
+        src = src or book.language
+        if src == tgt:
+            raise MISError(f"El libro ya está en {languages.name(tgt)}.",
+                           hint="Elige otro idioma de destino o indica el idioma original en las opciones.")
+        tr = BookTranslator(settings, src, tgt, book.title, glossary, client)
+        tr.check_ready()
+        if log:
+            words = sum(len(u.plain.split()) for u in book.units)
+            log(f"«{book.title}»: {len(book.units)} párrafos y títulos, unas {words:,} palabras. ".replace(",", ".")
+                + f"Traducción de {languages.name(src)} a {languages.name(tgt)} con {tr.label} (local).")
+        translations = tr.translate(book.units, work_dir / f"progress.{tgt}.jsonl", cancel, progress, log)
+        book.apply(translations)
+        book.set_language(tgt)
+        book.save(dest)
+        return {**tr.stats, "engine": tr.label, "source_language": src, "title": book.title}
+    finally:
+        book.close()

@@ -60,7 +60,7 @@ hidden = (
     + collect_submodules("faster_whisper")
     + collect_submodules("sherpa_onnx")
     + collect_submodules("keyring")
-    + ["ctranslate2", "sentencepiece", "mis.engines.nmt", "av", "tokenizers", "huggingface_hub", "onnxruntime", "numpy", "docx",
+    + ["ctranslate2", "sentencepiece", "mis.engines.nmt", "mis.engines.epub", "mis.engines.booktrans", "lxml.etree", "lxml._elementpath", "av", "tokenizers", "huggingface_hub", "onnxruntime", "numpy", "docx",
        "spylls.hunspell", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "mis.app", "mis.cli",
        "mis.worker_entry"]
 )

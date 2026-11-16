@@ -31,7 +31,48 @@ LINES = [
 ]
 
 
+BOOK_URL = "https://github.com/IDPF/epub3-samples/releases/download/20230704/childrens-literature.epub"
+
+
+def book_sample() -> int:
+    """Traduce un libro real de dominio público (≈55.000 palabras) al catalán y mide el tiempo."""
+    import tempfile
+    import zipfile
+    from pathlib import Path
+
+    from lxml import etree
+
+    from mis.core.download import download
+    from mis.engines import booktrans, epub
+
+    tmp = Path(tempfile.mkdtemp())
+    src = download(BOOK_URL, tmp / "childrens-literature.epub")
+    dest = tmp / "childrens-literature.ca.epub"
+    t = time.time()
+    stats = booktrans.translate_book(Settings(), src, dest, "ca", tmp / "work", log=print)
+    secs = time.time() - t
+    words = sum(len(u.plain.split()) for u in epub.Book(src).units)
+    print(f"Libro traducido en {secs / 60:.1f} min ({words} palabras, {words / secs:.0f} palabras/s). {stats}")
+    with zipfile.ZipFile(dest) as z:
+        for n in z.namelist():
+            if n.endswith((".xhtml", ".html", ".ncx", ".opf")):
+                etree.fromstring(z.read(n))  # XML bien formado
+    a, b = epub.Book(src), epub.Book(dest)
+    assert len(a.units) == len(b.units), "el libro traducido debe tener las mismas unidades"
+    shown = 0
+    for ua, ub in zip(a.units, b.units):
+        if ua.kind == "p" and 80 < len(ua.plain) < 260 and shown < 8:
+            print(f"EN  {ua.text}\nCA  {ub.text}\n")
+            shown += 1
+    return 0 if stats["failed"] == 0 else 1
+
+
 def main() -> int:
+    if "--book" in sys.argv:
+        m = nmt.find("en", "ca")
+        if not nmt.model_ready(m):
+            nmt.download_model(m)
+        return book_sample()
     m = nmt.find("en", "ca")
     t = time.time()
     nmt.download_model(m, progress=None)

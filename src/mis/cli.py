@@ -154,6 +154,33 @@ def cmd_fw_download(args) -> int:
     return 0
 
 
+def cmd_book(args) -> int:
+    """Traduce un EPUB desde la línea de órdenes."""
+    from mis.engines import booktrans
+    from mis.engines.translator import parse_glossary
+
+    settings = load_settings()
+    src = Path(args.epub)
+    dest = Path(args.output) if args.output else src.with_name(f"{src.stem}.{args.to}.epub")
+    work = settings.resolved_workspace() / "libros" / src.stem
+    last = [-1]
+
+    def prog(frac, text):
+        pct = int((frac or 0) * 100)
+        if pct != last[0] and pct % 5 == 0:
+            last[0] = pct
+            _safe_print(f"  {pct:3d} %")
+
+    try:
+        stats = booktrans.translate_book(settings, src, dest, args.to, work, args.source,
+                                         parse_glossary(settings.glossary), progress=prog, log=_safe_print)
+    except MISError as exc:
+        _safe_print(f"ERROR: {exc.message} {exc.hint}")
+        return 1
+    _safe_print(f"  Listo: {dest} ({stats['units']} párrafos; {stats['failed']} sin traducir)")
+    return 0
+
+
 def cmd_nmt_download(args) -> int:
     from mis.engines import nmt
 
@@ -207,9 +234,15 @@ def main(argv: list[str] | None = None) -> int:
     fw.add_argument("--model", default=None)
     nd = sub.add_parser("nmt-download", help="descargar un traductor especializado (Aina) desde huggingface.co")
     nd.add_argument("pair", nargs="?", default="en-ca", help="par de idiomas, p. ej. en-ca")
+    bk = sub.add_parser("book", help="traducir un libro EPUB conservando el formato")
+    bk.add_argument("epub")
+    bk.add_argument("--to", required=True, help="idioma de destino (es, ca, en…)")
+    bk.add_argument("--source", default=None, help="idioma original (por defecto, el que indica el libro)")
+    bk.add_argument("--output", default=None)
     args = p.parse_args(argv)
     return {"diagnose": cmd_diagnose, "process": cmd_process, "dictionaries": cmd_dictionaries,
-            "fw-download": cmd_fw_download, "nmt-download": cmd_nmt_download}[args.cmd](args)
+            "fw-download": cmd_fw_download, "nmt-download": cmd_nmt_download,
+            "book": cmd_book}[args.cmd](args)
 
 
 if __name__ == "__main__":

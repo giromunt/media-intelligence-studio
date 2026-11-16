@@ -43,7 +43,7 @@ TARGET_CHOICES = ["es", "ca", "en", "fr", "de", "it", "pt"]
 
 MEDIA_FILTER = (
     "Vídeo y audio (" + " ".join(f"*{e}" for e in sorted(MEDIA_EXTENSIONS)) + ");;"
-    "Subtítulos (*.srt *.vtt);;Todos los archivos (*)"
+    "Subtítulos (*.srt *.vtt);;Libros (*.epub);;Todos los archivos (*)"
 )
 
 MODE_TEXT = {
@@ -59,7 +59,8 @@ def _hfw(w: QWidget) -> None:
 
 
 def pick_media_files(parent) -> list[str]:
-    files, _ = QFileDialog.getOpenFileNames(parent, "Elegir vídeos, audios o subtítulos", "", MEDIA_FILTER)
+    files, _ = QFileDialog.getOpenFileNames(parent, "Elegir vídeos, audios, subtítulos o libros EPUB", "",
+                                            MEDIA_FILTER)
     return files
 
 
@@ -484,6 +485,10 @@ class NewJobDialog(QDialog):
             kind = classify_path(p)
             if kind is None:
                 QMessageBox.warning(self, "Formato no admitido", f"No se reconoce el tipo de archivo:\n{p.name}")
+                return
+            if kind == SourceKind.BOOK:
+                QMessageBox.information(self, "Libro EPUB", "Los libros se traducen aparte: cierra esta ventana y "
+                                        "usa «Importar archivos…» o arrastra el EPUB a la ventana principal.")
                 return
             prefix = "Subtítulos" if kind == SourceKind.SUBTITLES else "Archivo"
             item = QListWidgetItem(f"{prefix} · {p.name}")

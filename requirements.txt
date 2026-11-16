@@ -17,3 +17,5 @@ sherpa-onnx>=1.12
 keyring>=24
 # v0.6: traductores especializados (Aina) con CTranslate2; los modelos se descargan solo si lo pides.
 sentencepiece>=0.2
+# v0.7: traducción de libros EPUB.
+lxml>=5

@@ -130,7 +130,101 @@ def merge_glossaries(general: list[tuple[str, str]], job: list[tuple[str, str]])
     return [p for p in general if p[0].lower() not in own] + job
 
 
-class Pipeline(AnalysisStagesMixin):
+class BookStagesMixin:
+    """Traducción de libros EPUB (v0.7). Usa los atributos de Pipeline."""
+
+    @property
+    def book_dir(self) -> Path:
+        return self.job.work_dir / "book"
+
+    def book_acquire(self) -> None:
+        from mis.engines import epub
+
+        job = self.job
+        src = Path(job.source)
+        if not src.is_file():
+            raise MISError("El libro ya no existe en su ubicación.",
+                           hint=f"Ruta esperada: {src}. Vuelve a importarlo o restáuralo en esa carpeta.")
+        key = fingerprint("book", file_identity(src))
+        if self._reusable(Stage.ACQUIRE, key, [src]) and job.source_info.get("units"):
+            self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado")
+            return
+        self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Leyendo el libro", key)
+        book = epub.Book(src)
+        try:
+            words = sum(len(u.plain.split()) for u in book.units)
+            job.source_info = {"origin": "book", "original_path": str(src.resolve()), "imported_at": now_iso(),
+                               "title": book.title, "author": book.author, "language": book.language,
+                               "units": len(book.units), "words": words}
+            if book.title:
+                job.title = book.title + (f" — {book.author}" if book.author else "")
+            cover = book.cover_bytes()
+            if cover and cover[1] in (".jpg", ".jpeg", ".png"):
+                try:
+                    (job.work_dir / "thumb.jpg").write_bytes(cover[0])  # Qt reconoce el formato por el contenido
+                except OSError:
+                    pass
+        finally:
+            book.close()
+        if not job.source_info["units"]:
+            raise MISError("No se ha encontrado texto en el libro.",
+                           hint="Puede ser un libro de imágenes (cómic, escaneado); esos no se pueden traducir.")
+        self.log(f"Libro: «{job.source_info['title']}» · {job.source_info['units']} párrafos y títulos · "
+                 f"unas {words:,} palabras · idioma declarado: {languages.name(job.source_info['language'])}."
+                 .replace(",", "."))
+        job.save()
+        self._set_stage(Stage.ACQUIRE, StageState.DONE, f"{words:,} palabras".replace(",", "."))
+
+    def book_translate(self) -> None:
+        from mis.engines import booktrans, nmt
+        from mis.engines.translator import parse_glossary
+
+        job = self.job
+        s = self.settings
+        targets = list(job.options.target_languages)
+        if not targets:
+            raise MISError("No se ha elegido ningún idioma al que traducir el libro.",
+                           hint="Abre «Opciones…» y elige el idioma de destino.")
+        src = job.options.source_language or job.source_info.get("language")
+        glossary = merge_glossaries(parse_glossary(s.glossary), parse_glossary(job.options.glossary))
+        source = Path(job.source)
+        stem = output_stem(job)
+        key = fingerprint("book-translate", file_identity(source), src, targets, glossary,
+                          [list(map(str, nmt.choose(s, src, t))) for t in targets], s.ollama_model)
+        outs = [job.outputs_dir / f"{stem}.{t}.epub" for t in targets]
+        if self._reusable(Stage.TRANSLATE, key, outs):
+            self._set_stage(Stage.TRANSLATE, StageState.DONE, "Reutilizado")
+            return
+        self._set_stage(Stage.TRANSLATE, StageState.RUNNING, "Traduciendo el libro", key)
+        if Stage.TRANSLATE.value in self.forced and self.book_dir.is_dir():
+            for f in self.book_dir.glob("progress.*.jsonl"):  # «Volver a traducir»: desde cero
+                f.unlink(missing_ok=True)
+        made = []
+        used = {}
+        for n, (lang, dest) in enumerate(zip(targets, outs), 1):
+            self.cancel.raise_if_cancelled()
+
+            def prog(frac, text, n=n, lang=lang):
+                overall = ((n - 1) + (frac or 0)) / len(targets)
+                self.progress(overall, text + (f" · {languages.name(lang)}" if len(targets) > 1 else ""))
+
+            stats = booktrans.translate_book(s, source, dest, lang, self.book_dir, src, glossary,
+                                             self.cancel, prog, self.log)
+            used[lang] = stats["engine"]
+            extra = []
+            if stats["markup_projected"]:
+                extra.append(f"{stats['markup_projected']} párrafos con cursivas o enlaces recolocados por posición")
+            if stats["failed"]:
+                extra.append(f"{stats['failed']} párrafos sin traducir (se dejan en el original)")
+            self.log(f"Libro traducido a {languages.name(lang)}: {dest.name}" + (" · " + "; ".join(extra) if extra else "."))
+            made.append(OutputFile("epub", job.rel(dest), lang, "book", f"Libro · {languages.name(lang)} (EPUB)"))
+        job.outputs = [o for o in job.outputs if o.variant != "book"] + made
+        job.engines["translation"] = {"engine": "book", "by_language": used}
+        job.save()
+        self._set_stage(Stage.TRANSLATE, StageState.DONE, ", ".join(languages.name(t) for t in targets))
+
+
+class Pipeline(AnalysisStagesMixin, BookStagesMixin):
     def __init__(
         self,
         job: Job,
@@ -206,10 +300,14 @@ class Pipeline(AnalysisStagesMixin):
             self.log("Se rehacen a petición del usuario: " + ", ".join(_L[Stage(x)] for x in sorted(self.forced)))
         current: Stage | None = None
         try:
-            for stage in STAGE_ORDER:
+            if job.is_book:  # libros: flujo propio (fuente → traducción)
+                steps = [(Stage.ACQUIRE, self.book_acquire), (Stage.TRANSLATE, self.book_translate)]
+            else:
+                steps = [(st, getattr(self, f"stage_{st.value}")) for st in STAGE_ORDER]
+            for stage, fn in steps:
                 self.cancel.raise_if_cancelled()
                 current = stage
-                getattr(self, f"stage_{stage.value}")()
+                fn()
             job.status = JobStatus.COMPLETED.value
             job.current_stage = ""
             job.force_stages = []

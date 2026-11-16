@@ -1,4 +1,4 @@
-# Estado de implementación — v0.6
+# Estado de implementación — v0.7
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
@@ -63,6 +63,23 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Reproductor integrado, editor sincronizado, estilos avanzados | pendiente (0.2) |
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | **v0.4** (ver abajo) |
+
+## Novedades v0.7
+
+Petición del usuario (16 nov 2026): traducir libros EPUB completos en local, devolviendo el EPUB con el mismo formato, con los modelos ya instalados.
+
+| Función | Estado |
+|---|---|
+| Leer el EPUB, extraer párrafos/títulos/índice y volver a escribirlo sin tocar nada más | probado con libro sintético y con **2 libros reales** de dominio público (Moby-Dick, 213.000 palabras; Children's Literature, 55.000): mismo número de unidades, XML bien formado, resto de archivos idéntico |
+| Cursivas, negritas, enlaces, saltos de línea e imágenes dentro del párrafo | probado (marcas conservadas por el modelo; recolocación si las pierde) · con formato anidado recolocado se conserva solo el exterior |
+| Traducción con el modelo de Ollama (párrafos con contexto y glosario) | probado con Ollama simulado · **validar** calidad y tiempo reales con `gemma3:4b` (estimación: ~10.000 palabras/hora en CPU, sin medir) |
+| Traducción con Aina (inglés y otros → catalán) | probado con modelo simulado; **modelo real en la CI de Windows** (ver resultado abajo) |
+| Reanudar tras cancelar o apagar; textos repetidos una sola vez | probado |
+| Libros con DRM: se rechazan con explicación | probado |
+| Diálogo «Traducir libro», arrastrar EPUB, Opciones, pestañas adaptadas, portada como miniatura | probado en Linux · validar en Windows |
+| `mis.cli book libro.epub --to ca` | implementado (misma función que el trabajo); sin prueba automática propia |
+| Texto alternativo de imágenes (`alt`), texto dentro de SVG/imágenes, `<pre>`/código | **no se traducen** (limitación conocida) |
+| Otros formatos (MOBI/AZW3, PDF) | no admitidos; conviértelos a EPUB con Calibre |
 
 ## Novedades v0.6
 

@@ -2,7 +2,7 @@
 
 Aplicación de escritorio para Windows que descarga o importa vídeos, los transcribe con Whisper, traduce los subtítulos con un modelo local (Ollama), genera TXT, SRT, VTT y vídeos con subtítulos incrustados o seleccionables, y crea —si lo pides— resúmenes, informes con capturas y transcripciones en Word y PDF. Todo se procesa en el propio ordenador.
 
-> Estado: **versión 0.6**. Qué está probado y qué falta validar en Windows: [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Arquitectura y decisiones: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Requisitos: [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
+> Estado: **versión 0.7**. Qué está probado y qué falta validar en Windows: [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Arquitectura y decisiones: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Requisitos: [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
 
 ## Qué hace
 
@@ -21,6 +21,7 @@ Aplicación de escritorio para Windows que descarga o importa vídeos, los trans
   - *Capturas como imágenes*: un JPG por cada imagen distinta (las repetidas se descartan).
 
   Se generan con Ollama en local (`gemma3:4b` también «ve» las capturas). Las citas se comprueban contra la transcripción (si no son literales pasan a paráfrasis) y las cifras contra el audio y las capturas (si no aparecen, se marcan «cifra no verificada»). Cambiar el formato o los minutos vuelve a maquetar sin volver a llamar al modelo.
+- **Traducción de libros EPUB**: arrastra un `.epub` (o «Importar archivos…»), elige el idioma y obtienes otro EPUB traducido con el mismo formato: capítulos, índice, estilos, imágenes, cursivas y enlaces. Usa los modelos que ya tienes (Aina para el catalán, el modelo de Ollama para el resto), en local. Se puede cancelar y reanudar: cada párrafo traducido se guarda al momento. No admite libros con DRM.
 - **Traducción al catalán con Aina**: para el catalán se usa un traductor especializado del Projecte Aina (Generalitat y BSC), en local, más fiel y rápido que Gemma. Se descarga una vez en *Ajustes › Traducción* (unos 1,9 GB por par de idiomas: inglés, castellano, francés, alemán, italiano o portugués → catalán). En el Editor, «Otra traducción…» compara las frases elegidas con el otro motor y deja quedarse con la mejor.
 - **Revisión del informe** (pestaña *Informe*): marca qué capturas salen, añade un fotograma desde el Editor («Capturar fotograma») y corrige título, resumen, apartados y puntos antes de crear el Word/PDF. Tus textos se guardan aparte y no se pierden al volver a crear los documentos.
 - **Hablantes**: identifica quién habla (en local, con número de personas automático o fijo), pon nombres y corrige frases en el Editor; los nombres aparecen en TXT, JSON y Word/PDF y, si quieres, en los subtítulos.
@@ -35,7 +36,7 @@ Aplicación de escritorio para Windows que descarga o importa vídeos, los trans
 
 ### Con el instalador (recomendado)
 
-1. Descarga `MediaIntelligenceStudio-Setup-0.6.0.exe` (ver más abajo de dónde sale) y ábrelo. Se instala para tu usuario, sin permisos de administrador, en `%LOCALAPPDATA%\Programs\Media Intelligence Studio`, con acceso en el menú Inicio y, si quieres, en el Escritorio.
+1. Descarga `MediaIntelligenceStudio-Setup-0.7.0.exe` (ver más abajo de dónde sale) y ábrelo. Se instala para tu usuario, sin permisos de administrador, en `%LOCALAPPDATA%\Programs\Media Intelligence Studio`, con acceso en el menú Inicio y, si quieres, en el Escritorio.
 2. La primera vez, si encuentra tu copia anterior (p. ej. `D:\Whisper\MediaIntelligenceStudio`), te ofrece **seguir usando sus trabajos y ajustes**. No mueve ni borra nada de esa carpeta.
 3. Lleva incluidos Python, faster-whisper, la identificación de hablantes, yt-dlp, Deno y los diccionarios. Sigue usando lo que ya tienes: Ollama (con `gemma3:4b`), FFmpeg y, si no descargas el modelo rápido, el Whisper de `D:\Whisper\.venv`.
 4. **Actualizar**: *Ajustes › General › Buscar actualizaciones* descarga la versión nueva, comprueba su suma SHA-256, la instala y vuelve a abrir la aplicación. yt-dlp se actualiza aparte en *Ajustes › Herramientas*.
@@ -48,8 +49,8 @@ Aplicación de escritorio para Windows que descarga o importa vídeos, los trans
 Requisitos previos (ya los tienes en `D:\Whisper`): Python 3.10–3.13, FFmpeg, el entorno de Whisper y Ollama con `gemma3:4b`.
 
 1. Descarga el código en `D:\Whisper\MediaIntelligenceStudio`:
-   - con Git: `git clone -b dev/v0.6 https://github.com/giromunt/media-intelligence-studio D:\Whisper\MediaIntelligenceStudio`
-   - o sin Git: en GitHub, botón **Code › Download ZIP** de la rama `dev/v0.6`, y descomprime el contenido en esa carpeta.
+   - con Git: `git clone -b dev/v0.7 https://github.com/giromunt/media-intelligence-studio D:\Whisper\MediaIntelligenceStudio`
+   - o sin Git: en GitHub, botón **Code › Download ZIP** de la rama `dev/v0.7`, y descomprime el contenido en esa carpeta.
 2. Haz doble clic en **`Instalar.bat`**. Crea un entorno aislado `.venv` dentro de la carpeta, instala PySide6, yt-dlp, Deno, faster-whisper, el corrector ortográfico y lo necesario para Word, descarga los diccionarios (unos 10 MB, de LibreOffice), **pregunta** si quieres descargar el modelo rápido de Whisper (unos 1,5 GB desde huggingface.co; puedes hacerlo después en Ajustes › Whisper), crea accesos directos y muestra un diagnóstico.
 3. Abre **Media Intelligence Studio** desde el Escritorio (no aparece ninguna consola).
 
@@ -101,6 +102,7 @@ MediaIntelligenceStudio\
 .venv\Scripts\python -m mis.cli process "D:\videos\clase.mp4" --lang es --docs summary report --doc-formats docx pdf --captures
 .venv\Scripts\python -m mis.cli fw-download --model medium
 .venv\Scripts\python -m mis.cli nmt-download en-ca
+.venv\Scripts\python -m mis.cli book "D:\libros\novela.epub" --to ca
 pyinstaller packaging\mis.spec --noconfirm   :: versión empaquetada en dist\MediaIntelligenceStudio
 iscc /DMyAppVersion=0.5.0 packaging\installer.iss
 ```

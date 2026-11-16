@@ -144,6 +144,9 @@ class FakeOllama:
         self.fixes: dict[str, str] = {}  # errata -> corrección que devolverá el modelo
         self.fix_requests: list[dict] = []
         self.capabilities = ["completion", "vision"]
+        self.book_requests: list[dict] = []
+        self.book_drop_markers = False
+        self.book_fail: set[str] = set()
         self.vision_requests: list[dict] = []
         self.analysis_requests: list[dict] = []
         self.vision_answer = {"kind": "slide", "title": "Diapositiva de prueba", "visible_text": "Ventas 2024: 3 temas",
@@ -156,6 +159,21 @@ class FakeOllama:
     def handle_chat(self, payload: dict) -> dict:
         self.requests.append(payload)
         system = payload["messages"][0]["content"]
+        if system.startswith("You are a professional literary translator"):
+            self.book_requests.append(payload)
+            user = json.loads(payload["messages"][1]["content"])
+            target = "CA" if "into Catalan" in system else ("ES" if "into Spanish" in system else "XX")
+            items = []
+            for it in user["items"]:
+                text = it["text"]
+                if self.book_drop_markers:
+                    import re as _re
+
+                    text = _re.sub(r"⟦[^⟧]*⟧", "", text)
+                if text in self.book_fail:
+                    continue
+                items.append({"id": it["id"], "text": f"[{target}] {text}"})
+            return self._json({"translations": items})
         if system.startswith("You analyse a single frame"):
             self.vision_requests.append(payload)
             return self._json(self.vision_answer)
@@ -299,3 +317,69 @@ def slideshow(tmp_path_factory):
     if not HAS_FFMPEG:
         pytest.skip("FFmpeg no disponible")
     return make_slideshow(tmp_path_factory.mktemp("slides") / "Presentación de prueba.mp4")
+
+
+# ---------------------------------------------------------------------------
+# Libro EPUB sintético (EPUB 3 con NCX, estilos, imagen y formato en línea)
+# ---------------------------------------------------------------------------
+
+EPUB_CH1 = """<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head><title>Chapter One</title><link rel="stylesheet" href="style.css" type="text/css"/></head>
+<body>
+<h1 class="chap" id="c1">Chapter One</h1>
+<p class="first">It was a <i>very</i> cold morning&nbsp;in <a href="ch2.xhtml#x">London</a>.</p>
+<p>She opened the door.<br/>Nobody was there.</p>
+<div class="box">Loose text here<p>Inner paragraph with <b>bold <i>nested</i></b> words.</p></div>
+<ul><li>First item</li><li>Second item</li></ul>
+<table><tr><th>Year</th><td>1984</td></tr></table>
+<p><img src="img.png" alt="map"/></p>
+<pre>print("do not translate")</pre>
+<p translate="no">Keep me</p>
+</body></html>"""
+
+EPUB_OPF = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="id">urn:uuid:1234</dc:identifier><dc:title>The Cold Morning</dc:title>
+<dc:language>en-GB</dc:language><dc:creator>A. Writer</dc:creator></metadata>
+<manifest>
+<item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+<item id="css" href="style.css" media-type="text/css"/>
+<item id="img" href="img.png" media-type="image/png" properties="cover-image"/>
+</manifest><spine toc="ncx"><itemref idref="ch1"/></spine></package>"""
+
+EPUB_NAV = """<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
+<body><nav epub:type="toc"><h2>Contents</h2><ol><li><a href="ch1.xhtml#c1">Chapter One</a></li></ol></nav></body></html>"""
+
+EPUB_NCX = """<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><docTitle><text>The Cold Morning</text></docTitle>
+<navMap><navPoint id="n1" playOrder="1"><navLabel><text>Chapter One</text></navLabel><content src="ch1.xhtml#c1"/></navPoint></navMap></ncx>"""
+
+
+def make_epub(path: Path, extra: dict | None = None) -> Path:
+    import zipfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", zipfile.ZIP_STORED)
+        z.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" '
+                   'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                   '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+                   "</rootfiles></container>", zipfile.ZIP_DEFLATED)
+        for name, data in (("content.opf", EPUB_OPF), ("ch1.xhtml", EPUB_CH1), ("nav.xhtml", EPUB_NAV),
+                           ("toc.ncx", EPUB_NCX), ("style.css", "p.first{text-indent:0}"),
+                           ("img.png", b"\\x89PNG fake")):
+            z.writestr("OEBPS/" + name, data, zipfile.ZIP_DEFLATED)
+        for name, data in (extra or {}).items():
+            z.writestr(name, data)
+    return path
+
+
+@pytest.fixture
+def sample_epub(tmp_path):
+    return make_epub(tmp_path / "libros" / "The Cold Morning – edición ñ.epub")
