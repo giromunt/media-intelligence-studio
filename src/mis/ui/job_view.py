@@ -52,6 +52,12 @@ def describe_source(job: Job) -> str:
         bits.append(info.get("extractor_key") or "Enlace web")
         if info.get("uploader"):
             bits.append(info["uploader"])
+    elif job.source_kind == SourceKind.BOOK.value:
+        bits.append("Libro EPUB")
+        if info.get("language"):
+            bits.append(languages.name(info["language"]))
+        if info.get("words"):
+            bits.append(f"{info['words']:,} palabras".replace(",", "."))
     elif job.source_kind == SourceKind.SUBTITLES.value:
         bits.append("Solo subtítulos")
     else:
@@ -406,8 +412,14 @@ class JobView(QWidget):
                                     and self._review_stamp(job) != getattr(self, "_last_review_stamp", None))
         self._last_review_stamp = self._review_stamp(job)
         o = job.options
-        self.tabs.setTabVisible(self.review_index, not o.media_only and (o.wants_analysis or o.wants_captures))
-        self.editor.frame_btn.setVisible(not o.media_only and job.has_video_stream())
+        book = job.is_book
+        self.tabs.setTabVisible(self.review_index, not book and not o.media_only
+                                and (o.wants_analysis or o.wants_captures))
+        editor_index = self.tabs.indexOf(self.editor)
+        self.tabs.setTabVisible(editor_index, not book)  # un libro no tiene subtítulos que editar
+        if book and self.tabs.currentIndex() in (editor_index, self.review_index):
+            self.tabs.setCurrentIndex(self.review_index + 1)  # Archivos
+        self.editor.frame_btn.setVisible(not book and not o.media_only and job.has_video_stream())
         self.refresh(active)
 
     def refresh(self, active: bool = False) -> None:
@@ -600,6 +612,20 @@ class JobView(QWidget):
             form.addRow(f"{label}:", lab)
 
         add("Origen", job.source)
+        if job.is_book:
+            info = job.source_info
+            add("Título", info.get("title"))
+            add("Autor", info.get("author"))
+            add("Idioma original", languages.name(o.source_language or info.get("language")))
+            add("Tamaño", f"{info.get('words', 0):,} palabras · {info.get('units', 0):,} párrafos y títulos".replace(",", ".")
+                if info.get("words") else None)
+            add("Traducir a", ", ".join(languages.name(t) for t in o.target_languages))
+            by = (job.engines.get("translation") or {}).get("by_language") or {}
+            add("Traductor", "; ".join(f"{languages.name(k)}: {v}" for k, v in by.items()))
+            add("Glosario del trabajo", o.glossary)
+            add("Carpeta del trabajo", job.dir)
+            add("Creado", job.created_at.replace("T", " "))
+            return
         add("Archivo de trabajo", job.media_file())
         add("Carpeta del trabajo", job.dir)
         add("Creado", job.created_at.replace("T", " "))

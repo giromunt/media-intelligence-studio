@@ -17,6 +17,7 @@ MEDIA_EXTENSIONS = {
     ".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac", ".wma",
 }
 SUBTITLE_EXTENSIONS = {".srt", ".vtt"}
+BOOK_EXTENSIONS = {".epub"}
 
 
 class JobStore:
@@ -160,6 +161,8 @@ def classify_path(path: Path) -> SourceKind | None:
         return SourceKind.FILE
     if ext in SUBTITLE_EXTENSIONS:
         return SourceKind.SUBTITLES
+    if ext in BOOK_EXTENSIONS:
+        return SourceKind.BOOK
     return None
 
 

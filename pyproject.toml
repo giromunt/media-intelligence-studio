@@ -19,6 +19,7 @@ dependencies = [
     "sherpa-onnx>=1.12",
     "keyring>=24",
     "sentencepiece>=0.2",
+    "lxml>=5",
 ]
 
 [project.optional-dependencies]

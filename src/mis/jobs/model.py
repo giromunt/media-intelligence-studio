@@ -114,6 +114,7 @@ class SourceKind(str, Enum):
     URL = "url"
     FILE = "file"  # vídeo o audio local
     SUBTITLES = "subtitles"  # solo un archivo VTT/SRT, sin medio
+    BOOK = "book"  # libro EPUB que se traduce conservando el formato (v0.7)
 
 
 MODES = ("subtitles", "media")  # subtítulos y transcripción | solo vídeo o audio
@@ -326,6 +327,8 @@ class Job:
         """Etapas que tienen sentido con las opciones de este trabajo (para la interfaz)."""
         o = self.options
         out = []
+        if self.is_book:
+            return [Stage.ACQUIRE, Stage.TRANSLATE]
         for st in STAGE_ORDER:
             if self.stage(st).state in ("error", "running"):
                 out.append(st)  # nunca ocultar dónde está o dónde falló
@@ -356,6 +359,10 @@ class Job:
         if clip.get("duration"):
             return float(clip["duration"])
         return float(self.source_info.get("duration") or 0)
+
+    @property
+    def is_book(self) -> bool:
+        return self.source_kind == SourceKind.BOOK.value
 
     def doc_time_offset(self) -> float:
         """Segundo del vídeo original en el que empieza el archivo de trabajo (para mostrar minutos)."""

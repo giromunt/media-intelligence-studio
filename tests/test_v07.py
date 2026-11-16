@@ -1,0 +1,275 @@
+"""v0.7: traducción de libros EPUB conservando el formato."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+
+import pytest
+
+from conftest import make_epub
+from mis.engines import booktrans, epub, nmt
+from mis.jobs.model import JobOptions, SourceKind, Stage
+from mis.jobs.pipeline import Pipeline
+from mis.jobs.store import JobStore, classify_path
+
+
+def read(path, name="OEBPS/ch1.xhtml") -> str:
+    with zipfile.ZipFile(path) as z:
+        return z.read(name).decode("utf-8")
+
+
+# --- EPUB -------------------------------------------------------------------------------
+
+
+def test_units_and_markers(sample_epub):
+    book = epub.Book(sample_epub)
+    texts = {u.id.split("/")[-1]: u.text for u in book.units}
+    assert texts["ch1.xhtml#3"] == "It was a ⟦1⟧very⟦/1⟧ cold morning in ⟦2⟧London⟦/2⟧."
+    assert texts["ch1.xhtml#4"] == "She opened the door.⟦1/⟧Nobody was there."
+    assert texts["ch1.xhtml#6"] == "Inner paragraph with ⟦1⟧bold ⟦2⟧nested⟦/2⟧⟦/1⟧ words."
+    assert texts["ch1.xhtml#5"] == "Loose text here"
+    plain = " ".join(u.plain for u in book.units)
+    assert "do not translate" not in plain and "Keep me" not in plain and "1984" not in plain
+    assert book.title == "The Cold Morning" and book.language == "en" and book.author == "A. Writer"
+    assert texts["toc.ncx#2"] == "Chapter One" and texts["nav.xhtml#3"] == "⟦1⟧Chapter One⟦/1⟧"
+    book.close()
+
+
+def test_roundtrip_keeps_everything_but_text(sample_epub, tmp_path):
+    book = epub.Book(sample_epub)
+    tr = {u.id: u.text.replace("cold morning", "matí fred").replace("very", "molt") for u in book.units}
+    book.apply(tr)
+    book.set_language("ca")
+    out = book.save(tmp_path / "out.epub")
+    book.close()
+    with zipfile.ZipFile(out) as z, zipfile.ZipFile(sample_epub) as orig:
+        assert z.namelist()[0] == "mimetype" and z.infolist()[0].compress_type == zipfile.ZIP_STORED
+        assert sorted(z.namelist()) == sorted(orig.namelist())
+        for name in ("OEBPS/style.css", "OEBPS/img.png", "META-INF/container.xml"):
+            assert z.read(name) == orig.read(name)  # byte a byte
+    html = read(out)
+    assert '<p class="first">It was a <i>molt</i> matí fred in <a href="ch2.xhtml#x">London</a>.</p>' in html
+    assert "<br/>" in html and '<img src="img.png" alt="map"/>' in html
+    assert '<pre>print("do not translate")</pre>' in html and '<h1 class="chap" id="c1">' in html
+    assert "<b>bold <i>nested</i></b>" in html
+    assert 'xml:lang="ca"' in html and "<!DOCTYPE html>" in html and "html:" not in html
+    assert "<dc:language>ca</dc:language>" in read(out, "OEBPS/content.opf")
+    again = epub.Book(out)  # sigue siendo un EPUB legible con las mismas unidades
+    assert len(again.units) == len(tr)
+    again.close()
+
+
+def test_marker_validation_and_projection():
+    src = "It was a ⟦1⟧very⟦/1⟧ cold morning in ⟦2⟧London⟦/2⟧."
+    assert epub.valid_markers(src, "Era un matí ⟦1⟧molt⟦/1⟧ fred a ⟦2⟧Londres⟦/2⟧.")
+    assert not epub.valid_markers(src, "Era un matí ⟦1⟧molt fred a ⟦2⟧Londres⟦/2⟧.")
+    assert not epub.valid_markers(src, "Era un matí molt fred a Londres.")
+    assert not epub.valid_markers(src, "Era ⟦1⟧un ⟦2⟧matí⟦/1⟧ molt⟦/2⟧ fred.")
+    # Con la traducción del tramo: se coloca exactamente
+    out = epub.project_markers(src, "Era un matí molt fred a Londres.", {"very": "molt", "London": "Londres"})
+    assert out == "Era un matí ⟦1⟧molt⟦/1⟧ fred a ⟦2⟧Londres⟦/2⟧."
+    # Sin ella: nombres y cifras se encuentran tal cual; el resto, por posición y en palabras enteras
+    out = epub.project_markers(src, "Era un matí molt fred a London.")
+    assert epub.valid_markers(src, out) and "⟦2⟧London⟦/2⟧" in out
+    assert epub.strip_markers(out) == "Era un matí molt fred a London."
+    br = epub.project_markers("She opened the door.⟦1/⟧Nobody was there.", "Va obrir la porta. No hi havia ningú.")
+    assert br.count("⟦1/⟧") == 1 and epub.strip_markers(br) == "Va obrir la porta. No hi havia ningú."
+    assert epub.top_level_spans("a ⟦1⟧bold ⟦2⟧nested⟦/2⟧⟦/1⟧ b ⟦3/⟧") == ["bold nested"]
+
+
+def test_drm_is_refused(tmp_path):
+    enc = ('<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+           'xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData>'
+           '<enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>'
+           "</enc:EncryptedData></encryption>")
+    p = make_epub(tmp_path / "drm.epub", {"META-INF/encryption.xml": enc})
+    with pytest.raises(Exception, match="DRM"):
+        epub.Book(p)
+    # Las fuentes ofuscadas no son DRM
+    font = enc.replace("http://www.w3.org/2001/04/xmlenc#aes128-cbc", "http://www.idpf.org/2008/embedding")
+    epub.Book(make_epub(tmp_path / "fonts.epub", {"META-INF/encryption.xml": font})).close()
+    bad = tmp_path / "no.epub"
+    bad.write_bytes(b"esto no es un zip")
+    with pytest.raises(Exception, match="no es un EPUB"):
+        epub.Book(bad)
+
+
+def test_split_sentences():
+    s = booktrans.split_sentences('He said "Go." Then he left. Mr. Smith stayed! ¿Really? Yes.')
+    assert s[0] == 'He said "Go."' and s[-1] == "Yes." and len(s) >= 4
+    long = ", ".join(["word"] * 200) + "."
+    assert all(len(x) <= 451 for x in booktrans.split_sentences(long))
+
+
+# --- Traducción ---------------------------------------------------------------------------
+
+
+def test_translate_book_with_llm_resumes(settings, sample_epub, fake_ollama, tmp_path):
+    dest = tmp_path / "out.es.epub"
+    work = tmp_path / "work"
+    stats = booktrans.translate_book(settings, sample_epub, dest, "es", work)
+    html = read(dest)
+    assert '<p class="first">[ES] It was a <i>very</i> cold morning in <a href="ch2.xhtml#x">London</a>.</p>' in html
+    assert "<title>[ES] Chapter One</title>" in html and "<li>[ES] First item</li>" in html
+    assert "[ES] The Cold Morning" in read(dest, "OEBPS/content.opf")
+    assert "[ES] Chapter One" in read(dest, "OEBPS/toc.ncx")
+    assert stats["failed"] == 0 and stats["markup_projected"] == 0
+    system = fake_ollama.book_requests[0]["messages"][0]["content"]
+    assert "into Spanish" in system and "The Cold Morning" in system and "⟦1⟧" in system
+    # «Chapter One» aparece 4 veces en el libro y se traduce una sola
+    sent = [it["text"] for r in fake_ollama.book_requests for it in json.loads(r["messages"][1]["content"])["items"]]
+    assert sent.count("Chapter One") == 1
+    # Reanudar: nada que traducir de nuevo
+    n = len(fake_ollama.book_requests)
+    stats = booktrans.translate_book(settings, sample_epub, dest, "es", work)
+    assert len(fake_ollama.book_requests) == n and stats["reused"] == stats["units"]
+    # Un corte a medias (última línea incompleta) no estropea la reanudación
+    f = work / "progress.es.jsonl"
+    lines = f.read_text(encoding="utf-8").splitlines()
+    f.write_text("\n".join(lines[:-2]) + '\n{"sig": "x", "k": ', encoding="utf-8")
+    booktrans.translate_book(settings, sample_epub, dest, "es", work)
+    assert 0 < len(fake_ollama.book_requests) - n <= 2
+
+
+def test_llm_that_loses_marks_or_fails(settings, sample_epub, fake_ollama, tmp_path):
+    fake_ollama.book_drop_markers = True
+    fake_ollama.book_fail = {"Second item"}
+    logs = []
+    stats = booktrans.translate_book(settings, sample_epub, tmp_path / "o.epub", "es", tmp_path / "w", log=logs.append)
+    html = read(tmp_path / "o.epub")
+    assert stats["markup_projected"] == 3 and stats["failed"] == 1
+    assert '<i>very</i>' in html and '<a href="ch2.xhtml#x">London</a>' in html and "<br/>" in html
+    assert "<b>bold nested</b>" in html  # al recolocar se conserva el formato exterior (no el anidado)
+    assert "<li>Second item</li>" in html  # se deja en el original y se avisa
+    assert any("no se ha podido traducir" in x for x in logs)
+
+
+def test_same_language_is_rejected(settings, sample_epub, tmp_path):
+    with pytest.raises(Exception, match="ya está en"):
+        booktrans.translate_book(settings, sample_epub, tmp_path / "o.epub", "en", tmp_path / "w")
+
+
+def test_translate_book_with_aina(settings, sample_epub, tmp_path, monkeypatch, fake_ollama):
+    from test_v06 import FakeSP, FakeTranslator
+
+    tr = FakeTranslator()
+    monkeypatch.setattr(nmt, "_load", lambda m, threads=0: (tr, FakeSP()))
+    monkeypatch.setattr(nmt, "model_ready", lambda m: True)
+    monkeypatch.setattr(nmt, "package_available", lambda: True)
+    stats = booktrans.translate_book(settings, sample_epub, tmp_path / "o.epub", "ca", tmp_path / "w")
+    html = read(tmp_path / "o.epub")
+    assert stats["engine"].startswith("Aina") and not fake_ollama.book_requests
+    assert '<p class="first">IT WAS A <i>VERY</i> COLD MORNING IN <a href="ch2.xhtml#x">LONDON</a>.</p>' in html
+    assert "SHE OPENED THE DOOR." in html and "<br/>" in html
+    # frase a frase
+    assert "She opened the door." in tr.batches[0] and "Nobody was there." in tr.batches[0]
+
+
+# --- Trabajo completo ----------------------------------------------------------------------
+
+
+def test_book_job_end_to_end(settings, sample_epub, fake_ollama):
+    assert classify_path(sample_epub) == SourceKind.BOOK
+    store = JobStore(settings.resolved_workspace())
+    job = store.create(SourceKind.BOOK, str(sample_epub), JobOptions(target_languages=["es"], glossary="door = portón"))
+    assert Pipeline(job, settings).run(), job.error
+    job = store.load(job.id)
+    assert job.title == "The Cold Morning — A. Writer"
+    assert [s.value for s in job.visible_stages()] == ["acquire", "translate"]
+    out = [o for o in job.outputs if o.variant == "book"]
+    assert len(out) == 1 and out[0].kind == "epub" and job.path(out[0].path).name == "The Cold Morning.es.epub"
+    assert "door => portón" in fake_ollama.book_requests[0]["messages"][0]["content"]
+    assert job.source_info["words"] > 20 and (job.work_dir / "thumb.jpg").exists()
+    assert sample_epub.exists()  # el original no se toca
+    # Volver a ejecutar no traduce nada; añadir un idioma solo traduce el nuevo
+    n = len(fake_ollama.book_requests)
+    assert Pipeline(store.load(job.id), settings).run() and len(fake_ollama.book_requests) == n
+    job = store.load(job.id)
+    job.options.target_languages = ["es", "ca"]
+    job.save()
+    assert Pipeline(job, settings).run()
+    new = fake_ollama.book_requests[n:]
+    assert new and all("into Catalan" in r["messages"][0]["content"] for r in new)
+    assert len([o for o in store.load(job.id).outputs if o.variant == "book"]) == 2
+
+
+def test_book_job_without_target_or_with_drm(settings, sample_epub, tmp_path, fake_ollama):
+    store = JobStore(settings.resolved_workspace())
+    job = store.create(SourceKind.BOOK, str(sample_epub), JobOptions())
+    assert not Pipeline(job, settings).run()
+    assert "idioma" in store.load(job.id).error["message"]
+    drm = make_epub(tmp_path / "drm.epub", {"META-INF/rights.xml": "<rights/>"})
+    job = store.create(SourceKind.BOOK, str(drm), JobOptions(target_languages=["es"]))
+    assert not Pipeline(job, settings).run()
+    err = store.load(job.id).error
+    assert "DRM" in err["message"] and err["stage"] == Stage.ACQUIRE.value
+
+
+# --- Interfaz ----------------------------------------------------------------------------------
+
+
+def test_book_dialog(qtbot, settings, sample_epub, tmp_path, monkeypatch):
+    from mis.ui import book_dialog as bd
+
+    bad = tmp_path / "roto.epub"
+    bad.write_bytes(b"x")
+    dlg = bd.BookDialog(settings, [str(sample_epub), str(bad)])
+    qtbot.addWidget(dlg)
+    assert dlg.valid_books() == [str(sample_epub)]
+    assert not dlg.ok_btn.isEnabled()
+    dlg.targets["es"].setChecked(True)
+    assert dlg.ok_btn.isEnabled() and "lento en CPU" in dlg.hint.text()
+    monkeypatch.setattr(nmt, "model_ready", lambda m: True)
+    monkeypatch.setattr(nmt, "package_available", lambda: True)
+    dlg.targets["ca"].setChecked(True)
+    assert "Aina" in dlg.hint.text() and "minutos" in dlg.hint.text()
+    dlg.glossary.setPlainText("door = porta")
+    dlg._accept()
+    o = dlg.result_options
+    assert o.target_languages == ["es", "ca"] and o.glossary == "door = porta" and o.source_language is None
+    # No se puede traducir al mismo idioma del libro
+    dlg2 = bd.BookDialog(settings, [str(sample_epub)])
+    qtbot.addWidget(dlg2)
+    dlg2.targets["en"].setChecked(True)
+    shown = []
+    monkeypatch.setattr(bd.QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    dlg2._accept()
+    assert dlg2.result_options is None and "ya está en" in shown[0]
+
+
+def test_main_window_routes_epub_and_shows_book(qtbot, settings, sample_epub, fake_ollama, monkeypatch):
+    from mis.jobs.queue import JobQueue
+    from mis.ui import book_dialog as bd
+    from mis.ui.main_window import MainWindow
+
+    store = JobStore(settings.resolved_workspace())
+    q = JobQueue(store, lambda: settings)
+    w = MainWindow(settings, store, q, run_diagnostics=False)
+    qtbot.addWidget(w)
+    try:
+        def fake_exec(self):
+            self.targets["es"].setChecked(True)
+            self._accept()
+            return bd.BookDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(bd.BookDialog, "exec", fake_exec)
+        with qtbot.waitSignal(q.finished, timeout=60000):
+            w.new_job([str(sample_epub)])
+        w.reload_jobs()
+        job = next(iter(w.jobs.values()))
+        assert job.is_book and job.status == "completed", job.error
+        w.view.set_job(job)
+        assert not w.view.tabs.isTabVisible(w.view.tabs.indexOf(w.view.editor))
+        assert w.view.tabs.tabText(w.view.tabs.currentIndex()) == "Archivos"
+    finally:
+        q.shutdown()
+
+
+def test_restore_dialogue_quotes():
+    r = booktrans.restore_quotes
+    assert r('"What a silly man!', "Quin home més ximple!", "ca") == '"Quin home més ximple!'
+    assert r('But it is too late now."', "Però ja és massa tard.", "ca") == 'Però ja és massa tard."'
+    assert r('"Blessed be thy God!" she said.', "¡Beneït sigui el teu Déu!, va dir.", "ca").startswith('"Beneït')
+    assert r('He said "no".', "Va dir que no.", "ca") == "Va dir que no."  # cita interior: no se inventa
+    assert r("Plain.", "Pla.", "ca") == "Pla." and r('"Hi."', '"Hola."', "es") == '"Hola."'
