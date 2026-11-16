@@ -34,8 +34,8 @@ LINES = [
 BOOK_URL = "https://github.com/IDPF/epub3-samples/releases/download/20230704/childrens-literature.epub"
 
 
-def book_sample() -> int:
-    """Traduce un libro real de dominio público (≈55.000 palabras) al catalán y mide el tiempo."""
+def book_sample(tgt: str = "ca") -> int:
+    """Traduce un libro real de dominio público (≈55.000 palabras) y mide el tiempo."""
     import tempfile
     import zipfile
     from pathlib import Path
@@ -47,9 +47,9 @@ def book_sample() -> int:
 
     tmp = Path(tempfile.mkdtemp())
     src = download(BOOK_URL, tmp / "childrens-literature.epub")
-    dest = tmp / "childrens-literature.ca.epub"
+    dest = tmp / f"childrens-literature.{tgt}.epub"
     t = time.time()
-    stats = booktrans.translate_book(Settings(), src, dest, "ca", tmp / "work", log=print)
+    stats = booktrans.translate_book(Settings(), src, dest, tgt, tmp / "work", log=print)
     secs = time.time() - t
     words = sum(len(u.plain.split()) for u in epub.Book(src).units)
     print(f"Libro traducido en {secs / 60:.1f} min ({words} palabras, {words / secs:.0f} palabras/s). {stats}")
@@ -62,28 +62,30 @@ def book_sample() -> int:
     shown = 0
     for ua, ub in zip(a.units, b.units):
         if ua.kind == "p" and 80 < len(ua.plain) < 260 and shown < 8:
-            print(f"EN  {ua.text}\nCA  {ub.text}\n")
+            print(f"EN  {ua.text}\n{tgt.upper()}  {ub.text}\n")
             shown += 1
     return 0 if stats["failed"] == 0 else 1
 
 
 def main() -> int:
+    tgt = "es" if "--es" in sys.argv else "ca"
     if "--book" in sys.argv:
-        m = nmt.find("en", "ca")
+        m = nmt.find("en", tgt)
         if not nmt.model_ready(m):
             nmt.download_model(m)
-        return book_sample()
-    m = nmt.find("en", "ca")
+        return book_sample(tgt)
+    m = nmt.find("en", tgt)
     t = time.time()
-    nmt.download_model(m, progress=None)
-    print(f"Descarga: {time.time() - t:.0f} s")
+    d = nmt.download_model(m, progress=None)
+    size = sum(f.stat().st_size for f in d.iterdir()) / 1e6
+    print(f"Descarga y preparación de {m.label}: {time.time() - t:.0f} s · {size:.0f} MB en disco · {nmt.info(m)}")
     segs = [Segment(a, b, c) for a, b, c in LINES]
-    cfg = TranslationConfig(model="", source_lang="en", target_lang="ca", spellcheck=False)
+    cfg = TranslationConfig(model="", source_lang="en", target_lang=tgt, spellcheck=False)
     t = time.time()
     out = nmt.NMTTranslator(Settings(), m).translate(SubtitleDocument(segs, "en"), cfg, on_log=print)
     print(f"Traducción: {time.time() - t:.1f} s (incluye cargar el modelo)")
     for s, o in zip(segs, out.segments):
-        print(f"EN  {s.text}\nCA  {o.text}" + (f"   [{', '.join(o.flags)}]" if o.flags else "") + "\n")
+        print(f"EN  {s.text}\n{tgt.upper()}  {o.text}" + (f"   [{', '.join(o.flags)}]" if o.flags else "") + "\n")
     return 0 if all(o.text.strip() for o in out.segments) else 1
 
 

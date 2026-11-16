@@ -36,7 +36,7 @@ jobs:
           python -m pytest -q -p no:cacheprovider
 
   translation-sample:
-    name: Muestra de traducción al catalán (Aina)
+    name: Muestra de traducción (Aina y OPUS-MT)
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -55,6 +55,15 @@ jobs:
         run: |
           $env:MIS_DATA_DIR = "$env:RUNNER_TEMP\misdata"
           python packaging/translation_sample.py
+      - name: Traducir subtítulos de ejemplo (inglés → castellano, OPUS-MT)
+        run: |
+          $env:MIS_DATA_DIR = "$env:RUNNER_TEMP\misdata"
+          pip install pyyaml numpy
+          python packaging/translation_sample.py --es
+      - name: Traducir un libro EPUB real (inglés → castellano, OPUS-MT)
+        run: |
+          $env:MIS_DATA_DIR = "$env:RUNNER_TEMP\misdata"
+          python packaging/translation_sample.py --book --es
       - name: Traducir un libro EPUB real (inglés → catalán)
         run: |
           $env:MIS_DATA_DIR = "$env:RUNNER_TEMP\misdata"

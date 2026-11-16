@@ -273,3 +273,80 @@ def test_restore_dialogue_quotes():
     assert r('"Blessed be thy God!" she said.', "¡Beneït sigui el teu Déu!, va dir.", "ca").startswith('"Beneït')
     assert r('He said "no".', "Va dir que no.", "ca") == "Va dir que no."  # cita interior: no se inventa
     assert r("Plain.", "Pla.", "ca") == "Pla." and r('"Hi."', '"Hola."', "es") == '"Hola."'
+
+
+# --- OPUS-MT inglés → castellano -----------------------------------------------------------
+
+
+def test_opus_model_download_converts_locally(monkeypatch, tmp_path):
+    import io
+    import sys
+    import types
+
+    from mis.core import download as dl
+
+    m = nmt.find("en", "es")
+    assert m.family == "OPUS-MT" and m.kind == "opus-zip" and "pouta.csc.fi" in m.url
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in (("decoder.yml", "models: [m.npz]\nvocabs: [v.yml, v.yml]\n"), ("m.npz", "pesos"),
+                           ("v.yml", "a: 0\n"), ("source.spm", "s"), ("target.spm", "t"), ("README.md", "x"),
+                           ("../fuera.spm", "malo")):
+            z.writestr(name, data)
+    payload = buf.getvalue()
+
+    class R(io.BytesIO):
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(dl.urllib.request, "urlopen", lambda req, timeout=0: R(payload))
+    seen = {}
+
+    class FakeConverter:
+        def __init__(self, model_dir):
+            seen["files"] = sorted(p.name for p in __import__("pathlib").Path(model_dir).iterdir())
+            self.dir = model_dir
+
+        def convert(self, out, quantization=None, force=False):
+            seen["quant"] = quantization
+            o = __import__("pathlib").Path(out)
+            o.mkdir(parents=True)
+            for f in ("model.bin", "config.json", "shared_vocabulary.json"):
+                (o / f).write_text("{}")
+
+    fake = types.ModuleType("ctranslate2.converters")
+    fake.OpusMTConverter = FakeConverter
+    monkeypatch.setitem(sys.modules, "ctranslate2.converters", fake)
+    d = nmt.download_model(m)
+    assert nmt.model_ready(m) and (d / "source.spm").read_text() == "s"
+    assert seen["quant"] == "int8" and "README.md" not in seen["files"] and "fuera.spm" in seen["files"]
+    assert not (nmt.models_root() / "fuera.spm").exists()  # nada fuera de la carpeta temporal
+    assert len(nmt.info(m)["archive_sha256"]) == 64
+    assert not list(nmt.models_root().glob("*.descargando"))  # sin restos (ni el zip ni el original)
+
+
+def test_spanish_uses_opus_when_downloaded(settings, monkeypatch):
+    monkeypatch.setattr(nmt, "package_available", lambda: True)
+    monkeypatch.setattr(nmt, "model_ready", lambda m: m.tgt == "es")
+    assert nmt.choose(settings, "en", "es")[0] == "nmt"
+    assert nmt.choose(settings, "fr", "es") == ("ollama", None)  # solo hay inglés → castellano
+    settings.translation_engines = {"es": "ollama"}
+    assert nmt.choose(settings, "en", "es") == ("ollama", None)
+
+
+def test_two_tokenizers(settings, monkeypatch):
+    """OPUS-MT usa un tokenizador para el original y otro para la traducción."""
+    from test_v06 import FakeSP, FakeTranslator
+
+    class Out(FakeSP):
+        def decode(self, pieces):
+            return "ES:" + " ".join(pieces)
+
+    monkeypatch.setattr(nmt, "_load", lambda m, threads=0: (FakeTranslator(), FakeSP(), Out()))
+    out = nmt.NMTTranslator(settings, nmt.find("en", "es")).translate_texts(["hello there"])
+    assert out == ["ES:HELLO THERE"]

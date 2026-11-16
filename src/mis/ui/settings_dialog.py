@@ -296,32 +296,38 @@ class SettingsDialog(QDialog):
         trf = QFormLayout(tr)
         from mis.engines import nmt
 
-        trf.addRow("", _hint("Para el catalán hay traductores especializados del Projecte Aina: más fieles, con "
-                             "mejor catalán y más rápidos que Gemma. Funcionan en este equipo. Para el resto de "
-                             "idiomas se usa el modelo de Ollama."))
-        self.ca_engine = QComboBox()
-        self.ca_engine.addItem("Automático (Aina si está descargado)", "auto")
-        self.ca_engine.addItem("Siempre Aina", "nmt")
-        self.ca_engine.addItem("Siempre el modelo de Ollama", "ollama")
-        self.ca_engine.setCurrentIndex(max(0, self.ca_engine.findData((s.translation_engines or {}).get("ca", "auto"))))
-        trf.addRow("Traducir al catalán con", self.ca_engine)
+        trf.addRow("", _hint("Hay traductores especializados que funcionan en este equipo y son mucho más rápidos que "
+                             "el modelo de Ollama: Aina (Projecte Aina) para el catalán y OPUS-MT (Universidad de "
+                             "Helsinki) de inglés a castellano. Sirven para subtítulos y para libros. Con «Automático» "
+                             "se usan en cuanto los descargas; para el resto de idiomas se usa el modelo de Ollama."))
         self._nmt_tasks: dict = {}
         self._nmt_rows: dict = {}
-        box = QWidget()
-        bl = QVBoxLayout(box)
-        bl.setContentsMargins(0, 0, 0, 6)
-        bl.setSpacing(4)
-        for (src_l, tgt_l), m in nmt.CATALOG.items():
-            if tgt_l != "ca":
-                continue
-            lab = QLabel()
-            lab.setWordWrap(True)
-            btn = QPushButton()
-            btn.setProperty("kind", "flat")
-            btn.clicked.connect(lambda _c=False, m=m: self._download_nmt(m))
-            self._nmt_rows[m.pair] = (m, lab, btn)
-            bl.addWidget(flow_row(lab, btn, hspacing=8))
-        trf.addRow("Traductores Aina", box)
+        self.engine_combos: dict[str, QComboBox] = {}
+        for tgt_l in ("ca", "es"):
+            lang_name = languages.name(tgt_l).lower()
+            combo = QComboBox()
+            combo.addItem("Automático (el especializado si está descargado)", "auto")
+            combo.addItem("Siempre el traductor especializado", "nmt")
+            combo.addItem("Siempre el modelo de Ollama", "ollama")
+            combo.setCurrentIndex(max(0, combo.findData((s.translation_engines or {}).get(tgt_l, "auto"))))
+            self.engine_combos[tgt_l] = combo
+            trf.addRow(f"Traducir al {lang_name} con", combo)
+            box = QWidget()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 6)
+            bl.setSpacing(4)
+            for (_src_l, t), m in nmt.CATALOG.items():
+                if t != tgt_l:
+                    continue
+                lab = QLabel()
+                lab.setWordWrap(True)
+                btn = QPushButton()
+                btn.setProperty("kind", "flat")
+                btn.clicked.connect(lambda _c=False, m=m: self._download_nmt(m))
+                self._nmt_rows[m.pair] = (m, lab, btn)
+                bl.addWidget(flow_row(lab, btn, hspacing=8))
+            trf.addRow(f"Traductores al {lang_name}", box)
+        self.ca_engine = self.engine_combos["ca"]
         self._refresh_nmt()
         self.ollama_url = QLineEdit(s.ollama_url)
         trf.addRow("Dirección de Ollama", self.ollama_url)
@@ -538,7 +544,9 @@ class SettingsDialog(QDialog):
                 continue
             ready = nmt.model_ready(m)
             src = languages.name(m.src)
-            lab.setText(f"{'✓ ' if ready else ''}{src} → catalán" + ("" if ready else f" · unos {m.approx_mb / 1000:.1f} GB".replace(".", ",")))
+            size = f"{m.approx_mb / 1000:.1f} GB".replace(".", ",") if m.approx_mb >= 1000 else f"{m.approx_mb} MB"
+            lab.setText(f"{'✓ ' if ready else ''}{m.family}: {src} → {languages.name(m.tgt).lower()}"
+                        + ("" if ready else f" · unos {size}"))
             btn.setText("Descargar")
             btn.setVisible(not ready)
 
@@ -549,11 +557,13 @@ class SettingsDialog(QDialog):
         if task is not None:
             task.token.cancel()
             return
+        size = f"{m.approx_mb / 1000:.1f} GB".replace(".", ",") if m.approx_mb >= 1000 else f"{m.approx_mb} MB"
+        extra = (" Después se prepara en este equipo (alrededor de un minuto y unos 2 GB de memoria)."
+                 if m.kind == "opus-zip" else "")
         if QMessageBox.question(
             self, "Descargar traductor",
-            f"Se descargará el traductor {m.label} del Projecte Aina (unos {m.approx_mb / 1000:.1f} GB) desde "
-            f"{nmt.SOURCE_HOST}. Licencia Apache 2.0.\n\nSolo se descarga el modelo: tus textos se traducen en "
-            "este equipo y no salen de él.\n\n¿Descargar ahora?".replace("1.9", "1,9"),
+            f"Se descargará el traductor {m.label} (unos {size}) desde {m.host}. Licencia {m.license}.{extra}\n\n"
+            "Solo se descarga el modelo: tus textos se traducen en este equipo y no salen de él.\n\n¿Descargar ahora?",
         ) != QMessageBox.StandardButton.Yes:
             return
         _m, lab, btn = self._nmt_rows[m.pair]
@@ -829,7 +839,8 @@ class SettingsDialog(QDialog):
         s.translation_batch_size = self.batch.value()
         s.translation_context_lines = self.context.value()
         s.translation_temperature = self.temp.value()
-        s.translation_engines = {**(s.translation_engines or {}), "ca": self.ca_engine.currentData()}
+        s.translation_engines = {**(s.translation_engines or {}),
+                                 **{k: c.currentData() for k, c in self.engine_combos.items()}}
         s.glossary = self.glossary.toPlainText()
         s.max_line_chars = self.max_chars.value()
         s.max_lines = self.max_lines.value()

@@ -42,7 +42,7 @@ from mis.subtitles.model import Segment, SubtitleDocument
 
 ProgressCb = Callable[[float | None, str], None]
 
-SOURCE_HOST = "huggingface.co (projecte-aina)"
+SOURCE_HOST = "huggingface.co (projecte-aina)"  # (compatibilidad; cada modelo indica su servidor en .host)
 FLAG_GLOSSARY = "glosario"
 
 
@@ -53,6 +53,11 @@ class NMTModel:
     repo: str
     approx_mb: int = 1900
     family: str = "Aina"
+    kind: str = "hf-ct2"  # hf-ct2: CTranslate2 listo en huggingface.co · opus-zip: Marian original, se convierte aquí
+    url: str = ""  # opus-zip: paquete original
+    sha256: str = ""
+    host: str = "huggingface.co (projecte-aina)"
+    license: str = "Apache 2.0"
 
     @property
     def pair(self) -> str:
@@ -73,6 +78,12 @@ CATALOG: dict[tuple[str, str], NMTModel] = {
         NMTModel("pt", "ca", "projecte-aina/aina-translator-pt-ca"),
         NMTModel("ca", "en", "projecte-aina/aina-translator-ca-en"),
         NMTModel("ca", "es", "projecte-aina/aina-translator-ca-es"),
+        # OPUS-MT (Universidad de Helsinki): inglés → castellano. Se descarga el modelo original
+        # (Marian) del servidor del proyecto y se convierte en este equipo a CTranslate2 int8.
+        NMTModel("en", "es", "Helsinki-NLP/opus-mt-tc-big-en-es", approx_mb=450, family="OPUS-MT", kind="opus-zip",
+                 url="https://object.pouta.csc.fi/Tatoeba-MT-models/eng-spa/"
+                     "opusTCv20210807+bt_transformer-big_2022-03-13.zip",
+                 sha256="", host="object.pouta.csc.fi (OPUS-MT, Universidad de Helsinki)", license="CC BY 4.0"),
     )
 }
 
@@ -100,7 +111,8 @@ def model_ready(m: NMTModel) -> bool:
     d = model_dir(m)
     vocab = (d / "shared_vocabulary.json").exists() or (d / "source_vocabulary.json").exists() \
         or (d / "shared_vocabulary.txt").exists() or (d / "source_vocabulary.txt").exists()
-    return all((d / f).is_file() for f in NEEDED) and vocab
+    spm = (d / "spm.model").is_file() or ((d / "source.spm").is_file() and (d / "target.spm").is_file())
+    return (d / "model.bin").is_file() and spm and vocab
 
 
 def find(src: str | None, tgt: str) -> NMTModel | None:
@@ -145,7 +157,67 @@ def remote_files(m: NMTModel, revision: str = "main") -> tuple[str, list[dict]]:
     return data.get("sha", revision), files
 
 
+def _download_opus(m: NMTModel, cancel: CancelToken | None, progress: ProgressCb | None) -> Path:
+    """Descarga el modelo OPUS-MT original y lo convierte a CTranslate2 (int8) en este equipo."""
+    import shutil
+    import zipfile
+
+    dest = model_dir(m)
+    tmp = dest.with_name(dest.name + ".descargando")
+    shutil.rmtree(tmp, ignore_errors=True)
+    raw = tmp / "original"
+    raw.mkdir(parents=True, exist_ok=True)
+    archive = tmp / "modelo.zip"
+    try:
+        download(m.url, archive, m.sha256 or None, cancel, progress, m.label, timeout=120)
+        from mis.core.download import sha256_file
+
+        archive_sha = sha256_file(archive)
+        if progress:
+            progress(None, f"Preparando {m.label} (un minuto)…")
+        try:
+            with zipfile.ZipFile(archive) as z:
+                for info in z.infolist():
+                    name = Path(info.filename).name  # sin carpetas: nada se escribe fuera
+                    if info.is_dir() or not name or not name.lower().endswith((".npz", ".yml", ".yaml", ".spm")):
+                        continue
+                    with z.open(info) as src, open(raw / name, "wb") as out:
+                        shutil.copyfileobj(src, out)
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise MISError(f"El paquete de {m.label} está dañado.", detail=str(exc)) from exc
+        archive.unlink(missing_ok=True)
+        if cancel is not None and cancel.cancelled:
+            raise CancelledError()
+        out_dir = tmp / "ct2"
+        try:
+            from ctranslate2.converters import OpusMTConverter
+
+            OpusMTConverter(str(raw)).convert(str(out_dir), quantization="int8", force=True)
+        except ImportError as exc:
+            raise DependencyError("Falta el componente que prepara el traductor.",
+                                  hint="Ejecuta Actualizar.bat o reinstala la aplicación.") from exc
+        except Exception as exc:  # noqa: BLE001 - archivo inesperado, memoria…
+            raise MISError(f"No se ha podido preparar {m.label}.",
+                           hint="Cierra otros programas (necesita unos 2 GB de memoria) y vuelve a intentarlo.",
+                           detail=f"{type(exc).__name__}: {exc}") from exc
+        for name in ("source.spm", "target.spm"):
+            if not (raw / name).is_file():
+                raise MISError(f"El paquete de {m.label} no trae su tokenizador ({name}).")
+            shutil.copy2(raw / name, out_dir / name)
+        atomic_write_text(out_dir / "source.json", json.dumps(
+            {"repo": m.repo, "revision": Path(m.url).name, "archive_sha256": archive_sha,
+             "converted": "ctranslate2 int8"}, indent=1))
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        out_dir.replace(dest)
+        return dest
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def download_model(m: NMTModel, cancel: CancelToken | None = None, progress: ProgressCb | None = None) -> Path:
+    if m.kind == "opus-zip":
+        return _download_opus(m, cancel, progress)
     sha, files = remote_files(m)
     dest = model_dir(m)
     tmp = dest.with_name(dest.name + ".descargando")
@@ -270,9 +342,14 @@ def _load(m: NMTModel, threads: int = 0):
             except (RuntimeError, ValueError) as exc:
                 raise MISError(f"No se ha podido cargar el traductor {m.label}.",
                                hint="Vuelve a descargarlo en Ajustes › Traducción.", detail=str(exc)) from exc
-            sp = spm.SentencePieceProcessor(model_file=str(model_dir(m) / "spm.model"))
+            d = model_dir(m)
+            if (d / "spm.model").is_file():
+                sp_src = sp_tgt = spm.SentencePieceProcessor(model_file=str(d / "spm.model"))
+            else:  # OPUS-MT: un tokenizador por idioma
+                sp_src = spm.SentencePieceProcessor(model_file=str(d / "source.spm"))
+                sp_tgt = spm.SentencePieceProcessor(model_file=str(d / "target.spm"))
             _CACHE.clear()  # un modelo a la vez (memoria)
-            _CACHE[key] = (tr, sp)
+            _CACHE[key] = (tr, sp_src, sp_tgt)
         return _CACHE[key]
 
 
@@ -300,7 +377,8 @@ class NMTTranslator:
 
     def translate_texts(self, texts: list[str], cancel: CancelToken | None = None,
                         progress: ProgressCb | None = None, batch: int = 16) -> list[str]:
-        tr, sp = _load(self.model)
+        loaded = _load(self.model)
+        tr, sp, sp_out = loaded[0], loaded[1], loaded[-1]
         out: list[str] = []
         for start in range(0, len(texts), batch):
             if cancel is not None and cancel.cancelled:
@@ -312,7 +390,7 @@ class NMTTranslator:
                                      max_batch_size=batch) if idx else []
             got = [""] * len(chunk)
             for k, r in zip(idx, res):
-                got[k] = sp.decode(r.hypotheses[0]).strip()
+                got[k] = sp_out.decode(r.hypotheses[0]).strip()
             out += got
             if progress:
                 progress(min(1.0, (start + len(chunk)) / max(1, len(texts))), "Traduciendo")
