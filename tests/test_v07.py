@@ -264,3 +264,12 @@ def test_main_window_routes_epub_and_shows_book(qtbot, settings, sample_epub, fa
         assert w.view.tabs.tabText(w.view.tabs.currentIndex()) == "Archivos"
     finally:
         q.shutdown()
+
+
+def test_restore_dialogue_quotes():
+    r = booktrans.restore_quotes
+    assert r('"What a silly man!', "Quin home més ximple!", "ca") == '"Quin home més ximple!'
+    assert r('But it is too late now."', "Però ja és massa tard.", "ca") == 'Però ja és massa tard."'
+    assert r('"Blessed be thy God!" she said.', "¡Beneït sigui el teu Déu!, va dir.", "ca").startswith('"Beneït')
+    assert r('He said "no".', "Va dir que no.", "ca") == "Va dir que no."  # cita interior: no se inventa
+    assert r("Plain.", "Pla.", "ca") == "Pla." and r('"Hi."', '"Hola."', "es") == '"Hola."'

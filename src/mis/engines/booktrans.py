@@ -76,6 +76,31 @@ class _Core:
         return f"{self.pre}{translated}{self.post}"
 
 
+_OPEN, _CLOSE = "\"“«‘'", "\"”»’'"
+
+
+def restore_quotes(source: str, translated: str, tgt: str = "") -> str:
+    """Repone las comillas de diálogo que el traductor especializado suele perder en los extremos
+    de la frase, y quita los signos de apertura (¿ ¡) que no existen en catalán."""
+    t = translated.strip()
+    if tgt == "ca":
+        t = t.replace("¡", "").replace("¿", "")
+    if not t:
+        return t
+    src = source.strip()
+    if src[:1] in _OPEN and t[:1] not in _OPEN:
+        t = src[0] + t
+    m = re.search(r"([\"”»’'])([.,;:!?…]*)$", src)
+    n_quotes = len(re.findall(r"[\"“”«»]", src))
+    outer = src[:1] in _OPEN or n_quotes % 2 == 1  # cierra una cita que abarca la frase (o viene de antes)
+    if m and outer and not re.search(r"[\"”»’'][.,;:!?…]*$", t):
+        # comilla de cierre al final («…head." » o «…reward",»): se coloca igual que en el original
+        end = re.search(r"[.,;:!?…]*$", t).group(0)
+        body = t[: len(t) - len(end)]
+        t = (body + end + m.group(1)) if not m.group(2) else (body + m.group(1) + (end or m.group(2)))
+    return t
+
+
 def unit_key(unit) -> str:
     """Clave por contenido: el mismo texto (p. ej. un título y su entrada en el índice) se traduce una vez."""
     core = unit if isinstance(unit, _Core) else _Core(unit)
@@ -226,6 +251,7 @@ class BookTranslator:
                 if u.has_markup:
                     span_src += [s for s in epub.top_level_spans(u.text) if s not in span_src]
             got = tr.translate_texts(sents + span_src, cancel)
+            got[:len(sents)] = [restore_quotes(src_s, t, self.tgt) for src_s, t in zip(sents, got[:len(sents)])]
             spans = dict(zip(span_src, got[len(sents):]))
             texts = [""] * len(chunk)
             for i, t in zip(owners, got[:len(sents)]):

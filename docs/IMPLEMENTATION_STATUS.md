@@ -73,8 +73,9 @@ Petición del usuario (16 nov 2026): traducir libros EPUB completos en local, de
 | Leer el EPUB, extraer párrafos/títulos/índice y volver a escribirlo sin tocar nada más | probado con libro sintético y con **2 libros reales** de dominio público (Moby-Dick, 213.000 palabras; Children's Literature, 55.000): mismo número de unidades, XML bien formado, resto de archivos idéntico |
 | Cursivas, negritas, enlaces, saltos de línea e imágenes dentro del párrafo | probado (marcas conservadas por el modelo; recolocación si las pierde) · con formato anidado recolocado se conserva solo el exterior |
 | Traducción con el modelo de Ollama (párrafos con contexto y glosario) | probado con Ollama simulado · **validar** calidad y tiempo reales con `gemma3:4b` (estimación: ~10.000 palabras/hora en CPU, sin medir) |
-| Traducción con Aina (inglés y otros → catalán) | probado con modelo simulado; **modelo real en la CI de Windows** (ver resultado abajo) |
+| Traducción con Aina (inglés y otros → catalán) | probado con modelo simulado; **modelo real en la CI de Windows**: libro de 54.733 palabras traducido en 12,2 min (75 palabras/s), 1.084 párrafos, 0 sin traducir, XML válido |
 | Reanudar tras cancelar o apagar; textos repetidos una sola vez | probado |
+| Comillas de diálogo con Aina | la primera prueba real mostró que Aina **pierde las comillas** de los diálogos; ahora se reponen al principio y al final de cada frase · las comillas en mitad de una frase («—dijo ella—») pueden seguir faltando: **validar** |
 | Libros con DRM: se rechazan con explicación | probado |
 | Diálogo «Traducir libro», arrastrar EPUB, Opciones, pestañas adaptadas, portada como miniatura | probado en Linux · validar en Windows |
 | `mis.cli book libro.epub --to ca` | implementado (misma función que el trabajo); sin prueba automática propia |
