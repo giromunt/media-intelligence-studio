@@ -304,7 +304,7 @@ def test_opus_model_download_converts_locally(monkeypatch, tmp_path):
         def __exit__(self, *a):
             return False
 
-    monkeypatch.setattr(dl.urllib.request, "urlopen", lambda req, timeout=0: R(payload))
+    monkeypatch.setattr(dl.urllib.request, "urlopen", lambda req, timeout=0, **kw: R(payload))
     seen = {}
 
     class FakeConverter:
@@ -322,6 +322,15 @@ def test_opus_model_download_converts_locally(monkeypatch, tmp_path):
     fake = types.ModuleType("ctranslate2.converters")
     fake.OpusMTConverter = FakeConverter
     monkeypatch.setitem(sys.modules, "ctranslate2.converters", fake)
+    import dataclasses
+    import hashlib
+
+    from mis.core.errors import MISError
+
+    with pytest.raises(MISError):  # el paquete no coincide con la suma fijada: se descarta
+        nmt.download_model(m)
+    assert not nmt.model_ready(m)
+    m = dataclasses.replace(m, sha256=hashlib.sha256(payload).hexdigest())
     d = nmt.download_model(m)
     assert nmt.model_ready(m) and (d / "source.spm").read_text() == "s"
     assert seen["quant"] == "int8" and "README.md" not in seen["files"] and "fuera.spm" in seen["files"]
@@ -350,3 +359,28 @@ def test_two_tokenizers(settings, monkeypatch):
     monkeypatch.setattr(nmt, "_load", lambda m, threads=0: (FakeTranslator(), FakeSP(), Out()))
     out = nmt.NMTTranslator(settings, nmt.find("en", "es")).translate_texts(["hello there"])
     assert out == ["ES:HELLO THERE"]
+
+
+def test_restore_quotes_drops_dialogue_dash_and_unknown_mark():
+    from mis.engines.booktrans import restore_quotes
+
+    out = restore_quotes('"What dost thou mean by this?" she inquired.', "—¿Qué quieres decir con esto? preguntó ella.", "es")
+    assert out.startswith('"¿Qué') and "—" not in out
+    assert restore_quotes("He left.", "Se fue.", "es") == "Se fue."
+
+
+def test_https_context_uses_system_trust():
+    import ssl
+
+    from mis.core import net
+
+    ctx = net.ssl_context()
+    assert isinstance(ctx, ssl.SSLContext) and ctx.verify_mode == ssl.CERT_REQUIRED
+    assert net.ssl_context() is ctx
+
+
+def test_opus_model_is_pinned():
+    from mis.engines import nmt
+
+    m = nmt.CATALOG[("en", "es")]
+    assert len(m.sha256) == 64 and m.approx_mb > 800

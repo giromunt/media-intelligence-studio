@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from mis import __version__
-from mis.core import paths
+from mis.core import net, paths
 from mis.core.cancel import CancelToken
 from mis.core.download import USER_AGENT, download
 from mis.core.errors import MISError
@@ -96,7 +96,7 @@ def _headers(token: str | None, accept: str = "application/vnd.github+json") -> 
 def _get_json(url: str, token: str | None, timeout: float = 20) -> dict:
     req = urllib.request.Request(url, headers=_headers(token))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with net.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -139,7 +139,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _resolve(asset_api: str, token: str | None) -> str:
     """URL firmada de descarga de un recurso (sin reenviar el token a otro servidor)."""
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = urllib.request.build_opener(_NoRedirect, net.https_handler())
     req = urllib.request.Request(asset_api, headers=_headers(token, "application/octet-stream"))
     try:
         with opener.open(req, timeout=30) as r:  # sin redirección: el propio API sirve el archivo
@@ -157,7 +157,7 @@ def _fetch_text(rel_api: str | None, rel_browser: str | None, token: str | None)
     else:
         url = rel_browser or ""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with net.urlopen(req, timeout=30) as r:
         return r.read().decode("utf-8", "replace")
 
 
@@ -199,7 +199,7 @@ def update_ytdlp(cancel: CancelToken | None = None,
     name = "yt-dlp.exe" if sys.platform == "win32" else "yt-dlp"
     req = urllib.request.Request(YTDLP_BASE + "SHA2-256SUMS", headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with net.urlopen(req, timeout=30) as r:
             sums = r.read().decode("utf-8", "replace")
     except OSError as exc:
         raise MISError("No se ha podido consultar la última versión de yt-dlp.",

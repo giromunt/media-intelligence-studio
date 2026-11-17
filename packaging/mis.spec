@@ -29,6 +29,7 @@ if dicts.is_dir():
     datas.append((str(dicts), "dictionaries"))
 datas += collect_data_files("faster_whisper")  # modelo VAD (silero) en assets
 datas += collect_data_files("yt_dlp")
+datas += collect_data_files("certifi")
 
 binaries = []
 for pkg in ("ctranslate2", "sherpa_onnx", "onnxruntime", "av", "sentencepiece"):
@@ -60,7 +61,7 @@ hidden = (
     + collect_submodules("faster_whisper")
     + collect_submodules("sherpa_onnx")
     + collect_submodules("keyring")
-    + ["ctranslate2", "sentencepiece", "mis.engines.nmt", "mis.engines.epub", "mis.engines.booktrans", "lxml.etree", "yaml", "ctranslate2.converters", "ctranslate2.converters.opus_mt", "ctranslate2.converters.marian", "lxml._elementpath", "av", "tokenizers", "huggingface_hub", "onnxruntime", "numpy", "docx",
+    + ["ctranslate2", "sentencepiece", "mis.engines.nmt", "mis.engines.epub", "mis.engines.booktrans", "lxml.etree", "yaml", "ctranslate2.converters", "ctranslate2.converters.opus_mt", "ctranslate2.converters.marian", "truststore", "certifi", "lxml._elementpath", "av", "tokenizers", "huggingface_hub", "onnxruntime", "numpy", "docx",
        "spylls.hunspell", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "mis.app", "mis.cli",
        "mis.worker_entry"]
 )

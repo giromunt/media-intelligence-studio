@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import copy
 from pathlib import Path
 
@@ -131,8 +133,10 @@ class _FwDownload(QThread):
         except CancelledError:
             self.done.emit(False, "")
         except MISError as exc:
+            logging.getLogger(__name__).warning("Descarga fallida: %s · %s", exc.message, getattr(exc, "detail", ""))
             self.done.emit(False, f"{exc.message}\n{exc.hint}")
         except Exception as exc:  # noqa: BLE001 - no mostrar trazas al usuario
+            logging.getLogger(__name__).exception("Descarga fallida")
             self.done.emit(False, f"No se ha podido descargar el modelo ({type(exc).__name__}).")
 
 
@@ -157,8 +161,10 @@ class _Task(QThread):
         except CancelledError:
             self.done.emit(False, "")
         except MISError as exc:
+            logging.getLogger(__name__).warning("Descarga fallida: %s · %s", exc.message, getattr(exc, "detail", ""))
             self.done.emit(False, f"{exc.message}\n{exc.hint}")
         except Exception as exc:  # noqa: BLE001 - no mostrar trazas al usuario
+            logging.getLogger(__name__).exception("Descarga fallida")
             self.done.emit(False, f"No se ha podido completar la descarga ({type(exc).__name__}).")
 
 
@@ -558,7 +564,7 @@ class SettingsDialog(QDialog):
             task.token.cancel()
             return
         size = f"{m.approx_mb / 1000:.1f} GB".replace(".", ",") if m.approx_mb >= 1000 else f"{m.approx_mb} MB"
-        extra = (" Después se prepara en este equipo (alrededor de un minuto y unos 2 GB de memoria)."
+        extra = (" Después se prepara en este equipo (alrededor de un minuto y unos 2 GB de memoria) y ocupa unos 250 MB."
                  if m.kind == "opus-zip" else "")
         if QMessageBox.question(
             self, "Descargar traductor",

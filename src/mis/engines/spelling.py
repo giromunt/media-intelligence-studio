@@ -78,7 +78,9 @@ def download(langs: list[str] | None = None, directory: Path | None = None, time
     directory = directory or dictionaries_dir()
     directory.mkdir(parents=True, exist_ok=True)
     done = []
-    opener = urllib.request.build_opener()
+    from mis.core import net
+
+    opener = urllib.request.build_opener(net.https_handler())
     for lang in langs or list(SOURCES):
         if lang not in SOURCES or dictionary_files(lang, directory):
             continue

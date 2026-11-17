@@ -198,6 +198,8 @@ def cmd_nmt_download(args) -> int:
         dest = nmt.download_model(m)
     except MISError as exc:
         _safe_print(f"ERROR: {exc.message} {exc.hint}")
+        if getattr(exc, "detail", ""):
+            _safe_print(f"  Detalle: {exc.detail}")
         return 1
     _safe_print(f"  Listo: {dest}")
     return 0

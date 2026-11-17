@@ -80,10 +80,10 @@ CATALOG: dict[tuple[str, str], NMTModel] = {
         NMTModel("ca", "es", "projecte-aina/aina-translator-ca-es"),
         # OPUS-MT (Universidad de Helsinki): inglés → castellano. Se descarga el modelo original
         # (Marian) del servidor del proyecto y se convierte en este equipo a CTranslate2 int8.
-        NMTModel("en", "es", "Helsinki-NLP/opus-mt-tc-big-en-es", approx_mb=450, family="OPUS-MT", kind="opus-zip",
+        NMTModel("en", "es", "Helsinki-NLP/opus-mt-tc-big-en-es", approx_mb=865, family="OPUS-MT", kind="opus-zip",
                  url="https://object.pouta.csc.fi/Tatoeba-MT-models/eng-spa/"
                      "opusTCv20210807+bt_transformer-big_2022-03-13.zip",
-                 sha256="", host="object.pouta.csc.fi (OPUS-MT, Universidad de Helsinki)", license="CC BY 4.0"),
+                 sha256="cd49c94629c84c424b2c310552b9058bf95f531269c91e72fded668b0d5084cf", host="object.pouta.csc.fi (OPUS-MT, Universidad de Helsinki)", license="CC BY 4.0"),
     )
 }
 
@@ -134,7 +134,9 @@ def info(m: NMTModel) -> dict:
 
 def _api(url: str, timeout: float = 30) -> dict | list:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    from mis.core import net
+
+    with net.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -390,7 +392,7 @@ class NMTTranslator:
                                      max_batch_size=batch) if idx else []
             got = [""] * len(chunk)
             for k, r in zip(idx, res):
-                got[k] = sp_out.decode(r.hypotheses[0]).strip()
+                got[k] = " ".join(sp_out.decode(r.hypotheses[0]).replace("\u2047", " ").split())  # ⁇ = símbolo desconocido
             out += got
             if progress:
                 progress(min(1.0, (start + len(chunk)) / max(1, len(texts))), "Traduciendo")

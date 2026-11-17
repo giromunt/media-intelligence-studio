@@ -295,7 +295,7 @@ def test_speaker_model_download_is_verified(monkeypatch, tmp_path):
             return False
 
     monkeypatch.setattr(dl.urllib.request, "urlopen",
-                        lambda req, timeout=0: Resp(archive if req.full_url.endswith(".bz2") else emb))
+                        lambda req, timeout=0, **kw: Resp(archive if req.full_url.endswith(".bz2") else emb))
     speakers.download_models()
     assert speakers.models_ready()
     assert speakers.segmentation_path().read_bytes() == payload
@@ -490,7 +490,7 @@ def test_update_check_and_verified_download(monkeypatch):
          "browser_download_url": "https://github.com/dl/setup.exe.sha256", "size": 1}]}
     seen = []
 
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, **kw):
         url = req.full_url
         seen.append((url, dict(req.header_items())))
         if url.endswith("/releases/latest"):
@@ -519,7 +519,7 @@ def test_update_check_private_repo_message(monkeypatch):
 
     from mis.core import updates
 
-    def nf(req, timeout=0):
+    def nf(req, timeout=0, **kw):
         raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
 
     monkeypatch.setattr(updates.urllib.request, "urlopen", nf)
@@ -539,7 +539,7 @@ def test_ytdlp_update_verifies_checksum(monkeypatch):
     name = "yt-dlp.exe" if sys.platform == "win32" else "yt-dlp"
     sums = f"{hashlib.sha256(b'otro').hexdigest()}  yt-dlp_linux\n{hashlib.sha256(exe).hexdigest()}  {name}\n"
 
-    def fake(req, timeout=0):
+    def fake(req, timeout=0, **kw):
         return _Resp(sums.encode() if req.full_url.endswith("SHA2-256SUMS") else exe)
 
     monkeypatch.setattr(updates.urllib.request, "urlopen", fake)

@@ -146,7 +146,7 @@ def test_download_verifies_and_pins_revision(monkeypatch):
         def __exit__(self, *a):
             return False
 
-    def fake(req, timeout=0):
+    def fake(req, timeout=0, **kw):
         urls.append(req.full_url)
         if "/api/models/" in req.full_url:
             return R(json.dumps(api).encode())

@@ -135,6 +135,11 @@ jobs:
           $out = & "$dir\mis-worker.exe" whisper --audio "$env:RUNNER_TEMP\tono.wav" --output "$env:RUNNER_TEMP\fw.json" --model tiny --model-path $fw --backend faster-whisper --language es
           $out | Write-Output
           if (-not ($out -match '"type": "done"')) { throw "faster-whisper no ha terminado en la app instalada" }
+          # OPUS-MT real dentro de la app instalada: descarga HTTPS, conversión y carga
+          $env:MIS_DATA_DIR = "$env:RUNNER_TEMP\misdata"
+          & "$dir\mis-worker.exe" cli nmt-download en-es
+          if ($LASTEXITCODE -ne 0) { throw "la app instalada no ha podido descargar y preparar OPUS-MT" }
+          Remove-Item Env:MIS_DATA_DIR
           $u = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -PassThru
           if (-not $u.WaitForExit(300000)) { throw "el desinstalador no termina" }
           Start-Sleep -Seconds 5  # el desinstalador se copia a TEMP y termina en segundo plano

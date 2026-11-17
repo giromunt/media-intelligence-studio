@@ -7,15 +7,18 @@ renombra al final: un corte o una cancelación nunca dejan un archivo a medias.
 from __future__ import annotations
 
 import hashlib
+import logging
 import urllib.request
 from pathlib import Path
 from typing import Callable
 
+from mis.core import net
 from mis.core.cancel import CancelToken
 from mis.core.config import replace_with_retry
 from mis.core.errors import CancelledError, MISError
 
 USER_AGENT = "MediaIntelligenceStudio"
+log = logging.getLogger(__name__)
 
 
 def download(url: str, dest: Path, sha256: str | None = None, cancel: CancelToken | None = None,
@@ -26,7 +29,7 @@ def download(url: str, dest: Path, sha256: str | None = None, cancel: CancelToke
     h = hashlib.sha256()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp, open(part, "wb") as fh:
+        with net.urlopen(req, timeout=timeout) as resp, open(part, "wb") as fh:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
             while True:
@@ -46,6 +49,7 @@ def download(url: str, dest: Path, sha256: str | None = None, cancel: CancelToke
         raise
     except OSError as exc:
         part.unlink(missing_ok=True)
+        log.warning("Descarga fallida de %s: %s: %s", url, type(exc).__name__, exc)
         raise MISError(f"No se ha podido descargar {label or dest.name}.",
                        hint="Comprueba la conexión a Internet y vuelve a intentarlo.", detail=f"{url}: {exc}") from exc
     if sha256 and h.hexdigest() != sha256.lower():

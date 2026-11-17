@@ -21,3 +21,6 @@ sentencepiece>=0.2
 lxml>=5
 # v0.7: preparar el traductor OPUS-MT (inglés → castellano).
 pyyaml>=6
+# Verificación HTTPS con los certificados de Windows (descargas de modelos y actualizaciones).
+truststore>=0.10
+certifi

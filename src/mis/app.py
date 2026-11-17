@@ -34,6 +34,21 @@ def _install_excepthook() -> None:
     sys.excepthook = hook
 
 
+def _install_qt_translation(app) -> None:
+    """Botones estándar de Qt (Sí/No, Aceptar, Cancelar…) en castellano."""
+    try:
+        from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+
+        tr = QTranslator(app)
+        if tr.load(QLocale(QLocale.Language.Spanish, QLocale.Country.Spain), "qtbase", "_",
+                   QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(tr)
+        else:
+            log.info("No se han encontrado las traducciones de Qt")
+    except Exception:  # noqa: BLE001 - cosmético: nunca impedir el arranque
+        log.exception("Traducciones de Qt")
+
+
 def _first_run(settings):
     """Versión instalada, primera vez: ofrecer los trabajos y ajustes de una copia portátil anterior."""
     from mis.core import migration, paths
@@ -102,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationVersion(__version__)
     app.setWindowIcon(app_icon())
     apply_theme(app)
+    _install_qt_translation(app)
     _install_excepthook()
 
     settings = _first_run(load_settings())

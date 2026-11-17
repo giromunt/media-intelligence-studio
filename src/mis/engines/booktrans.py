@@ -88,6 +88,10 @@ def restore_quotes(source: str, translated: str, tgt: str = "") -> str:
     if not t:
         return t
     src = source.strip()
+    if src[:1] in _OPEN:
+        # el traductor a veces cambia la comilla inicial por una raya de diálogo («—¿Qué…»): se
+        # conserva el estilo del original (comillas) para no mezclar los dos en el mismo libro
+        t = re.sub(r"^([\"“«]?)\s*[—–-]+\s*(?=[¿¡\w])", r"\1", t)
     if src[:1] in _OPEN and t[:1] not in _OPEN:
         t = src[0] + t
     m = re.search(r"([\"”»’'])([.,;:!?…]*)$", src)
