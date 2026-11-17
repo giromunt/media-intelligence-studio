@@ -355,7 +355,8 @@ class JobView(QWidget):
 
     def _sync_activity(self) -> None:
         busy = getattr(self, "_busy", False)
-        self.preview.setVisible(busy and not getattr(self, "compact", False) and not job.is_book)  # libros: sin transcripción
+        is_book = self.job is not None and self.job.is_book  # libros: no hay transcripción que mostrar
+        self.preview.setVisible(busy and not getattr(self, "compact", False) and not is_book)
 
     # ------------------------------------------------------------------
     @staticmethod
