@@ -355,7 +355,7 @@ class JobView(QWidget):
 
     def _sync_activity(self) -> None:
         busy = getattr(self, "_busy", False)
-        self.preview.setVisible(busy and not getattr(self, "compact", False))
+        self.preview.setVisible(busy and not getattr(self, "compact", False) and not job.is_book)  # libros: sin transcripción
 
     # ------------------------------------------------------------------
     @staticmethod

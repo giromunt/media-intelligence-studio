@@ -252,3 +252,5 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 - **probado (pruebas automáticas)** Una sola ventana: abrir la app por segunda vez muestra la que ya está abierta (`QLocalServer`).
 - **probado (pruebas automáticas)** «Importar archivos…» empieza en la última carpeta usada o en Descargas.
 - **pendiente** Coherencia de nombres y términos entre frases (Marta/Martha, «keeper»): solo con glosario. Ajustes tarda unos segundos en abrirse.
+- **probado (PC del usuario, 17-11-2026 11:43)** Instalador 0.7.2: pantalla de inicio con los dos módulos y recuento de trabajos (3 vídeos, 1 libro); abrir la app otra vez no crea una segunda ventana; módulo Libros con «Traducir un libro…». EPUB de prueba retraducido con OPUS-MT en 4 s: todas las comillas de los diálogos en su sitio, coma tras la comilla de cierre y sin espacios sobrantes. Queda: algún tramo suelto pierde contexto («I have not» → «No tengo») y nombres incoherentes (Marta/Martha) sin glosario.
+- **corregido** En los libros ya no aparece el recuadro «Transcripción en directo» mientras se traducen.
