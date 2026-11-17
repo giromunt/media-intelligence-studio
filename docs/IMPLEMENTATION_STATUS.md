@@ -235,3 +235,12 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 15. Ajustes › Hablantes › descargar modelos; crear un trabajo de una entrevista con «Identificar quién habla» y el número de personas; poner nombres en el Editor y «Regenerar archivos».
 16. Vocabulario con un nombre que Whisper suela escribir mal; comprobar el resultado.
 17. Ajustes › Herramientas › «Actualizar yt-dlp» y descargar un vídeo de YouTube.
+
+## v0.7.1 — prueba real en el PC del usuario (17-11-2026)
+
+- **probado** Instalador 0.7.1 sobre 0.7.0 en Windows 11 (por usuario, sin tocar `D:\Whisper`); la app ofrece seguir con la copia anterior y conserva sus 3 trabajos.
+- **probado** Descarga y preparación de OPUS-MT desde Ajustes › Traducción en la app instalada (865 MB de descarga, unos 250 MB en disco). Con 0.7.0 fallaba al instante en este PC; corregido verificando HTTPS con los certificados de Windows (`mis/core/net.py`, truststore con certifi de reserva). La causa exacta no quedó registrada con 0.7.0 (ahora sí se registra).
+- **probado** Libro EPUB corto (289 palabras, 24 párrafos) inglés → castellano con OPUS-MT: 4 s; formato, índice, cursivas y metadatos conservados.
+- **probado (CI, Windows, CPU)** Libro real de 54.733 palabras con OPUS-MT: 19,5 min; subtítulos en→es correctos.
+- **parcial** Calidad del castellano: fluida, pero en diálogos se pierden comillas interiores («“¿Le has preguntado…? sugirió»), se mezclan comillas rectas y tipográficas, queda algún espacio antes de coma y no hay coherencia de nombres/términos (Marta/Martha, «keeper» → «portero»). El glosario del libro mitiga lo último.
+- **problemas conocidos** La app permite abrir dos instancias a la vez; el selector de «Importar archivos…» empieza en la carpeta del programa; la tanda «Pruebas en Windows» de CI se quedó colgada una vez (cancelada a los 30 min, sin diagnosticar).
