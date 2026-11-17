@@ -85,6 +85,20 @@ class JobView(QWidget):
     cancel_requested = Signal(str)
     remove_requested = Signal(str)
     show_new_job = Signal()
+    EMPTY = {
+        "media": ("Añade un vídeo para empezar",
+                  "Pega un enlace de YouTube o X en la barra superior, o arrastra aquí vídeos, audios o subtítulos. "
+                  "Todo se procesa en este ordenador.", "Nuevo trabajo"),
+        "books": ("Añade un libro para empezar",
+                  "Elige un libro EPUB (o arrástralo aquí) y el idioma al que quieres traducirlo. Se conserva el "
+                  "formato y todo se procesa en este ordenador.", "Traducir un libro…"),
+    }
+
+    def set_empty_mode(self, module: str | None) -> None:
+        title, text, button = self.EMPTY["books" if module == "books" else "media"]
+        self.empty_title.setText(title)
+        self.empty_text.setText(text)
+        self.empty_btn.setText(button)
     options_requested = Signal(str)
     redo_requested = Signal(str, str)  # id, etapa
     trim_requested = Signal(str, object, object)  # id, inicio, fin
@@ -111,16 +125,15 @@ class JobView(QWidget):
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(logo)
         el.addSpacing(14)
-        t = QLabel("Añade un vídeo para empezar")
+        t = self.empty_title = QLabel("Añade un vídeo para empezar")
         t.setObjectName("EmptyTitle")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        d = QLabel("Pega un enlace de YouTube o X en la barra superior, o arrastra aquí vídeos, audios o subtítulos. "
-                   "Todo se procesa en este ordenador.")
+        d = self.empty_text = QLabel(self.EMPTY["media"][1])
         d.setObjectName("Muted")
         d.setAlignment(Qt.AlignmentFlag.AlignCenter)
         d.setWordWrap(True)
         d.setMaximumWidth(520)
-        b = QPushButton("Nuevo trabajo")
+        b = self.empty_btn = QPushButton("Nuevo trabajo")
         b.setProperty("kind", "primary")
         b.clicked.connect(self.show_new_job.emit)
         row = QHBoxLayout()

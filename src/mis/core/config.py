@@ -91,6 +91,7 @@ class Settings:
     # --- Interfaz / último trabajo ---
     last_options: dict = field(default_factory=dict)
     window_geometry: str = ""
+    last_import_dir: str = ""  # carpeta del último «Importar archivos…»
     settings_version: int = 2
 
     # ------------------------------------------------------------------

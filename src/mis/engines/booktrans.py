@@ -105,6 +105,111 @@ def restore_quotes(source: str, translated: str, tgt: str = "") -> str:
     return t
 
 
+# ---------------------------------------------------------------------------
+# Diálogos: el traductor especializado pierde o cambia las comillas que van en
+# medio de la frase. Se separa el párrafo en tramos (lo dicho / la narración),
+# se traduce cada tramo sin comillas y se vuelven a poner las del original.
+# ---------------------------------------------------------------------------
+
+_PAIRS = {"“": "”", "«": "»", '"': '"'}
+_GLUE = ",.;:!?…"
+
+
+def dialogue_segments(text: str) -> list[tuple[str, str, str]] | None:
+    """Tramos ``(apertura, texto, cierre)`` de un párrafo; la narración lleva apertura y cierre
+    vacíos. ``None`` si no hay comillas dobles o no cuadran (se traduce entonces como antes)."""
+    if not any(q in text for q in _PAIRS):
+        return None
+    segs: list[tuple[str, str, str]] = []
+    i, n, buf = 0, len(text), ""
+    while i < n:
+        ch = text[i]
+        if ch in _PAIRS:
+            close = _PAIRS[ch]
+            j = text.find(close, i + 1)
+            if ch == '"' and j < 0:
+                return None  # comilla recta suelta: no se sabe si abre o cierra
+            if buf.strip():
+                segs.append(("", buf.strip(), ""))
+            buf = ""
+            if j < 0:  # la cita sigue en el párrafo siguiente: sin cierre
+                inner, end = text[i + 1:], n
+                closing = ""
+            else:
+                inner, end, closing = text[i + 1:j], j + 1, close
+            if any(q in inner for q in "“«"):
+                return None  # citas anidadas
+            if inner.strip():
+                segs.append((ch, inner.strip(), closing))
+            i = end
+            continue
+        if ch in "”»":
+            return None  # cierre sin apertura (viene del párrafo anterior)
+        buf += ch
+        i += 1
+    if buf.strip():
+        segs.append(("", buf.strip(), ""))
+    return segs if any(s[0] for s in segs) else None
+
+
+def _fit_fragment(source: str, translated: str) -> str:
+    """Ajusta la traducción de un tramo suelto al papel que tenía en la frase original."""
+    t = translated.strip()
+    if not t:
+        return t
+    src = source.strip()
+    end = src[-1]
+    if end in ",;:":  # «…come,» → la coma del original, no el punto que añade el traductor
+        t = t.rstrip(".,;: ") + end
+    elif end.isalnum():
+        t = t.rstrip(". ")
+    lead = len(t) - len(t.lstrip("¿¡"))
+    if src[0].islower() and t[lead:lead + 1].isupper():
+        word = re.match(r"\w+", t[lead:])
+        if not (word and re.search(rf"\b{re.escape(word.group(0))}\b", src)):  # no es un nombre propio
+            t = t[:lead] + t[lead].lower() + t[lead + 1:]
+    return t
+
+
+def join_dialogue(parts: list[tuple[str, str, str]], tgt: str = "") -> str:
+    """Une los tramos ya traducidos con las comillas del original. En castellano y catalán la
+    coma y el punto van detrás de la comilla de cierre («…venido”, dijo»)."""
+    out = ""
+    for opening, text, closing in parts:
+        text = text.strip()
+        if not text:
+            continue
+        if opening:
+            tail = ""
+            if closing and tgt in ("es", "ca") and text[-1] in ",." and not text.endswith("..."):
+                tail, text = text[-1], text[:-1].rstrip()
+            piece = f"{opening}{text}{closing}{tail}"
+        else:
+            piece = text
+        if out and not (piece[0] in _GLUE and out[-1] in "”»\""):
+            if piece[0] in _GLUE:
+                out = out.rstrip()
+            else:
+                out += " "
+        out += piece
+    return out
+
+
+def _strip_quotes(text: str, start: bool) -> str:
+    """Comillas o rayas que el traductor pone por su cuenta en el borde de un tramo."""
+    return re.sub(r"^[\"“”«»—–-]+\s*(?=[¿¡\w])", "", text) if start else re.sub(r"[\"“”«»]+$", "", text).rstrip()
+
+
+def tidy(text: str, tgt: str = "") -> str:
+    """Espacios sobrantes que deja el traductor («Hale , y»)."""
+    t = " ".join(text.split())
+    if tgt != "fr":  # en francés el espacio antes de ; : ! ? es correcto
+        t = re.sub(r"\s+([,.;:!?…])", r"\1", t)
+    if tgt == "ca":
+        t = t.replace("¡", "").replace("¿", "")
+    return t
+
+
 def unit_key(unit) -> str:
     """Clave por contenido: el mismo texto (p. ej. un título y su entrada en el índice) se traduce una vez."""
     core = unit if isinstance(unit, _Core) else _Core(unit)
@@ -243,23 +348,41 @@ class BookTranslator:
             if cancel is not None and cancel.cancelled:
                 raise CancelledError()
             chunk = pending[start:start + 24]
-            sents, owners = [], []
+            sents: list[str] = []
+            plans: list[list] = []  # por párrafo: tramos (apertura, cierre, índices de sus frases)
             span_src: list[str] = []
-            for i, u in enumerate(chunk):
+            for u in chunk:
                 text = u.plain
                 for a, b in self.glossary:
                     text = nmt._term_re(a).sub(b, text)
-                for s in split_sentences(text):
-                    sents.append(s)
-                    owners.append(i)
+                found = dialogue_segments(text)
+                segs = found or [("", text, "")]
+                plan = []
+                for opening, seg, closing in segs:
+                    idx = []
+                    for s in split_sentences(seg):
+                        idx.append(len(sents))
+                        sents.append(s)
+                    plan.append((opening, closing, idx, found is not None))
+                plans.append(plan)
                 if u.has_markup:
                     span_src += [s for s in epub.top_level_spans(u.text) if s not in span_src]
             got = tr.translate_texts(sents + span_src, cancel)
-            got[:len(sents)] = [restore_quotes(src_s, t, self.tgt) for src_s, t in zip(sents, got[:len(sents)])]
             spans = dict(zip(span_src, got[len(sents):]))
-            texts = [""] * len(chunk)
-            for i, t in zip(owners, got[:len(sents)]):
-                texts[i] = (texts[i] + " " + t).strip()
+            texts = []
+            for plan in plans:
+                parts = []
+                for opening, closing, idx, split in plan:
+                    if split:  # tramo de un diálogo: sin comillas propias, ajustado a su sitio
+                        done = [tidy(got[k], self.tgt) for k in idx]
+                        if done:
+                            done[0] = _strip_quotes(done[0], start=True)
+                            done[-1] = _strip_quotes(done[-1], start=False)
+                            done = [_fit_fragment(sents[k], d) for k, d in zip(idx, done)]
+                    else:
+                        done = [tidy(restore_quotes(sents[k], got[k], self.tgt), self.tgt) for k in idx]
+                    parts.append((opening, " ".join(d for d in done if d), closing))
+                texts.append(join_dialogue(parts, self.tgt) if plan and plan[0][3] else (parts[0][1] if parts else ""))
             for u, t in zip(chunk, texts):
                 flags = []
                 if u.has_markup:

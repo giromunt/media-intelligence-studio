@@ -58,9 +58,27 @@ def _hfw(w: QWidget) -> None:
     w.setSizePolicy(sp)
 
 
-def pick_media_files(parent) -> list[str]:
-    files, _ = QFileDialog.getOpenFileNames(parent, "Elegir vídeos, audios, subtítulos o libros EPUB", "",
-                                            MEDIA_FILTER)
+BOOK_FILTER = "Libros (*.epub);;Todos los archivos (*)"
+
+
+def start_dir(settings=None) -> str:
+    """Carpeta inicial del selector: la última usada o, si no, Descargas (nunca la del programa)."""
+    from pathlib import Path
+
+    last = getattr(settings, "last_import_dir", "") if settings is not None else ""
+    for cand in (last, Path.home() / "Downloads", Path.home()):
+        if cand and Path(cand).is_dir():
+            return str(cand)
+    return ""
+
+
+def pick_media_files(parent, settings=None, books: bool = False) -> list[str]:
+    from pathlib import Path
+
+    title = "Elegir libros EPUB" if books else "Elegir vídeos, audios, subtítulos o libros EPUB"
+    files, _ = QFileDialog.getOpenFileNames(parent, title, start_dir(settings), BOOK_FILTER if books else MEDIA_FILTER)
+    if files and settings is not None:
+        settings.last_import_dir = str(Path(files[0]).parent)
     return files
 
 

@@ -62,7 +62,7 @@ hidden = (
     + collect_submodules("sherpa_onnx")
     + collect_submodules("keyring")
     + ["ctranslate2", "sentencepiece", "mis.engines.nmt", "mis.engines.epub", "mis.engines.booktrans", "lxml.etree", "yaml", "ctranslate2.converters", "ctranslate2.converters.opus_mt", "ctranslate2.converters.marian", "truststore", "certifi", "lxml._elementpath", "av", "tokenizers", "huggingface_hub", "onnxruntime", "numpy", "docx",
-       "spylls.hunspell", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "mis.app", "mis.cli",
+       "spylls.hunspell", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "PySide6.QtNetwork", "mis.app", "mis.cli",
        "mis.worker_entry"]
 )
 excludes = ["torch", "tensorflow", "matplotlib", "tkinter", "IPython", "pytest", "PyQt5", "PyQt6", "pandas", "scipy",

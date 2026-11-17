@@ -384,3 +384,100 @@ def test_opus_model_is_pinned():
 
     m = nmt.CATALOG[("en", "es")]
     assert len(m.sha256) == 64 and m.approx_mb > 800
+
+
+def test_dialogue_segments_and_join():
+    seg, join = booktrans.dialogue_segments, booktrans.join_dialogue
+    t = "“You shouldn’t have come,” said the keeper. “Nobody climbs these stairs.”"
+    assert seg(t) == [("“", "You shouldn’t have come,", "”"), ("", "said the keeper.", ""),
+                      ("“", "Nobody climbs these stairs.", "”")]
+    assert seg("“What took you so long?”") == [("“", "What took you so long?", "”")]
+    assert seg("“It goes on in the next paragraph.") == [("“", "It goes on in the next paragraph.", "")]
+    assert seg("No quotes here.") is None and seg('one " stray') is None and seg("closes only.”") is None
+    out = join([("“", "No deberías haber venido,", "”"), ("", "dijo el farero.", ""),
+                ("“", "Nadie sube estas escaleras.", "”")], "es")
+    assert out == "“No deberías haber venido”, dijo el farero. “Nadie sube estas escaleras”."
+    assert join([("“", "Why so long?", "”"), ("", ", she shouted.", "")], "en") == "“Why so long?”, she shouted."
+    assert booktrans._fit_fragment("said the keeper,", "Dijo el portero.") == "dijo el portero,"
+    assert booktrans._fit_fragment("Martha said", "Martha dijo.") == "Martha dijo"
+    assert booktrans.tidy("No lo he hecho dijo el señor Hale , y no", "es") == "No lo he hecho dijo el señor Hale, y no"
+    assert booktrans.tidy("Qui est là ?", "fr") == "Qui est là ?"
+
+
+def test_book_dialogue_keeps_inner_quotes(monkeypatch, tmp_path, settings):
+    """El traductor especializado pierde las comillas interiores: se reponen por tramos."""
+    class Lossy:
+        def __init__(self, *a, **k):
+            pass
+
+        def check_ready(self):
+            pass
+
+        def translate_texts(self, texts, cancel=None, progress=None, batch=16):
+            # como el traductor real: sin comillas, con mayúscula y punto final propios
+            return ["T" + t.strip("“”\"").rstrip(",")[1:] + ("" if t.rstrip()[-1] in ".?!" else ".") for t in texts]
+
+    monkeypatch.setattr(nmt, "NMTTranslator", Lossy)
+    monkeypatch.setattr(nmt, "model_ready", lambda m: True)
+    monkeypatch.setattr(nmt, "package_available", lambda: True)
+    ch = ('<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head>'
+          "<body><p>“Have you asked him?” his clerk suggested. “He signed it, after all.”</p>"
+          "<p>“I have not,” said Hale, “and I won’t.”</p></body></html>")
+    src = make_epub(tmp_path / "d.epub", {"OEBPS/ch1.xhtml": ch})
+    dest = tmp_path / "d.es.epub"
+    booktrans.translate_book(settings, src, dest, "es", tmp_path / "w", src="en")
+    with zipfile.ZipFile(dest) as z:
+        body = z.read("OEBPS/ch1.xhtml").decode("utf-8")
+    assert "“Tave you asked him?” tis clerk suggested. “Te signed it, after all”." in body
+    assert "“T have not”, taid Hale, “tnd I won’t”." in body  # «and…» continúa la frase: minúscula
+
+
+def test_home_and_modules(qtbot, settings, tmp_path, sample_epub):
+    from mis.ui.main_window import MainWindow
+
+    store = JobStore(settings.resolved_workspace())
+    video = store.create(SourceKind.URL, "https://youtu.be/x", JobOptions(), "Un vídeo")
+    book = store.create(SourceKind.BOOK, str(sample_epub), JobOptions(), "Un libro")
+    w = MainWindow(settings, store=store, run_diagnostics=False)
+    qtbot.addWidget(w)
+    w.resize(1300, 800)
+    w.show()
+    # al abrir: pantalla de inicio con las dos opciones y sin controles de un módulo concreto
+    assert w.module is None and w.pages.currentWidget() is w.home
+    assert not w.url_bar.isVisible() and not w.new_btn.isVisible() and not w.import_btn.isVisible()
+    assert "1 trabajo" in w.home.cards["media"].info.text() and "1 libro" in w.home.cards["books"].info.text()
+
+    w.home.cards["books"].click()
+    assert w.module == "books" and w.pages.currentIndex() == 1
+    assert list(w.rows) == [book.id] and w.side_title.text() == "Libros"
+    assert not w.url_bar.isVisible() and w.new_btn.isVisible() and "libro" in w.new_btn.text().lower()
+    assert w.tabs["books"].isChecked() and not w.tabs["media"].isChecked()
+
+    w.tabs["media"].click()
+    assert w.module == "media" and list(w.rows) == [video.id] and w.url_bar.isVisible() and w.import_btn.isVisible()
+    assert w.new_btn.text() == "Nuevo trabajo"
+
+    w.home_btn.click()
+    assert w.module is None and w.pages.currentWidget() is w.home
+    # un trabajo creado desde otro módulo lleva a su módulo
+    w._show_created(book.id, "books")
+    assert w.module == "books" and w.current_id() == book.id
+    w.queue.shutdown()
+
+
+def test_file_picker_starts_in_user_folder(tmp_path, settings, monkeypatch):
+    from mis.ui import new_job_dialog as nj
+
+    settings.last_import_dir = str(tmp_path)
+    assert nj.start_dir(settings) == str(tmp_path)
+    settings.last_import_dir = str(tmp_path / "ya-no-existe")
+    assert nj.start_dir(settings) and "ya-no-existe" not in nj.start_dir(settings)
+    seen = {}
+
+    def fake(parent, title, directory, flt):
+        seen.update(title=title, directory=directory, flt=flt)
+        return [str(tmp_path / "a.epub")], ""
+
+    monkeypatch.setattr(nj.QFileDialog, "getOpenFileNames", fake)
+    assert nj.pick_media_files(None, settings, books=True) == [str(tmp_path / "a.epub")]
+    assert seen["flt"].startswith("Libros") and settings.last_import_dir == str(tmp_path)

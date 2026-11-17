@@ -112,6 +112,18 @@ QToolTip {{ background: {c['ink']}; color: white; border: none; padding: 6px 8px
 #Faint {{ color: {c['faint']}; }}
 #SectionTitle {{ font-size: 11pt; font-weight: 600; }}
 #EmptyTitle {{ font-size: 14pt; font-weight: 600; }}
+#HomePage {{ background: {c['bg']}; }}
+#HomeTitle {{ font-size: 18pt; font-weight: 600; color: {c['ink']}; }}
+QPushButton#ModuleCard {{ background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 14px; text-align: left; padding: 0; min-height: 290px; min-width: 250px; }}
+QPushButton#ModuleCard:hover {{ border: 2px solid {c['primary']}; background: #FBFCFF; }}
+QPushButton#ModuleCard:focus {{ border: 2px solid {c['primary']}; }}
+#CardTitle {{ font-size: 14pt; font-weight: 600; color: {c['ink']}; }}
+#CardInfo {{ color: {c['faint']}; }}
+#CardAction {{ color: {c['primary']}; font-weight: 600; }}
+#TopBar QPushButton[kind="tab"] {{ border: none; border-radius: 6px; color: #C9CEF2; padding: 6px 12px; }}
+#TopBar QPushButton[kind="tab"]:hover {{ background: rgba(255,255,255,0.10); color: white; }}
+#TopBar QPushButton[kind="tab"]:checked {{ background: rgba(255,255,255,0.18); color: white; font-weight: 600; }}
+#TopBar QPushButton[kind="logo"] {{ border: none; background: transparent; padding: 0; }}
 
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 6px;

@@ -244,3 +244,11 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 - **probado (CI, Windows, CPU)** Libro real de 54.733 palabras con OPUS-MT: 19,5 min; subtítulos en→es correctos.
 - **parcial** Calidad del castellano: fluida, pero en diálogos se pierden comillas interiores («“¿Le has preguntado…? sugirió»), se mezclan comillas rectas y tipográficas, queda algún espacio antes de coma y no hay coherencia de nombres/términos (Marta/Martha, «keeper» → «portero»). El glosario del libro mitiga lo último.
 - **problemas conocidos** La app permite abrir dos instancias a la vez; el selector de «Importar archivos…» empieza en la carpeta del programa; la tanda «Pruebas en Windows» de CI se quedó colgada una vez (cancelada a los 30 min, sin diagnosticar).
+
+## v0.7.2 — módulos, diálogos y una sola ventana (17-11-2026)
+
+- **probado (pruebas automáticas)** Pantalla de inicio al abrir: tarjetas «Vídeos y audio» y «Libros EPUB». Cada módulo muestra solo sus trabajos y sus controles (en Libros, «Traducir un libro…»); se cambia con las pestañas de la barra superior y el logo vuelve al inicio. Un trabajo creado o soltado lleva a su módulo. La cola sigue en marcha en cualquier pantalla.
+- **probado (pruebas automáticas)** Diálogos en libros con traductor especializado (Aina y OPUS-MT): el párrafo se parte en tramos «lo dicho / narración», se traduce cada tramo sin comillas y se reponen las del original; coma y punto tras la comilla de cierre en castellano y catalán; sin espacios antes de la puntuación. Limitaciones: no se tratan las comillas simples (‘…’) ni las citas anidadas (se traducen como antes); los tramos sueltos pierden algo de contexto.
+- **probado (pruebas automáticas)** Una sola ventana: abrir la app por segunda vez muestra la que ya está abierta (`QLocalServer`).
+- **probado (pruebas automáticas)** «Importar archivos…» empieza en la última carpeta usada o en Descargas.
+- **pendiente** Coherencia de nombres y términos entre frases (Marta/Martha, «keeper»): solo con glosario. Ajustes tarda unos segundos en abrirse.

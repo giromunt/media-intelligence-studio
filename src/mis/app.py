@@ -49,6 +49,46 @@ def _install_qt_translation(app) -> None:
         log.exception("Traducciones de Qt")
 
 
+INSTANCE_KEY = f"{APP_ID}-instancia"
+
+
+def _activate_running_instance() -> bool:
+    """Si la aplicación ya está abierta, le pide que muestre su ventana. Dos copias a la vez
+    compartirían la carpeta de trabajo y la cola, y podrían pisarse los trabajos."""
+    from PySide6.QtNetwork import QLocalSocket
+
+    sock = QLocalSocket()
+    sock.connectToServer(INSTANCE_KEY)
+    if not sock.waitForConnected(400):
+        return False
+    sock.write(b"mostrar")
+    sock.waitForBytesWritten(400)
+    sock.disconnectFromServer()
+    return True
+
+
+def _listen_for_instances(app, window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtNetwork import QLocalServer
+
+    server = QLocalServer(app)
+    QLocalServer.removeServer(INSTANCE_KEY)  # resto de un cierre brusco (solo afecta fuera de Windows)
+
+    def show() -> None:
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.close()
+        window.setWindowState((window.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    server.newConnection.connect(show)
+    if not server.listen(INSTANCE_KEY):
+        log.warning("No se puede vigilar una segunda instancia: %s", server.errorString())
+    return server
+
+
 def _first_run(settings):
     """Versión instalada, primera vez: ofrecer los trabajos y ajustes de una copia portátil anterior."""
     from mis.core import migration, paths
@@ -120,8 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     _install_qt_translation(app)
     _install_excepthook()
 
+    if _activate_running_instance():
+        log.info("Ya hay una ventana abierta: se muestra esa y esta copia termina")
+        return 0
+
     settings = _first_run(load_settings())
     window = MainWindow(settings)
+    app._instance_server = _listen_for_instances(app, window)  # noqa: SLF001 - mantener vivo el servidor
     window.show()
     return app.exec()
 

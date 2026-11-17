@@ -6,8 +6,8 @@ import logging
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt, QThread, QTimer
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QByteArray, QSize, Qt, QThread, QTimer
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
     QApplication,
@@ -20,7 +20,9 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -31,6 +33,7 @@ from mis.engines import diagnostics as diag
 from mis.jobs.model import STAGE_ACTIVITY, STATUS_LABELS, Job, JobStatus, SourceKind, Stage
 from mis.jobs.queue import JobQueue
 from mis.jobs.store import JobStore, classify_path
+from mis.ui.home_page import MODULES, HomePage
 from mis.ui.diagnostics_dialog import DiagnosticsDialog, DiagnosticsRunner
 from mis.ui.job_view import JobView
 from mis.ui.new_job_dialog import NewJobDialog, pick_media_files
@@ -43,7 +46,7 @@ log = logging.getLogger(__name__)
 
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, store: JobStore | None = None, queue: JobQueue | None = None,
-                 run_diagnostics: bool = True) -> None:
+                 run_diagnostics: bool = True, start_module: str | None = None) -> None:
         super().__init__()
         self.settings = settings
         self.store = store or JobStore(settings.resolved_workspace())
@@ -52,6 +55,7 @@ class MainWindow(QMainWindow):
         self.rows: dict[str, tuple[QListWidgetItem, JobRow]] = {}
         self.live: dict[str, tuple[float, str]] = {}
         self.checks: list = []
+        self.module: str | None = None  # None = pantalla de inicio; «media» o «books»
 
         self.setWindowTitle(APP_NAME)
         self.setMinimumSize(780, 520)
@@ -73,7 +77,7 @@ class MainWindow(QMainWindow):
         self.view.run_requested.connect(self.run_job)
         self.view.cancel_requested.connect(self.cancel_job)
         self.view.remove_requested.connect(self.remove_job)
-        self.view.show_new_job.connect(lambda: self.new_job())
+        self.view.show_new_job.connect(self.new_for_module)
         self.view.options_requested.connect(self.edit_job_options)
         self.view.redo_requested.connect(self.redo_stage)
         self.view.trim_requested.connect(self.apply_trim)
@@ -83,7 +87,12 @@ class MainWindow(QMainWindow):
         split.setSizes([310, 1010])
         self._user_side = False
         split.splitterMoved.connect(lambda *_: setattr(self, "_user_side", True))
-        root.addWidget(split, 1)
+        self.home = HomePage()
+        self.home.chosen.connect(self.set_module)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.home)
+        self.pages.addWidget(split)
+        root.addWidget(self.pages, 1)
         self.setCentralWidget(central)
 
         self.status_label = QLabel()
@@ -102,7 +111,7 @@ class MainWindow(QMainWindow):
 
         act = QAction("Nuevo trabajo", self)
         act.setShortcut(QKeySequence.StandardKey.New)
-        act.triggered.connect(lambda: self.new_job())
+        act.triggered.connect(self.new_for_module)
         self.addAction(act)
         paste = QAction("Pegar enlace", self)
         paste.setShortcut(QKeySequence("Ctrl+L"))
@@ -114,6 +123,7 @@ class MainWindow(QMainWindow):
         self._timer.start(1000)
 
         self._place_window(settings.window_geometry)
+        self.set_module(start_module)
 
         recovered = self.store.recover_interrupted()
         self.reload_jobs()
@@ -163,9 +173,16 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(16, 10, 16, 10)
         lay.setSpacing(10)
-        logo = QLabel()
-        logo.setPixmap(logo_pixmap(34))
-        logo.setToolTip("Media Intelligence Studio")
+        logo = QPushButton()
+        logo.setProperty("kind", "logo")
+        logo.setIcon(QIcon(logo_pixmap(34)))
+        logo.setIconSize(QSize(34, 34))
+        logo.setFixedSize(38, 38)
+        logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        logo.setToolTip("Inicio: elegir entre vídeos y libros")
+        logo.setAccessibleName("Inicio")
+        logo.clicked.connect(lambda: self.set_module(None))
+        self.home_btn = logo
         lay.addWidget(logo)
         self.brand = QWidget()
         brand = QVBoxLayout(self.brand)
@@ -178,6 +195,17 @@ class MainWindow(QMainWindow):
         brand.addWidget(title)
         brand.addWidget(self.brand_sub)
         lay.addWidget(self.brand)
+        self.tabs: dict[str, QPushButton] = {}
+        for module, label in (("media", "Vídeos"), ("books", "Libros")):
+            tab = QPushButton(label)
+            tab.setProperty("kind", "tab")
+            tab.setCheckable(True)
+            tab.setToolTip(MODULES[module][0])
+            tab.clicked.connect(lambda _=False, m=module: self.set_module(m))
+            tab.setMinimumWidth(60)
+            self.tabs[module] = tab
+            lay.addWidget(tab)
+        lay.addSpacing(6)
         self.url_bar = QLineEdit()
         self.url_bar.setObjectName("UrlBar")
         self.url_bar.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro")
@@ -186,6 +214,10 @@ class MainWindow(QMainWindow):
         self.url_bar.setMinimumWidth(160)
         self.url_bar.returnPressed.connect(self._submit_url)
         lay.addWidget(self.url_bar, 1)
+        self.bar_spacer = QWidget()  # ocupa el sitio de la barra de enlaces fuera del módulo de vídeos
+        self.bar_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.bar_spacer.setStyleSheet("background: transparent;")
+        lay.addWidget(self.bar_spacer, 1)
         files = QPushButton("Importar archivos…")
         files.setToolTip("Elegir vídeos, audios o subtítulos de este ordenador")
         files.clicked.connect(self._import_files)
@@ -194,7 +226,7 @@ class MainWindow(QMainWindow):
         new = QPushButton("Nuevo trabajo")
         new.setToolTip("Nuevo trabajo (Ctrl+N)")
         new.setProperty("kind", "primary")
-        new.clicked.connect(lambda: self.new_job())
+        new.clicked.connect(self.new_for_module)
         lay.addWidget(new)
         lay.addSpacing(10)
         self.diag_btn = QPushButton("Comprobando…")
@@ -240,10 +272,66 @@ class MainWindow(QMainWindow):
         self.brand_sub.setVisible(w >= 1280)
         self.brand.setVisible(w >= 1080)
         self.import_btn.setText("Importar archivos…" if w >= 980 else "Importar…")
-        self.new_btn.setText("Nuevo trabajo" if w >= 900 else "Nuevo")
+        self._label_new_btn()
         if not getattr(self, "_user_side", True):
             side = max(230, min(330, int(w * 0.24)))
             self.main_split.setSizes([side, max(400, w - side)])
+
+    # ------------------------------------------------------------------
+    # Módulos: vídeos y audio / libros
+    # ------------------------------------------------------------------
+    def _label_new_btn(self) -> None:
+        if self.module == "books":
+            self.new_btn.setText("Traducir un libro…" if self.width() >= 900 else "Traducir…")
+            self.new_btn.setToolTip("Elegir un libro EPUB y traducirlo (Ctrl+N)")
+        else:
+            self.new_btn.setText("Nuevo trabajo" if self.width() >= 900 else "Nuevo")
+            self.new_btn.setToolTip("Nuevo trabajo (Ctrl+N)")
+
+    def set_module(self, module: str | None) -> None:
+        """Cambia de módulo (``None`` = pantalla de inicio). La cola sigue trabajando en cualquiera."""
+        if module not in (None, "media", "books"):
+            module = None
+        if module != self.module and self.view.job is not None and self.view.editor.has_unsaved():
+            if not self.view.editor.save():
+                return
+        self.module = module
+        media = module == "media"
+        self.url_bar.setVisible(media)
+        self.import_btn.setVisible(media)
+        self.bar_spacer.setVisible(not media)
+        self.new_btn.setVisible(module is not None)
+        self._label_new_btn()
+        for name, tab in self.tabs.items():
+            tab.setChecked(name == module)
+        self.view.set_empty_mode(module)
+        self.pages.setCurrentIndex(0 if module is None else 1)
+        self.setWindowTitle(APP_NAME if module is None else f"{MODULES[module][0]} · {APP_NAME}")
+        self.reload_jobs()
+        if module is None:
+            self.home.cards["media"].setFocus()
+
+    def _in_module(self, job: Job) -> bool:
+        return self.module is None or job.is_book == (self.module == "books")
+
+    def _update_home(self) -> None:
+        counts = {"media": [0, 0], "books": [0, 0]}
+        for job in self.jobs.values():
+            c = counts["books" if job.is_book else "media"]
+            c[0] += 1
+            if job.status in (JobStatus.RUNNING.value, JobStatus.QUEUED.value):
+                c[1] += 1
+        self.home.set_counts({k: (v[0], v[1]) for k, v in counts.items()})
+
+    def new_for_module(self) -> None:
+        """«Nuevo» según el módulo: diálogo de trabajo (vídeos) o elegir un EPUB (libros)."""
+        if self.module == "books":
+            files = pick_media_files(self, self.settings, books=True)
+            if files:
+                self._save_settings()
+                self.new_job(files)
+        else:
+            self.new_job()
 
     def _build_sidebar(self) -> QWidget:
         side = QFrame()
@@ -276,6 +364,8 @@ class MainWindow(QMainWindow):
         self.list.clear()
         self.rows.clear()
         for job in self.jobs.values():
+            if not self._in_module(job):
+                continue
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, job.id)
             row = JobRow()
@@ -289,6 +379,7 @@ class MainWindow(QMainWindow):
             self.list.setCurrentRow(0)
         else:
             self.view.set_job(None)
+        self._update_home()
         self._update_status()
 
     def _render_row(self, job: Job) -> None:
@@ -341,8 +432,9 @@ class MainWindow(QMainWindow):
             self.url_bar.clear()
 
     def _import_files(self) -> None:
-        files = pick_media_files(self)
+        files = pick_media_files(self, self.settings)
         if files:
+            self._save_settings()
             self.new_job(files)
 
     def new_book_job(self, books: list[str]) -> None:
@@ -362,7 +454,12 @@ class MainWindow(QMainWindow):
                 return
             last = job.id
             self.queue.enqueue(job.id)
-        self.reload_jobs(select=last)
+        self._show_created(last, "books")
+
+    def _show_created(self, job_id: str | None, module: str) -> None:
+        if job_id and self.module != module:
+            self.set_module(module)
+        self.reload_jobs(select=job_id)
 
     def new_job(self, sources: list[str] | None = None) -> None:
         books = [s for s in (sources or []) if not s.lower().startswith("http")
@@ -388,7 +485,7 @@ class MainWindow(QMainWindow):
                 return
             last = job.id
             self.queue.enqueue(job.id)
-        self.reload_jobs(select=last)
+        self._show_created(last, "media")
 
     # ------------------------------------------------------------------
     # Acciones
@@ -539,7 +636,10 @@ class MainWindow(QMainWindow):
         if not job:
             return
         if job_id not in self.rows:
-            self.reload_jobs()
+            if self._in_module(job):
+                self.reload_jobs()
+            else:
+                self._update_home()  # trabajo del otro módulo
             return
         self._render_row(job)
         if self.current_id() == job_id:
@@ -588,7 +688,8 @@ class MainWindow(QMainWindow):
             parts.append("1 en curso")
         if pending:
             parts.append(f"{pending} en cola")
-        self.side_title.setText("Trabajos  ·  " + ", ".join(parts[1:]) if len(parts) > 1 else "Trabajos")
+        name = "Libros" if self.module == "books" else "Trabajos"
+        self.side_title.setText(f"{name}  ·  " + ", ".join(parts[1:]) if len(parts) > 1 else name)
         if not cur and not pending and not self.status_label.text():
             self.status_label.setText("Listo")
 
