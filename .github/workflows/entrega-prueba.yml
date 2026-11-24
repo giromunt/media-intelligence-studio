@@ -16,14 +16,14 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: "44020317396"
+      RUN_ID: "45330951936"
     steps:
       - name: Descargar el instalador compilado
-        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n MediaIntelligenceStudio-Setup-0.7.2 -D inst
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n MediaIntelligenceStudio-Setup-0.7.3 -D inst
       - name: Subir a un borrador de release
         run: |
           ls -la inst
           sha256sum inst/*
           gh release delete borrador-pruebas -R "$GITHUB_REPOSITORY" -y || true
           gh release create borrador-pruebas -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "Borrador para pruebas 0.7.2 (no publicado)" --notes "Instalador de pruebas. No es una versión publicada." inst/*
+            --title "Borrador para pruebas 0.7.3 (no publicado)" --notes "Instalador de pruebas. No es una versión publicada." inst/*
