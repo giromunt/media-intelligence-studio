@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
+import time
 import traceback
+from pathlib import Path
 
 from mis import APP_ID, APP_NAME, __version__
 
@@ -52,18 +55,90 @@ def _install_qt_translation(app) -> None:
 INSTANCE_KEY = f"{APP_ID}-instancia"
 
 
-def _activate_running_instance() -> bool:
+ACTIVATED, NONE, HUNG = "activada", "ninguna", "bloqueada"
+
+
+def _pid_file():
+    from mis.core import paths
+
+    return paths.data_dir() / "instancia.pid"
+
+
+def _activate_running_instance() -> str:
     """Si la aplicación ya está abierta, le pide que muestre su ventana. Dos copias a la vez
-    compartirían la carpeta de trabajo y la cola, y podrían pisarse los trabajos."""
+    compartirían la carpeta de trabajo y la cola, y podrían pisarse los trabajos.
+
+    Devuelve ``ACTIVATED`` si la otra ventana ha contestado, ``NONE`` si no hay otra y ``HUNG``
+    si existe pero no responde (antes esta copia se cerraba igualmente y parecía que la
+    aplicación ya no arrancaba)."""
     from PySide6.QtNetwork import QLocalSocket
 
     sock = QLocalSocket()
     sock.connectToServer(INSTANCE_KEY)
     if not sock.waitForConnected(400):
-        return False
+        return NONE
     sock.write(b"mostrar")
     sock.waitForBytesWritten(400)
+    answered = sock.waitForReadyRead(2500) and bytes(sock.readAll()).startswith(b"ok")
     sock.disconnectFromServer()
+    return ACTIVATED if answered else HUNG
+
+
+def _same_program(pid: int) -> bool:
+    """El PID guardado sigue siendo esta aplicación (Windows reutiliza los números de proceso)."""
+    if not sys.platform.startswith("win"):
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return False
+        return Path(buf.value).name.lower() == Path(sys.executable).name.lower()
+    finally:
+        k32.CloseHandle(h)
+
+
+def _replace_hung_instance() -> bool:
+    """Ofrece cerrar la copia que no responde. ``True`` si esta copia puede seguir arrancando."""
+    import subprocess
+
+    from PySide6.QtWidgets import QMessageBox
+
+    try:
+        pid = int(_pid_file().read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        pid = 0
+    known = pid > 0 and pid != os.getpid() and _same_program(pid)
+    text = ("Media Intelligence Studio ya está abierto, pero no responde. Suele pasar cuando espera a un "
+            "archivo de una unidad de red que no contesta (un NAS apagado o dormido).")
+    if not known:
+        QMessageBox.warning(None, APP_NAME, text + "\n\nCiérralo desde el Administrador de tareas "
+                            "(Ctrl+Mayús+Esc › Media Intelligence Studio › Finalizar tarea) y vuelve a abrirlo.")
+        return False
+    ok = QMessageBox.question(None, APP_NAME, text + "\n\n¿Cerrar esa ventana y abrir la aplicación de nuevo? "
+                              "Los trabajos que estuvieran en marcha se reanudarán desde donde se quedaron.")
+    if ok != QMessageBox.StandardButton.Yes:
+        return False
+    log.warning("Se cierra la copia anterior (PID %s), que no respondía", pid)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=flags, check=False)
+    from PySide6.QtNetwork import QLocalSocket
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:  # esperar a que libere el nombre de la instancia
+        sock = QLocalSocket()
+        sock.connectToServer(INSTANCE_KEY)
+        if not sock.waitForConnected(200):
+            return True
+        sock.abort()
+        time.sleep(0.2)
     return True
 
 
@@ -77,7 +152,10 @@ def _listen_for_instances(app, window):
     def show() -> None:
         conn = server.nextPendingConnection()
         if conn is not None:
-            conn.close()
+            conn.write(b"ok")  # «sigo viva»: la otra copia ya puede cerrarse
+            conn.flush()
+            conn.waitForBytesWritten(200)
+            conn.disconnectFromServer()
         window.setWindowState((window.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive)
         window.show()
         window.raise_()
@@ -86,7 +164,37 @@ def _listen_for_instances(app, window):
     server.newConnection.connect(show)
     if not server.listen(INSTANCE_KEY):
         log.warning("No se puede vigilar una segunda instancia: %s", server.errorString())
+    try:
+        _pid_file().write_text(str(os.getpid()), encoding="ascii")
+    except OSError:
+        pass
     return server
+
+
+def _watch_for_hangs(app) -> None:
+    """Si la interfaz se queda parada más de 20 s, deja en ``logs/bloqueos.log`` dónde estaba cada
+    hilo. Sin esto, un bloqueo (p. ej. esperando a una unidad de red) no deja rastro en el registro."""
+    import faulthandler
+
+    from PySide6.QtCore import QTimer
+
+    from mis.core import paths
+
+    try:
+        fh = open(paths.logs_dir() / "bloqueos.log", "a", encoding="utf-8")  # noqa: SIM115 - abierto toda la sesión
+    except OSError:
+        return
+    faulthandler.enable(file=fh)  # también cierres bruscos
+
+    def beat() -> None:
+        faulthandler.cancel_dump_traceback_later()
+        faulthandler.dump_traceback_later(20, repeat=False, file=fh)
+
+    beat()
+    timer = QTimer(app)
+    timer.timeout.connect(beat)
+    timer.start(5000)
+    app._hang_watch = (timer, fh)  # noqa: SLF001 - mantener vivos
 
 
 def _first_run(settings):
@@ -159,10 +267,16 @@ def main(argv: list[str] | None = None) -> int:
     apply_theme(app)
     _install_qt_translation(app)
     _install_excepthook()
+    _watch_for_hangs(app)
 
-    if _activate_running_instance():
+    state = _activate_running_instance()
+    if state == ACTIVATED:
         log.info("Ya hay una ventana abierta: se muestra esa y esta copia termina")
         return 0
+    if state == HUNG:
+        log.warning("Hay otra copia abierta que no responde")
+        if not _replace_hung_instance():
+            return 0
 
     settings = _first_run(load_settings())
     window = MainWindow(settings)

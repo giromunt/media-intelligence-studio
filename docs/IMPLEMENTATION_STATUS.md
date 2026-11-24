@@ -254,3 +254,12 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 - **pendiente** Coherencia de nombres y términos entre frases (Marta/Martha, «keeper»): solo con glosario. Ajustes tarda unos segundos en abrirse.
 - **probado (PC del usuario, 17-11-2026 11:43)** Instalador 0.7.2: pantalla de inicio con los dos módulos y recuento de trabajos (3 vídeos, 1 libro); abrir la app otra vez no crea una segunda ventana; módulo Libros con «Traducir un libro…». EPUB de prueba retraducido con OPUS-MT en 4 s: todas las comillas de los diálogos en su sitio, coma tras la comilla de cierre y sin espacios sobrantes. Queda: algún tramo suelto pierde contexto («I have not» → «No tengo») y nombres incoherentes (Marta/Martha) sin glosario.
 - **corregido** En los libros ya no aparece el recuadro «Transcripción en directo» mientras se traducen.
+
+## v0.7.3 — la app se quedaba colgada con archivos en un NAS desconectado (24-11-2026)
+
+- **causa (comprobada en el PC)** Los trabajos Classe3…Classe8 apuntan a `\\AriBenCanaan\HDD 4Tb 1\MM\…wav` (unidad Y:, desconectada). Al quitar un trabajo, la lista selecciona el siguiente y el reproductor intenta abrir su audio en el NAS: Windows deja la interfaz esperando a la red. En 0.7.2 también pasaba al arrancar (la pantalla de inicio cargaba por debajo el primer trabajo). `app.log` muestra seis arranques el 24-11 entre 05:26 y 05:40 sin ninguna otra línea; no hay informe de error de Windows (no se cerró: se quedó parada).
+- **corregido** Las rutas de red se comprueban en un hilo con 1,5 s como máximo y la unidad que no responde se evita durante 60 s (`mis/core/reach.py`). Si el original de un trabajo de solo audio no está disponible, el reproductor usa la copia local `work/audio.wav`; si es un vídeo, muestra «El archivo está en una unidad de red que no responde (…)».
+- **corregido** La pantalla de inicio no abre ningún trabajo (ni su vídeo) hasta entrar en un módulo.
+- **corregido** Abrir la app con otra copia colgada ya no termina en silencio: la copia abierta contesta «ok»; si no contesta en 2,5 s se ofrece cerrarla (comprobando que el PID guardado sigue siendo la app) y arrancar de nuevo.
+- **diagnóstico** Si la interfaz se queda parada más de 20 s, `logs/bloqueos.log` guarda dónde estaba cada hilo.
+- **probado (pruebas automáticas)** 211 pruebas; detección de copia colgada con procesos reales.

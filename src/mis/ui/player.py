@@ -211,9 +211,17 @@ class Player(QWidget):
         self._duration = self._position = 0.0
         self.slider.setRange(0, 0)
         self._set_time_label(0)
-        if path is None or not Path(path).exists():
-            self.set_enabled(False, "Este trabajo no tiene vídeo que reproducir" if path is None
-                             else "No se encuentra el archivo de vídeo")
+        from mis.core import reach
+
+        found = reach.exists(path) if path is not None else False
+        if not found:
+            if path is None:
+                msg = "Este trabajo no tiene vídeo que reproducir"
+            elif found is None:
+                msg = f"El archivo está en una unidad de red que no responde ({reach.root_of(path)})"
+            else:
+                msg = "No se encuentra el archivo de vídeo"
+            self.set_enabled(False, msg)
             if self.media:
                 self.media.setSource(QUrl())
             return

@@ -43,7 +43,7 @@ PROBE = textwrap.dedent(
     job = st.create(SourceKind.FILE, tmp + "/Un título de vídeo bastante largo para comprobar el ajuste del texto.mp4",
                     JobOptions(target_languages=["en"]))
     q = JobQueue(st, lambda: s)
-    w = MainWindow(s, st, q, run_diagnostics=False); w.show(); w.reload_jobs(select=job.id); app.processEvents()
+    w = MainWindow(s, st, q, run_diagnostics=False, start_module="media"); w.show(); w.reload_jobs(select=job.id); app.processEvents()
     scr = app.primaryScreen().availableGeometry()
     out = {"screen": [scr.width(), scr.height()], "items": {}}
     from PySide6.QtWidgets import QWidget

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import zipfile
 
 import pytest
@@ -481,3 +482,89 @@ def test_file_picker_starts_in_user_folder(tmp_path, settings, monkeypatch):
     monkeypatch.setattr(nj.QFileDialog, "getOpenFileNames", fake)
     assert nj.pick_media_files(None, settings, books=True) == [str(tmp_path / "a.epub")]
     assert seen["flt"].startswith("Libros") and settings.last_import_dir == str(tmp_path)
+
+
+def test_reach_never_blocks_on_dead_network_drive(monkeypatch, tmp_path):
+    import time as _t
+
+    from mis.core import reach
+
+    monkeypatch.setattr(reach, "is_remote", lambda p: str(p).startswith("Y:"))
+    monkeypatch.setattr(reach, "_down", {})
+    real_exists = Path.exists
+
+    def slow_exists(self, *a, **k):
+        if str(self).startswith("Y:"):
+            _t.sleep(5)  # unidad de red dormida
+            return True
+        return real_exists(self, *a, **k)
+
+    monkeypatch.setattr(Path, "exists", slow_exists)
+    t0 = _t.monotonic()
+    assert reach.exists("Y:\\MM\\Classe7.wav", timeout=0.3) is None
+    assert reach.exists("Y:\\MM\\Classe8.wav", timeout=0.3) is None  # recordada: sin esperar
+    assert _t.monotonic() - t0 < 1.5
+    assert reach.exists(tmp_path) is True and reach.root_of("Y:\\MM\\a.wav") == "Y:\\"
+    assert reach.root_of("\\\\nas\\share\\x\\y.wav") == "\\\\nas\\share\\"
+
+
+def test_player_uses_local_audio_when_network_original_is_down(monkeypatch, settings, tmp_path):
+    from mis.core import reach
+    from mis.ui.segment_editor import playable_media
+
+    store = JobStore(settings.resolved_workspace())
+    job = store.create(SourceKind.FILE, "Y:\\MM\\Classe7.wav", JobOptions(), "Classe7")
+    monkeypatch.setattr(job, "media_file", lambda: Path("Y:\\MM\\Classe7.wav"))
+    job.work_dir.mkdir(parents=True, exist_ok=True)
+    (job.work_dir / "audio.wav").write_bytes(b"RIFF")
+    monkeypatch.setattr(reach, "is_remote", lambda p: str(p).startswith("Y:"))
+    monkeypatch.setattr(reach, "exists", lambda p, timeout=1.5: None if str(p).startswith("Y:") else Path(p).exists())
+    assert playable_media(job) == job.work_dir / "audio.wav"
+
+
+def test_home_screen_does_not_open_any_job(qtbot, settings, sample_epub):
+    from mis.ui.main_window import MainWindow
+
+    store = JobStore(settings.resolved_workspace())
+    store.create(SourceKind.URL, "https://youtu.be/x", JobOptions(), "Un vídeo")
+    w = MainWindow(settings, store=store, run_diagnostics=False)
+    qtbot.addWidget(w)
+    assert w.module is None and w.view.job is None  # ni carga el vídeo del primer trabajo
+    w.set_module("media")
+    assert w.view.job is not None
+    w.queue.shutdown()
+
+
+def test_second_launch_detects_hung_instance(qtbot):
+    """La copia ya abierta contesta «ok»; si está colgada no contesta y la nueva no debe cerrarse sin más."""
+    from PySide6.QtNetwork import QLocalServer
+
+    from mis import app as appmod
+
+    key = appmod.INSTANCE_KEY + "-prueba"
+    old = appmod.INSTANCE_KEY
+    appmod.INSTANCE_KEY = key
+    try:
+        assert appmod._activate_running_instance() == appmod.NONE
+        hung = QLocalServer()
+        QLocalServer.removeServer(key)
+        assert hung.listen(key)  # acepta conexiones pero nunca contesta (bucle de eventos parado)
+        assert appmod._activate_running_instance() == appmod.HUNG
+        hung.close()
+
+        # copia viva en otro proceso: contesta «ok» desde su bucle de eventos
+        import subprocess
+        import sys
+        import time as _t
+        env = {**__import__("os").environ, "PYTHONPATH": str(Path(appmod.__file__).parents[1])}
+        srv_code = ("from PySide6.QtWidgets import QApplication, QWidget; from PySide6.QtCore import QTimer; "
+                    f"from mis import app as m; m.INSTANCE_KEY = {key!r}; a = QApplication([]); w = QWidget(); "
+                    "s = m._listen_for_instances(a, w); print('lista', flush=True); QTimer.singleShot(8000, a.quit); a.exec()")
+        srv = subprocess.Popen([sys.executable, "-c", srv_code], stdout=subprocess.PIPE, text=True, env=env)
+        try:
+            assert srv.stdout.readline().strip() == "lista"
+            assert appmod._activate_running_instance() == appmod.ACTIVATED
+        finally:
+            srv.kill()
+    finally:
+        appmod.INSTANCE_KEY = old

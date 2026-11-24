@@ -247,7 +247,7 @@ def test_editor_trim_marks_and_apply(qtbot, settings, sample_video, monkeypatch)
     assert Pipeline(job, settings).run()
     q = JobQueue(store, lambda: settings)
     try:
-        w = MainWindow(settings, store, q, run_diagnostics=False)
+        w = MainWindow(settings, store, q, run_diagnostics=False, start_module="media")
         qtbot.addWidget(w)
         w.reload_jobs(select=job.id)
         ed = w.view.editor

@@ -22,7 +22,7 @@ def window(qtbot, settings):
     apply_theme(QApplication.instance())
     store = JobStore(settings.resolved_workspace())
     queue = JobQueue(store, lambda: settings)
-    w = MainWindow(settings, store, queue, run_diagnostics=False)
+    w = MainWindow(settings, store, queue, run_diagnostics=False, start_module="media")
     qtbot.addWidget(w)
     w.show()
     yield w
@@ -122,7 +122,7 @@ def test_jobs_survive_restart(qtbot, settings, sample_video):
     job.save()
     settings.resume_queue_on_start = False
     queue = JobQueue(store, lambda: settings)
-    w = MainWindow(settings, store, queue, run_diagnostics=False)
+    w = MainWindow(settings, store, queue, run_diagnostics=False, start_module="media")
     qtbot.addWidget(w)
     assert w.jobs[job.id].status == JobStatus.INTERRUPTED.value
     assert "interrumpidos" in w.status_label.text()

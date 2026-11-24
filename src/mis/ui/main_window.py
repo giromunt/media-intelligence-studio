@@ -373,7 +373,11 @@ class MainWindow(QMainWindow):
             self.list.setItemWidget(item, row)
             self.rows[job.id] = (item, row)
             self._render_row(job)
-        if current and current in self.rows:
+        if self.module is None:  # pantalla de inicio: no se abre ningún trabajo (ni su vídeo)
+            self.list.setCurrentRow(-1)
+            self.view.release_media()
+            self.view.set_job(None)
+        elif current and current in self.rows:
             self.list.setCurrentItem(self.rows[current][0])
         elif self.list.count():
             self.list.setCurrentRow(0)

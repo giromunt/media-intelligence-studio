@@ -33,6 +33,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pathlib import Path
+
 from mis.core import languages
 from mis.core.config import Settings
 from mis.jobs import documents as docs
@@ -48,6 +50,23 @@ ROLE_SPEAKER = Qt.ItemDataRole.UserRole + 2
 ROLE_COMMITTED = Qt.ItemDataRole.UserRole + 1
 NUDGE = 0.1
 
+
+
+def playable_media(job: Job | None) -> Path | None:
+    """Archivo que se carga en el reproductor. Si el original está en una unidad de red que no
+    responde (o ya no existe) y el trabajo solo tiene audio, se usa la copia de trabajo local
+    (``work/audio.wav``): así un NAS dormido nunca deja la aplicación parada."""
+    from mis.core import reach
+
+    if job is None or not job.has_media():
+        return None
+    media = job.media_file()
+    if media is not None and (not reach.is_remote(media) or reach.exists(media)):
+        return media
+    local = job.work_dir / "audio.wav" if job.dir else None
+    if local is not None and not job.has_video_stream() and local.exists():
+        return local
+    return media
 
 class _MultilineDelegate(QStyledItemDelegate):
     def createEditor(self, parent, option, index):
@@ -376,8 +395,7 @@ class SegmentEditor(QWidget):
             self.job = job
             return
         if not same:
-            media = job.media_file() if job and job.has_media() else None
-            self.player.load(media)
+            self.player.load(playable_media(job))
         self.job = job
         self._load_marks()
         self._loading = True

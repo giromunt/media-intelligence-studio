@@ -190,7 +190,7 @@ def test_queue_resumes_after_restart(qtbot, settings, sample_video, fake_whisper
 
         monkeypatch.delenv("FAKE_WHISPER_SLOW")
         q2 = JobQueue(store, lambda: settings)
-        w = MainWindow(settings, store, q2, run_diagnostics=False)
+        w = MainWindow(settings, store, q2, run_diagnostics=False, start_module="media")
         qtbot.addWidget(w)
         assert "Reanudando 2" in w.status_label.text()
         qtbot.waitUntil(lambda: store.load(j2.id).status == JobStatus.COMPLETED.value, timeout=60000)
