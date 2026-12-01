@@ -10,6 +10,7 @@ el usuario y los cambios manuales por segmento; la transcripción no se toca.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import tarfile
@@ -83,16 +84,16 @@ def download_models(cancel: CancelToken | None = None,
                 member = tar.getmember(SEGMENTATION["member"])  # solo ese archivo; nunca se extrae el resto
                 src = tar.extractfile(member)
                 if src is None:
-                    raise MISError("El paquete del modelo de segmentación está incompleto.")
+                    raise MISError(tr("El paquete del modelo de segmentación está incompleto."))
                 tmp = segmentation_path().with_suffix(".part")
                 with open(tmp, "wb") as fh:
                     fh.write(src.read())
             if sha256_file(tmp) != SEGMENTATION["member_sha256"]:
                 tmp.unlink(missing_ok=True)
-                raise MISError("El modelo de segmentación descargado no es el esperado.")
+                raise MISError(tr("El modelo de segmentación descargado no es el esperado."))
             replace_with_retry(tmp, segmentation_path())
         except (tarfile.TarError, KeyError, EOFError, OSError) as exc:
-            raise MISError("No se ha podido abrir el modelo de segmentación descargado.", detail=str(exc)) from exc
+            raise MISError(tr("No se ha podido abrir el modelo de segmentación descargado."), detail=str(exc)) from exc
         finally:
             archive.unlink(missing_ok=True)
     if not embedding_path().is_file():
@@ -218,12 +219,12 @@ def diarize(settings: Settings, wav: Path, out_json: Path, num_speakers: int = 0
             cancel: CancelToken | None = None, progress: Callable[[float | None, str], None] | None = None,
             log: Callable[[str], None] | None = None) -> list[Turn]:
     if not package_available() and not tools.is_frozen():
-        raise DependencyError("Falta el componente de identificación de hablantes (sherpa-onnx).",
+        raise DependencyError(tr("Falta el componente de identificación de hablantes (sherpa-onnx)."),
                               hint=tools.repair_hint())
     if not models_ready():
         raise DependencyError(
-            "Faltan los modelos de identificación de hablantes.",
-            hint=f"Descárgalos en Ajustes › Hablantes (unos {DOWNLOAD_MB} MB desde {SOURCE_HOST}).",
+            tr("Faltan los modelos de identificación de hablantes."),
+            hint=tr("Descárgalos en Ajustes › Hablantes (unos {DOWNLOAD_MB} MB desde {SOURCE_HOST}).", DOWNLOAD_MB = DOWNLOAD_MB, SOURCE_HOST = SOURCE_HOST),
         )
     args = tools.app_worker_command("diarize") + [
         "--audio", str(wav), "--segmentation", str(segmentation_path()), "--embedding", str(embedding_path()),
@@ -238,11 +239,11 @@ def diarize(settings: Settings, wav: Path, out_json: Path, num_speakers: int = 0
         except ValueError:
             return
         if ev.get("type") == "progress" and progress:
-            progress(float(ev["fraction"]), "Identificando hablantes")
+            progress(float(ev["fraction"]), tr("Identificando hablantes"))
         elif ev.get("type") == "error":
             error.update(ev)
         elif ev.get("type") == "done" and log:
-            log(f"Hablantes: {ev.get('speakers')} voces distintas en {ev.get('turns')} turnos.")
+            log(tr("Hablantes: {v} voces distintas en {v2} turnos.", v = ev.get('speakers'), v2 = ev.get('turns')))
 
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.unlink(missing_ok=True)
@@ -251,9 +252,9 @@ def diarize(settings: Settings, wav: Path, out_json: Path, num_speakers: int = 0
     if cancel is not None and cancel.cancelled:
         raise CancelledError()
     if error.get("code") == "memory":
-        raise MISError("No hay memoria suficiente para identificar hablantes.",
-                       hint="Cierra otros programas o recorta el vídeo.")
+        raise MISError(tr("No hay memoria suficiente para identificar hablantes."),
+                       hint=tr("Cierra otros programas o recorta el vídeo."))
     if not res.ok or not out_json.exists():
-        raise MISError("No se han podido identificar los hablantes.",
-                       hint="Consulta el registro del trabajo.", detail=error.get("message") or res.stderr_text())
+        raise MISError(tr("No se han podido identificar los hablantes."),
+                       hint=tr("Consulta el registro del trabajo."), detail=error.get("message") or res.stderr_text())
     return normalize_turns(json.loads(out_json.read_text(encoding="utf-8"))["turns"])

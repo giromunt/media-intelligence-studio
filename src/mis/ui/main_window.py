@@ -1,6 +1,7 @@
 """Ventana principal."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import logging
 import time
@@ -55,6 +56,7 @@ class MainWindow(QMainWindow):
         self.rows: dict[str, tuple[QListWidgetItem, JobRow]] = {}
         self.live: dict[str, tuple[float, str]] = {}
         self.checks: list = []
+        self.restart_requested = False  # cerrar para volver a abrir (cambio de idioma)
         self.module: str | None = None  # None = pantalla de inicio; «media» o «books»
 
         self.setWindowTitle(APP_NAME)
@@ -97,7 +99,7 @@ class MainWindow(QMainWindow):
 
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label, 1)
-        self.statusBar().addPermanentWidget(QLabel(f"v{__version__} · procesamiento local"))
+        self.statusBar().addPermanentWidget(QLabel(tr("v{version__} · procesamiento local", version__ = __version__)))
 
         # Señales de la cola
         q = self.queue
@@ -109,11 +111,11 @@ class MainWindow(QMainWindow):
         q.finished.connect(self.on_finished)
         q.queue_changed.connect(self._update_status)
 
-        act = QAction("Nuevo trabajo", self)
+        act = QAction(tr("Nuevo trabajo"), self)
         act.setShortcut(QKeySequence.StandardKey.New)
         act.triggered.connect(self.new_for_module)
         self.addAction(act)
-        paste = QAction("Pegar enlace", self)
+        paste = QAction(tr("Pegar enlace"), self)
         paste.setShortcut(QKeySequence("Ctrl+L"))
         paste.triggered.connect(lambda: self.url_bar.setFocus())
         self.addAction(paste)
@@ -131,11 +133,11 @@ class MainWindow(QMainWindow):
             for job in recovered:
                 self.queue.enqueue(job.id)
             self.status_label.setText(
-                f"Reanudando {len(recovered)} trabajo{'s' if len(recovered) > 1 else ''} que quedaron pendientes al cerrar."
+                tr("Reanudando {v} trabajo{v2} que quedaron pendientes al cerrar.", v = len(recovered), v2 = 's' if len(recovered) > 1 else '')
             )
         elif recovered:
             self.status_label.setText(
-                f"{len(recovered)} trabajo(s) quedaron interrumpidos al cerrar. Pulsa «Reanudar» para continuar."
+                tr("{v} trabajo(s) quedaron interrumpidos al cerrar. Pulsa «Reanudar» para continuar.", v = len(recovered))
             )
         self.diag_runner = DiagnosticsRunner()
         self.diag_runner.done.connect(self._on_diagnostics)
@@ -157,8 +159,7 @@ class MainWindow(QMainWindow):
         def done(ok, _msg):
             rel = result.get("rel")
             if ok and rel is not None and rel.newer:
-                self.status_label.setText(f"Hay una versión nueva ({rel.version}): Ajustes › General › "
-                                          "Buscar actualizaciones.")
+                self.status_label.setText(tr("Hay una versión nueva ({version}): Ajustes › General › " "Buscar actualizaciones.", version = rel.version))
 
         self._update_task = _Task(work, self)
         self._update_task.done.connect(done)
@@ -179,8 +180,8 @@ class MainWindow(QMainWindow):
         logo.setIconSize(QSize(34, 34))
         logo.setFixedSize(38, 38)
         logo.setCursor(Qt.CursorShape.PointingHandCursor)
-        logo.setToolTip("Inicio: elegir entre vídeos y libros")
-        logo.setAccessibleName("Inicio")
+        logo.setToolTip(tr("Inicio: elegir entre vídeos y libros"))
+        logo.setAccessibleName(tr("Inicio"))
         logo.clicked.connect(lambda: self.set_module(None))
         self.home_btn = logo
         lay.addWidget(logo)
@@ -188,15 +189,15 @@ class MainWindow(QMainWindow):
         brand = QVBoxLayout(self.brand)
         brand.setContentsMargins(0, 0, 12, 0)
         brand.setSpacing(0)
-        title = QLabel("Media Intelligence Studio")
+        title = QLabel(tr("Media Intelligence Studio"))
         title.setObjectName("AppTitle")
-        self.brand_sub = QLabel("Transcribe, traduce, subtitula y resume en local")
+        self.brand_sub = QLabel(tr("Transcribe, traduce, subtitula y resume en local"))
         self.brand_sub.setObjectName("AppSub")
         brand.addWidget(title)
         brand.addWidget(self.brand_sub)
         lay.addWidget(self.brand)
         self.tabs: dict[str, QPushButton] = {}
-        for module, label in (("media", "Vídeos"), ("books", "Libros")):
+        for module, label in (("media", tr("Vídeos")), ("books", tr("Libros"))):
             tab = QPushButton(label)
             tab.setProperty("kind", "tab")
             tab.setCheckable(True)
@@ -208,8 +209,8 @@ class MainWindow(QMainWindow):
         lay.addSpacing(6)
         self.url_bar = QLineEdit()
         self.url_bar.setObjectName("UrlBar")
-        self.url_bar.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro")
-        self.url_bar.setToolTip("También puedes arrastrar vídeos, audios o subtítulos a la ventana (Ctrl+L para ir aquí)")
+        self.url_bar.setPlaceholderText(tr("Pega un enlace de YouTube o X y pulsa Intro"))
+        self.url_bar.setToolTip(tr("También puedes arrastrar vídeos, audios o subtítulos a la ventana (Ctrl+L para ir aquí)"))
         self.url_bar.setClearButtonEnabled(True)
         self.url_bar.setMinimumWidth(160)
         self.url_bar.returnPressed.connect(self._submit_url)
@@ -218,22 +219,22 @@ class MainWindow(QMainWindow):
         self.bar_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.bar_spacer.setStyleSheet("background: transparent;")
         lay.addWidget(self.bar_spacer, 1)
-        files = QPushButton("Importar archivos…")
-        files.setToolTip("Elegir vídeos, audios o subtítulos de este ordenador")
+        files = QPushButton(tr("Importar archivos…"))
+        files.setToolTip(tr("Elegir vídeos, audios o subtítulos de este ordenador"))
         files.clicked.connect(self._import_files)
         self.import_btn = files
         lay.addWidget(files)
-        new = QPushButton("Nuevo trabajo")
-        new.setToolTip("Nuevo trabajo (Ctrl+N)")
+        new = QPushButton(tr("Nuevo trabajo"))
+        new.setToolTip(tr("Nuevo trabajo (Ctrl+N)"))
         new.setProperty("kind", "primary")
         new.clicked.connect(self.new_for_module)
         lay.addWidget(new)
         lay.addSpacing(10)
-        self.diag_btn = QPushButton("Comprobando…")
-        self.diag_btn.setToolTip("Estado de FFmpeg, yt-dlp, Whisper y Ollama")
+        self.diag_btn = QPushButton(tr("Comprobando…"))
+        self.diag_btn.setToolTip(tr("Estado de FFmpeg, yt-dlp, Whisper y Ollama"))
         self.diag_btn.clicked.connect(self.show_diagnostics)
         lay.addWidget(self.diag_btn)
-        settings = QPushButton("Ajustes")
+        settings = QPushButton(tr("Ajustes"))
         settings.clicked.connect(self.show_settings)
         lay.addWidget(settings)
         self.new_btn = new
@@ -271,7 +272,7 @@ class MainWindow(QMainWindow):
         # Barra superior compacta en ventanas estrechas.
         self.brand_sub.setVisible(w >= 1280)
         self.brand.setVisible(w >= 1080)
-        self.import_btn.setText("Importar archivos…" if w >= 980 else "Importar…")
+        self.import_btn.setText(tr("Importar archivos…") if w >= 980 else tr("Importar…"))
         self._label_new_btn()
         if not getattr(self, "_user_side", True):
             side = max(230, min(330, int(w * 0.24)))
@@ -282,11 +283,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _label_new_btn(self) -> None:
         if self.module == "books":
-            self.new_btn.setText("Traducir un libro…" if self.width() >= 900 else "Traducir…")
-            self.new_btn.setToolTip("Elegir un libro EPUB y traducirlo (Ctrl+N)")
+            self.new_btn.setText(tr("Traducir un libro…") if self.width() >= 900 else tr("Traducir…"))
+            self.new_btn.setToolTip(tr("Elegir un libro EPUB y traducirlo (Ctrl+N)"))
         else:
-            self.new_btn.setText("Nuevo trabajo" if self.width() >= 900 else "Nuevo")
-            self.new_btn.setToolTip("Nuevo trabajo (Ctrl+N)")
+            self.new_btn.setText(tr("Nuevo trabajo") if self.width() >= 900 else tr("Nuevo"))
+            self.new_btn.setToolTip(tr("Nuevo trabajo (Ctrl+N)"))
 
     def set_module(self, module: str | None) -> None:
         """Cambia de módulo (``None`` = pantalla de inicio). La cola sigue trabajando en cualquiera."""
@@ -340,7 +341,7 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(side)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.side_title = QLabel("Trabajos")
+        self.side_title = QLabel(tr("Trabajos"))
         self.side_title.setObjectName("SidebarTitle")
         lay.addWidget(self.side_title)
         self.list = QListWidget()
@@ -405,9 +406,9 @@ class MainWindow(QMainWindow):
             detail = (job.error or {}).get("message", "")
         elif status == JobStatus.COMPLETED.value:
             n = len(job.outputs)
-            detail = f"{n} archivo{'s' if n != 1 else ''}"
+            detail = tr("{n} archivo{v}", n = n, v = 's' if n != 1 else '')
         else:
-            kind = {"url": "Enlace", "file": "Archivo", "subtitles": "Subtítulos"}.get(job.source_kind, "")
+            kind = {"url": tr("Enlace"), "file": tr("Archivo"), "subtitles": tr("Subtítulos")}.get(job.source_kind, "")
             detail = kind
         row.update_from(job, text, detail, frac)
         item.setSizeHint(row.sizeHint().expandedTo(row.minimumSizeHint()))
@@ -453,8 +454,8 @@ class MainWindow(QMainWindow):
             try:
                 job = self.store.create(SourceKind.BOOK, src, dlg.result_options, Path(src).stem)
             except OSError as exc:
-                QMessageBox.critical(self, "No se puede crear el trabajo",
-                                     f"No se puede escribir en la carpeta de trabajo.\n{exc}\n\nElige otra en Ajustes.")
+                QMessageBox.critical(self, tr("No se puede crear el trabajo"),
+                                     tr("No se puede escribir en la carpeta de trabajo.\n{exc}\n\nElige otra en Ajustes.", exc = exc))
                 return
             last = job.id
             self.queue.enqueue(job.id)
@@ -484,8 +485,8 @@ class MainWindow(QMainWindow):
             try:
                 job = self.store.create(kind, src, dlg.result_options, title)
             except OSError as exc:
-                QMessageBox.critical(self, "No se puede crear el trabajo",
-                                     f"No se puede escribir en la carpeta de trabajo.\n{exc}\n\nElige otra en Ajustes.")
+                QMessageBox.critical(self, tr("No se puede crear el trabajo"),
+                                     tr("No se puede escribir en la carpeta de trabajo.\n{exc}\n\nElige otra en Ajustes.", exc = exc))
                 return
             last = job.id
             self.queue.enqueue(job.id)
@@ -523,10 +524,10 @@ class MainWindow(QMainWindow):
         job = self.store.load(job_id)
         if not job.options.media_only and job.stage(Stage.TRANSCRIBE).state == "done":
             r = QMessageBox.question(
-                self, "Aplicar recorte",
-                "Al cambiar el tramo se volverá a transcribir y traducir solo esa parte, y los vídeos y subtítulos "
+                self, tr("Aplicar recorte"),
+                tr("Al cambiar el tramo se volverá a transcribir y traducir solo esa parte, y los vídeos y subtítulos "
                 "se generarán a partir de ella. Las correcciones actuales no se borran: se guardan como copia (.bak).\n\n"
-                "¿Continuar?",
+                "¿Continuar?"),
             )
             if r != QMessageBox.StandardButton.Yes:
                 return
@@ -546,16 +547,15 @@ class MainWindow(QMainWindow):
 
     def cancel_job(self, job_id: str) -> None:
         self.queue.cancel(job_id)
-        self.status_label.setText("Cancelando… se detendrá el proceso en curso.")
+        self.status_label.setText(tr("Cancelando… se detendrá el proceso en curso."))
 
     def remove_job(self, job_id: str) -> None:
         job = self.jobs.get(job_id)
         if not job or self.queue.is_active(job_id):
             return
         ok = QMessageBox.question(
-            self, "Quitar de la lista",
-            f"«{job.title}» se moverá a la carpeta «papelera» del espacio de trabajo, con todos sus resultados.\n"
-            "Los archivos originales que importaste no se tocan.\n\n¿Continuar?",
+            self, tr("Quitar de la lista"),
+            tr("«{title}» se moverá a la carpeta «papelera» del espacio de trabajo, con todos sus resultados.\n" "Los archivos originales que importaste no se tocan.\n\n¿Continuar?", title = job.title),
         )
         if ok != QMessageBox.StandardButton.Yes:
             return
@@ -579,17 +579,18 @@ class MainWindow(QMainWindow):
 
             name = getattr(error, "locked_name", None) if isinstance(error, FilesInUseError) else None
             QMessageBox.warning(
-                self, "No se ha podido quitar",
-                "Algún archivo de este trabajo está abierto en otro programa"
+                self, tr("No se ha podido quitar"),
+                tr("Algún archivo de este trabajo está abierto en otro programa")
                 + (f" («{name}»)" if name else "")
-                + ": un reproductor de vídeo, Word, el visor de PDF o la vista previa del Explorador de archivos.\n\n"
-                "Ciérralo y vuelve a intentarlo. No se ha movido ni borrado nada.",
+                + tr(": un reproductor de vídeo, Word, el visor de PDF o la vista previa del Explorador de archivos.\n\n"
+                "Ciérralo y vuelve a intentarlo. No se ha movido ni borrado nada."),
             )
             self.reload_jobs(select=job_id)  # vuelve a cargar el vídeo en el reproductor
             return
         self.reload_jobs()
 
     def show_settings(self) -> None:
+        old_lang = self.settings.ui_language
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec() == SettingsDialog.DialogCode.Accepted:
             old_ws = self.settings.resolved_workspace()
@@ -603,8 +604,24 @@ class MainWindow(QMainWindow):
                 self.store = JobStore(new_ws)
                 self.queue.store = self.store
                 self.reload_jobs()
-            self.diag_btn.setText("Comprobando…")
+            self.diag_btn.setText(tr("Comprobando…"))
             self.diag_runner.run(self.settings)
+            if self.settings.ui_language != old_lang:
+                self._offer_restart()
+
+    def _offer_restart(self) -> None:
+        """El idioma se carga al arrancar: ofrecer reiniciar ahora (la cola se reanuda sola)."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle(tr("Idioma de la interfaz"))
+        box.setText(tr("El idioma cambiará al volver a abrir la aplicación."))
+        now = box.addButton(tr("Reiniciar ahora"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Más tarde"), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is now:
+            self.restart_requested = True
+            if not self.close():  # el usuario ha preferido no salir
+                self.restart_requested = False
 
     def show_diagnostics(self) -> None:
         dlg = DiagnosticsDialog(self.settings, self)
@@ -616,11 +633,11 @@ class MainWindow(QMainWindow):
         errors = [c for c in checks if c.status == diag.ERROR]
         warns = [c for c in checks if c.status == diag.WARN]
         if errors:
-            self.diag_btn.setText(f"{len(errors)} problema{'s' if len(errors) > 1 else ''}")
+            self.diag_btn.setText(tr("{v} problema{v2}", v = len(errors), v2 = 's' if len(errors) > 1 else ''))
             self.diag_btn.setStyleSheet("color:#FFB4AE; border-color:#FFB4AE; font-weight:600;")
-            self.diag_btn.setToolTip("Falta o falla: " + ", ".join(c.name for c in errors) + ". Pulsa para ver cómo resolverlo.")
+            self.diag_btn.setToolTip(tr("Falta o falla: ") + ", ".join(c.name for c in errors) + ". Pulsa para ver cómo resolverlo.")
         else:
-            self.diag_btn.setText("Herramientas listas" if not warns else f"Listo · {len(warns)} aviso{'s' if len(warns) > 1 else ''}")
+            self.diag_btn.setText(tr("Herramientas listas") if not warns else tr("Listo · {v} aviso{v2}", v = len(warns), v2 = 's' if len(warns) > 1 else ''))
             self.diag_btn.setStyleSheet("color:#9FE0B8; border-color:rgba(159,224,184,0.6); font-weight:600;")
             self.diag_btn.setToolTip(diag.summary(checks))
 
@@ -666,7 +683,7 @@ class MainWindow(QMainWindow):
             self.view.on_segment(start, end, text)
 
     def on_started(self, job_id: str) -> None:
-        self.live[job_id] = (None, "Preparando")
+        self.live[job_id] = (None, tr("Preparando"))
         if self.current_id() == job_id:
             self.view.on_started()
 
@@ -679,23 +696,23 @@ class MainWindow(QMainWindow):
                 self.view.set_job(job, self.queue.is_active(job_id))
                 self.view.on_finished(ok)
             if ok:
-                self.status_label.setText(f"Terminado: {job.title}")
+                self.status_label.setText(tr("Terminado: {title}", title = job.title))
             elif job.status == JobStatus.ERROR.value:
-                self.status_label.setText(f"Error en «{job.title}»: {(job.error or {}).get('message', '')}")
+                self.status_label.setText(tr("Error en «{title}»: {v}", title = job.title, v = (job.error or {}).get('message', '')))
 
     def _update_status(self) -> None:
         n = len(self.jobs)
         pending = len(self.queue.pending())
         cur = self.queue.current
-        parts = [f"{n} trabajo{'s' if n != 1 else ''}"]
+        parts = [tr("{n} trabajo{v}", n = n, v = 's' if n != 1 else '')]
         if cur:
-            parts.append("1 en curso")
+            parts.append(tr("1 en curso"))
         if pending:
-            parts.append(f"{pending} en cola")
-        name = "Libros" if self.module == "books" else "Trabajos"
+            parts.append(tr("{pending} en cola", pending = pending))
+        name = tr("Libros") if self.module == "books" else tr("Trabajos")
         self.side_title.setText(f"{name}  ·  " + ", ".join(parts[1:]) if len(parts) > 1 else name)
         if not cur and not pending and not self.status_label.text():
-            self.status_label.setText("Listo")
+            self.status_label.setText(tr("Listo"))
 
     def _tick(self) -> None:
         if self.queue.current and self.current_id() == self.queue.current:
@@ -725,7 +742,7 @@ class MainWindow(QMainWindow):
         if sources:
             self.new_job(sources)
         else:
-            self.status_label.setText("No se reconoce lo que has soltado: usa vídeos, audios, VTT/SRT, libros EPUB o enlaces.")
+            self.status_label.setText(tr("No se reconoce lo que has soltado: usa vídeos, audios, VTT/SRT, libros EPUB o enlaces."))
 
     # ------------------------------------------------------------------
     def _save_settings(self) -> None:
@@ -736,7 +753,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:
         if self.view.editor.has_unsaved():
-            r = QMessageBox.question(self, "Correcciones sin guardar", "Hay correcciones sin guardar. ¿Guardarlas antes de salir?",
+            r = QMessageBox.question(self, tr("Correcciones sin guardar"), tr("Hay correcciones sin guardar. ¿Guardarlas antes de salir?"),
                                      QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
                                      | QMessageBox.StandardButton.Cancel)
             if r == QMessageBox.StandardButton.Cancel:
@@ -747,9 +764,9 @@ class MainWindow(QMainWindow):
                 return
         if self.queue.busy():
             r = QMessageBox.question(
-                self, "Hay trabajos en marcha",
-                "Si sales ahora se detendrá el trabajo en curso. Podrás reanudarlo al volver a abrir la aplicación "
-                "y se reutilizará lo ya procesado.\n\n¿Salir?",
+                self, tr("Hay trabajos en marcha"),
+                tr("Si sales ahora se detendrá el trabajo en curso. Podrás reanudarlo al volver a abrir la aplicación "
+                "y se reutilizará lo ya procesado.\n\n¿Salir?"),
             )
             if r != QMessageBox.StandardButton.Yes:
                 e.ignore()

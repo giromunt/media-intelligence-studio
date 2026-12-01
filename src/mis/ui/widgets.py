@@ -1,6 +1,7 @@
 """Componentes visuales reutilizables."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
@@ -20,17 +21,17 @@ STATE_STYLE = {
 }
 
 SHORT_STAGE = {
-    "acquire": "Fuente",
-    "clip": "Recorte",
-    "audio": "Audio",
-    "transcribe": "Transcripción",
-    "translate": "Traducción",
-    "export": "Subtítulos",
-    "speakers": "Hablantes",
-    "captures": "Capturas",
-    "analysis": "Análisis",
-    "documents": "Documentos",
-    "video": "Vídeo",
+    "acquire": tr("Fuente"),
+    "clip": tr("Recorte"),
+    "audio": tr("Audio"),
+    "transcribe": tr("Transcripción"),
+    "translate": tr("Traducción"),
+    "export": tr("Subtítulos"),
+    "speakers": tr("Hablantes"),
+    "captures": tr("Capturas"),
+    "analysis": tr("Análisis"),
+    "documents": tr("Documentos"),
+    "video": tr("Vídeo"),
 }
 
 
@@ -115,12 +116,12 @@ class LivePreview(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.lines: list[tuple[float, str]] = []
-        self.caption = "Sin actividad"
+        self.caption = tr("Sin actividad")
         self.setMinimumHeight(92)
         self.setMaximumHeight(130)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def clear(self, caption: str = "Sin actividad") -> None:
+    def clear(self, caption: str = tr("Sin actividad")) -> None:
         self.lines = []
         self.caption = caption
         self.update()

@@ -16,6 +16,7 @@ Decisiones clave:
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import logging
@@ -66,15 +67,15 @@ class OllamaClient:
             if exc.code == 404 and "model" in body.lower():
                 name = (payload or {}).get("model") or (payload or {}).get("name") or "elegido"
                 raise DependencyError(
-                    f"El modelo «{name}» no está instalado en Ollama.",
-                    hint=f"Instálalo con «ollama pull {name}» o elige otro en Ajustes.",
+                    tr("El modelo «{name}» no está instalado en Ollama.", name = name),
+                    hint=tr("Instálalo con «ollama pull {name}» o elige otro en Ajustes.", name = name),
                     detail=body,
                 ) from exc
-            raise TranslationError("Ollama ha devuelto un error.", detail=f"HTTP {exc.code}: {body}") from exc
+            raise TranslationError(tr("Ollama ha devuelto un error."), detail=tr("HTTP {code}: {body}", code = exc.code, body = body)) from exc
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
             raise DependencyError(
-                "No se puede contactar con Ollama.",
-                hint="Abre Ollama (debe estar en ejecución) y comprueba la dirección en Ajustes › Traducción.",
+                tr("No se puede contactar con Ollama."),
+                hint=tr("Abre Ollama (debe estar en ejecución) y comprueba la dirección en Ajustes › Traducción."),
                 detail=str(exc),
             ) from exc
 
@@ -113,7 +114,7 @@ class OllamaClient:
         try:
             return json.loads(content)
         except ValueError as exc:
-            raise TranslationError("Respuesta no válida del modelo de IA.", detail=content[:2000]) from exc
+            raise TranslationError(tr("Respuesta no válida del modelo de IA."), detail=content[:2000]) from exc
 
 
 def parse_glossary(text: str) -> list[tuple[str, str]]:
@@ -284,7 +285,7 @@ class Translator:
                     left = spelling.check(cand, cfg.target_lang, src_text, protected, suggest=False) or []
                     if len(left) < len(issues) and not quality_flags(src_text, cand):
                         if on_log:
-                            on_log(f"Corrección ortográfica: «{text}» → «{cand}»")
+                            on_log(tr("Corrección ortográfica: «{text}» → «{cand}»", text = text, cand = cand))
                         results[i] = cand
                         self.spell_stats["fixed"] += 1
                         issues = left
@@ -304,8 +305,8 @@ class Translator:
         base = model if ":" in model else model + ":latest"
         if model not in names and base not in names:
             raise DependencyError(
-                f"El modelo «{model}» no está instalado en Ollama.",
-                hint=f"Instálalo con «ollama pull {model}» o elige uno de: {', '.join(names) or '(ninguno)'}.",
+                tr("El modelo «{model}» no está instalado en Ollama.", model = model),
+                hint=tr("Instálalo con «ollama pull {model}» o elige uno de: {v}.", model = model, v = ', '.join(names) or '(ninguno)'),
             )
 
     def translate(
@@ -326,7 +327,7 @@ class Translator:
         corrections = 0
         self.spell_stats = {"checked": cfg.spellcheck and spelling.available(cfg.target_lang), "fixed": 0, "flagged": 0}
         if cfg.spellcheck and not self.spell_stats["checked"] and on_log:
-            on_log(f"Revisión ortográfica no disponible para {languages.name(cfg.target_lang)} (falta el diccionario).")
+            on_log(tr("Revisión ortográfica no disponible para {v} (falta el diccionario).", v = languages.name(cfg.target_lang)))
         for start in range(0, total, batch_size):
             if cancel:
                 cancel.raise_if_cancelled()
@@ -345,12 +346,12 @@ class Translator:
                     got = _extract(resp, [b[0] for b in batch])
                 except TranslationError as exc:
                     if on_log:
-                        on_log(f"Lote {start + 1}-{idxs[-1] + 1}: respuesta no válida ({exc.message}); reintento.")
+                        on_log(tr("Lote {v}-{v2}: respuesta no válida ({message}); reintento.", v = start + 1, v2 = idxs[-1] + 1, message = exc.message))
                     got = None
                 if got is not None:
                     break
                 if on_log:
-                    on_log(f"Lote {start + 1}-{idxs[-1] + 1}: número de líneas distinto; reintento {attempt + 1}.")
+                    on_log(tr("Lote {v}-{v2}: número de líneas distinto; reintento {v3}.", v = start + 1, v2 = idxs[-1] + 1, v3 = attempt + 1))
             if got is None:
                 # Último recurso: segmento a segmento (más lento, pero exacto).
                 got = {}
@@ -377,7 +378,7 @@ class Translator:
                 )
             done += len(batch)
             if progress:
-                progress(done / total if total else 1.0, f"Traduciendo · {done} de {total} segmentos")
+                progress(done / total if total else 1.0, tr("Traduciendo · {done} de {total} segmentos", done = done, total = total))
         out = [
             Segment(s.start, s.end, results[i] or "", sorted(set(flags[i]))) for i, s in enumerate(segs)
         ]

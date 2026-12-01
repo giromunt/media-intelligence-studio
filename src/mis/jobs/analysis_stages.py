@@ -13,6 +13,7 @@ Todo se ejecuta en local (Ollama en este equipo); nada sale del ordenador.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import hashlib
 import json
@@ -109,9 +110,9 @@ def save_edited_report(job, report, base_key: str | None = None) -> None:
     si entretanto se ha rehecho el análisis, no se mezclan (MISError)."""
     data = load_report_data(job)
     if data is None:
-        raise MISError("Este trabajo aún no tiene análisis.")
+        raise MISError(tr("Este trabajo aún no tiene análisis."))
     if base_key is not None and base_key != data.get("key"):
-        raise MISError("El análisis se ha rehecho mientras editabas; vuelve a abrir el trabajo y repite los cambios.")
+        raise MISError(tr("El análisis se ha rehecho mientras editabas; vuelve a abrir el trabajo y repite los cambios."))
     atomic_write_text(edited_report_file(job), json.dumps(
         {"base_key": data.get("key"), "report": report.to_dict()}, ensure_ascii=False, indent=1))
 
@@ -128,7 +129,7 @@ def _archive_edited(job, log) -> None:
 
         dest = ed.with_name(f"report.edited.{_t.strftime('%Y%m%d-%H%M%S')}.bak")
         ed.replace(dest)
-        log(f"El análisis se ha rehecho; tus retoques anteriores se guardan en {dest.name}.")
+        log(tr("El análisis se ha rehecho; tus retoques anteriores se guardan en {name}.", name = dest.name))
 
 
 class AnalysisStagesMixin:
@@ -177,10 +178,10 @@ class AnalysisStagesMixin:
 
         job = self.job
         if not job.options.wants_captures:
-            self._set_stage(Stage.CAPTURES, StageState.SKIPPED, "No solicitado")
+            self._set_stage(Stage.CAPTURES, StageState.SKIPPED, tr("No solicitado"))
             return
         if job.source_kind == SourceKind.SUBTITLES.value or not job.has_video_stream():
-            self._set_stage(Stage.CAPTURES, StageState.SKIPPED, "La fuente no tiene imagen")
+            self._set_stage(Stage.CAPTURES, StageState.SKIPPED, tr("La fuente no tiene imagen"))
             return
         media = job.work_media()
         assert media is not None
@@ -191,10 +192,10 @@ class AnalysisStagesMixin:
         index = self.captures_dir / "captures.json"
         if self._reusable(Stage.CAPTURES, key, [index]):
             n = len(scenes.CaptureSet.load(self.captures_dir).captures)
-            self._set_stage(Stage.CAPTURES, StageState.DONE, f"Reutilizado ({n} capturas)")
+            self._set_stage(Stage.CAPTURES, StageState.DONE, tr("Reutilizado ({n} capturas)", n = n))
             return
-        self._set_stage(Stage.CAPTURES, StageState.RUNNING, "Buscando cambios de imagen", key)
-        self.log(f"Buscando capturas (sensibilidad {params.sensitivity:.2f}, una muestra cada {params.interval:g} s).")
+        self._set_stage(Stage.CAPTURES, StageState.RUNNING, tr("Buscando cambios de imagen"), key)
+        self.log(tr("Buscando capturas (sensibilidad {sensitivity:.2f}, una muestra cada {interval:g} s).", sensitivity = params.sensitivity, interval = params.interval))
         previous = scenes.CaptureSet.load(self.captures_dir) if index.exists() else None
         if previous is not None:  # imágenes de una detección anterior (otro recorte o sensibilidad)
             for old in previous.captures:
@@ -208,8 +209,8 @@ class AnalysisStagesMixin:
         cs.save_detected(self.captures_dir)
         cs.save_selection(self.captures_dir)
         repeated = sum(len(c.repeats) for c in caps)
-        self.log(f"{len(caps)} capturas distintas" + (f"; {repeated} repeticiones descartadas." if repeated else "."))
-        self._set_stage(Stage.CAPTURES, StageState.DONE, f"{len(caps)} capturas")
+        self.log(tr("{v} capturas distintas", v = len(caps)) + (tr("; {repeated} repeticiones descartadas.", repeated = repeated) if repeated else "."))
+        self._set_stage(Stage.CAPTURES, StageState.DONE, tr("{v} capturas", v = len(caps)))
 
     def _capture_list(self, include_excluded: bool = False) -> list:
         from mis.engines import scenes
@@ -245,12 +246,12 @@ class AnalysisStagesMixin:
                         continue
                 except ValueError:
                     pass
-            self.progress((n - 1) / len(caps), f"Describiendo capturas · {n} de {len(caps)}")
+            self.progress((n - 1) / len(caps), tr("Describiendo capturas · {n} de {v}", n = n, v = len(caps)))
             data = {"key": key, **analyze_capture(llm, img, lang, ctx)}
             atomic_write_text(dest, json.dumps(data, ensure_ascii=False, indent=1))
             results[cap.id] = data
             self.log(f"Captura {n}/{len(caps)} ({self._clock(cap.t)}): {data['title'] or data['kind']}"
-                     + ("" if data["relevant"] else " · descartada (no relevante)"))
+                     + ("" if data["relevant"] else tr(" · descartada (no relevante)")))
         return results
 
     def _clock(self, t: float) -> str:
@@ -265,7 +266,7 @@ class AnalysisStagesMixin:
         job = self.job
         o = job.options
         if not o.wants_analysis:
-            self._set_stage(Stage.ANALYSIS, StageState.SKIPPED, "No solicitado")
+            self._set_stage(Stage.ANALYSIS, StageState.SKIPPED, tr("No solicitado"))
             return
         segments = self._segments()
         labels = self._doc_speakers(segments)
@@ -277,8 +278,8 @@ class AnalysisStagesMixin:
         # maquetar); las que añade sí, porque hay que escribir sobre ellas.
         caps = self._capture_list(include_excluded=True) if (o.doc_report or o.doc_guide) else []
         if not segments and not caps:
-            raise MISError("No hay transcripción ni capturas con las que redactar el resumen.",
-                           hint="Comprueba que el vídeo tiene voz.")
+            raise MISError(tr("No hay transcripción ni capturas con las que redactar el resumen."),
+                           hint=tr("Comprueba que el vídeo tiene voz."))
         lang = o.doc_language or "es"
         s = self.settings
         model = s.resolved_analysis_model()
@@ -290,9 +291,9 @@ class AnalysisStagesMixin:
                           model, vmodel if describe else None, job.title)
         report_json = self.analysis_dir / "report.json"
         if self._reusable(Stage.ANALYSIS, key, [report_json]):
-            self._set_stage(Stage.ANALYSIS, StageState.DONE, "Reutilizado (solo se vuelven a maquetar los documentos)")
+            self._set_stage(Stage.ANALYSIS, StageState.DONE, tr("Reutilizado (solo se vuelven a maquetar los documentos)"))
             return
-        self._set_stage(Stage.ANALYSIS, StageState.RUNNING, f"Analizando con {model}", key)
+        self._set_stage(Stage.ANALYSIS, StageState.RUNNING, tr("Analizando con {model}", model = model), key)
         llm = self._llm(model)
         llm.ensure_installed()
         cap_dicts: list[dict] = []
@@ -303,7 +304,7 @@ class AnalysisStagesMixin:
                 if vllm is not llm:
                     vllm.ensure_installed()
                 vllm.ensure_vision()
-                self.log(f"Describiendo {len(caps)} capturas con {vmodel} (en este equipo).")
+                self.log(tr("Describiendo {v} capturas con {vmodel} (en este equipo).", v = len(caps), vmodel = vmodel))
                 descriptions = self._describe_captures(vllm, caps, segments, lang)
             for c in caps:
                 a = descriptions.get(c.id)
@@ -312,8 +313,8 @@ class AnalysisStagesMixin:
                     continue  # videollamada, persona hablando, pantalla vacía…
                 analysis = {k: v for k, v in a.items() if k != "key"} if a else None
                 cap_dicts.append({"id": c.id, "t": c.t, "start": c.start, "file": c.file, "analysis": analysis})
-        self.log(f"Redactando el análisis en {languages.name(lang)} con {model}: {len(segments)} segmentos"
-                 + (f" y {len(cap_dicts)} capturas." if caps else "."))
+        self.log(tr("Redactando el análisis en {v} con {model}: {v2} segmentos", v = languages.name(lang), model = model, v2 = len(segments))
+                 + (tr(" y {v} capturas.", v = len(cap_dicts)) if caps else "."))
         report = build_report(llm, segments, cap_dicts, mode, lang, job.original_language(),
                               job.source_info.get("title") or job.title, self.cancel, self.progress, self.log)
         report.source = {"job": job.id, "source": job.source, "duration": job.work_duration()}
@@ -327,12 +328,12 @@ class AnalysisStagesMixin:
                                    "mode": mode, "language": lang}
         job.save()
         self._set_stage(Stage.ANALYSIS, StageState.DONE,
-                        f"{len(report.sections)} apartados" + (f" · {len(cap_dicts)} capturas" if caps else ""))
+                        tr("{v} apartados", v = len(report.sections)) + (tr(" · {v} capturas", v = len(cap_dicts)) if caps else ""))
 
     def _load_report(self):
         report = load_effective_report(self.job)
         if report is not None and has_edited_report(self.job):
-            self.log("Se usan los textos del informe revisados por ti.")
+            self.log(tr("Se usan los textos del informe revisados por ti."))
         return report
 
     # ------------------------------------------------------------------
@@ -347,9 +348,9 @@ class AnalysisStagesMixin:
         if not o.wants_documents and not (o.captures and o.wants_captures):
             job.outputs = keep
             job.save()
-            self._set_stage(Stage.DOCUMENTS, StageState.SKIPPED, "No solicitado")
+            self._set_stage(Stage.DOCUMENTS, StageState.SKIPPED, tr("No solicitado"))
             return
-        self._set_stage(Stage.DOCUMENTS, StageState.RUNNING, "Creando documentos")
+        self._set_stage(Stage.DOCUMENTS, StageState.RUNNING, tr("Creando documentos"))
         stem = output_stem(job) + self._trim_tag()
         base = render.RenderOptions(
             include_timestamps=o.doc_timestamps,
@@ -364,12 +365,12 @@ class AnalysisStagesMixin:
 
         def emit(writer, payload, dest: Path, variant: str, label: str, lang: str | None) -> None:
             self.cancel.raise_if_cancelled()
-            self.progress(None, f"Creando {dest.name}")
+            self.progress(None, tr("Creando {name}", name = dest.name))
             try:
                 writer(payload, dest)
             except OSError as exc:
-                raise MISError("No se ha podido guardar el documento.",
-                               hint="Cierra el archivo si lo tienes abierto en Word o en el visor de PDF y vuelve a intentarlo.",
+                raise MISError(tr("No se ha podido guardar el documento."),
+                               hint=tr("Cierra el archivo si lo tienes abierto en Word o en el visor de PDF y vuelve a intentarlo."),
                                detail=str(exc)) from exc
             made.append(OutputFile(dest.suffix[1:], job.rel(dest), lang, variant, label))
 
@@ -394,19 +395,19 @@ class AnalysisStagesMixin:
                     dest = job.outputs_dir / f"{stem}.transcripcion.{lang}.{fmt}"
                     writer = render.write_transcript_docx if fmt == "docx" else render.write_transcript_pdf
                     emit(lambda p, d_, w=writer: w(p, d_, base), td, dest, "doc-transcript",
-                         f"Transcripción · {lname} ({names[fmt]})", None if lang == "original" else lang)
+                         tr("Transcripción · {lname} ({v})", lname = lname, v = names[fmt]), None if lang == "original" else lang)
 
         # Resumen, informe y guía (de un único análisis)
         if o.wants_analysis:
             report = self._load_report()
             if report is None:
-                raise MISError("Falta el análisis para crear el resumen o el informe.",
-                               hint="Usa «Rehacer › Volver a analizar».")
+                raise MISError(tr("Falta el análisis para crear el resumen o el informe."),
+                               hint=tr("Usa «Rehacer › Volver a analizar»."))
             for kind, wanted in (("summary", o.doc_summary), ("report", o.doc_report), ("guide", o.doc_guide)):
                 if not wanted:
                     continue
                 if kind == "guide" and not any(sec.steps for sec in report.sections):
-                    self.log("Aviso: el vídeo no contiene pasos operativos; la guía estaría vacía y no se ha creado.")
+                    self.log(tr("Aviso: el vídeo no contiene pasos operativos; la guía estaría vacía y no se ha creado."))
                     continue
                 opts = render.RenderOptions(**{**base.__dict__, "kind": kind})
                 for fmt in fmts:
@@ -433,5 +434,5 @@ class AnalysisStagesMixin:
 
         job.outputs = keep + made
         job.save()
-        self.log(f"Documentos creados: {len(made)}.")
-        self._set_stage(Stage.DOCUMENTS, StageState.DONE, f"{len(made)} archivo{'s' if len(made) != 1 else ''}")
+        self.log(tr("Documentos creados: {v}.", v = len(made)))
+        self._set_stage(Stage.DOCUMENTS, StageState.DONE, tr("{v} archivo{v2}", v = len(made), v2 = 's' if len(made) != 1 else ''))

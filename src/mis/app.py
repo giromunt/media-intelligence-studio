@@ -1,6 +1,7 @@
 """Punto de entrada de la aplicación de escritorio."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import logging
 import os
@@ -27,9 +28,8 @@ def _install_excepthook() -> None:
 
                 QMessageBox.warning(
                     None,
-                    "Error inesperado",
-                    "Se ha producido un error inesperado, pero la aplicación sigue funcionando.\n\n"
-                    f"Detalle: {exc}\n\nEl registro completo está en:\n{paths.logs_dir() / 'app.log'}",
+                    tr("Error inesperado"),
+                    tr("Se ha producido un error inesperado, pero la aplicación sigue funcionando.\n\n" "Detalle: {exc}\n\nEl registro completo está en:\n{v}", exc = exc, v = paths.logs_dir() / 'app.log'),
                 )
         except Exception:
             pass
@@ -38,14 +38,22 @@ def _install_excepthook() -> None:
 
 
 def _install_qt_translation(app) -> None:
-    """Botones estándar de Qt (Sí/No, Aceptar, Cancelar…) en castellano."""
+    """Botones estándar de Qt (Sí/No, Aceptar, Cancelar…) en el idioma de la interfaz."""
     try:
         from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
 
-        tr = QTranslator(app)
-        if tr.load(QLocale(QLocale.Language.Spanish, QLocale.Country.Spain), "qtbase", "_",
-                   QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
-            app.installTranslator(tr)
+        from mis import i18n
+
+        lang = i18n.language()
+        locale = {"es": QLocale(QLocale.Language.Spanish, QLocale.Country.Spain),
+                  "ca": QLocale(QLocale.Language.Catalan, QLocale.Country.Spain),
+                  "en": QLocale(QLocale.Language.English, QLocale.Country.UnitedKingdom)}[lang]
+        QLocale.setDefault(locale)
+        if lang == "en":
+            return  # Qt ya está en inglés
+        qt_tr = QTranslator(app)
+        if qt_tr.load(locale, "qtbase", "_", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(qt_tr)
         else:
             log.info("No se han encontrado las traducciones de Qt")
     except Exception:  # noqa: BLE001 - cosmético: nunca impedir el arranque
@@ -116,14 +124,14 @@ def _replace_hung_instance() -> bool:
     except (OSError, ValueError):
         pid = 0
     known = pid > 0 and pid != os.getpid() and _same_program(pid)
-    text = ("Media Intelligence Studio ya está abierto, pero no responde. Suele pasar cuando espera a un "
-            "archivo de una unidad de red que no contesta (un NAS apagado o dormido).")
+    text = tr(("Media Intelligence Studio ya está abierto, pero no responde. Suele pasar cuando espera a un "
+            "archivo de una unidad de red que no contesta (un NAS apagado o dormido)."))
     if not known:
-        QMessageBox.warning(None, APP_NAME, text + "\n\nCiérralo desde el Administrador de tareas "
-                            "(Ctrl+Mayús+Esc › Media Intelligence Studio › Finalizar tarea) y vuelve a abrirlo.")
+        QMessageBox.warning(None, APP_NAME, text + tr("\n\nCiérralo desde el Administrador de tareas "
+                            "(Ctrl+Mayús+Esc › Media Intelligence Studio › Finalizar tarea) y vuelve a abrirlo."))
         return False
-    ok = QMessageBox.question(None, APP_NAME, text + "\n\n¿Cerrar esa ventana y abrir la aplicación de nuevo? "
-                              "Los trabajos que estuvieran en marcha se reanudarán desde donde se quedaron.")
+    ok = QMessageBox.question(None, APP_NAME, text + tr("\n\n¿Cerrar esa ventana y abrir la aplicación de nuevo? "
+                              "Los trabajos que estuvieran en marcha se reanudarán desde donde se quedaron."))
     if ok != QMessageBox.StandardButton.Yes:
         return False
     log.warning("Se cierra la copia anterior (PID %s), que no respondía", pid)
@@ -216,14 +224,13 @@ def _first_run(settings):
     if len(found) == 1:
         prev = found[0]
         ok = QMessageBox.question(
-            None, "Trabajos anteriores",
-            f"Se ha encontrado una copia anterior de la aplicación en:\n{prev.label}\n\n"
-            "¿Quieres seguir usando sus trabajos y ajustes? No se moverá ni borrará nada de esa carpeta.",
+            None, tr("Trabajos anteriores"),
+            tr("Se ha encontrado una copia anterior de la aplicación en:\n{label}\n\n" "¿Quieres seguir usando sus trabajos y ajustes? No se moverá ni borrará nada de esa carpeta.", label = prev.label),
         ) == QMessageBox.StandardButton.Yes
     else:
-        labels = [p.label for p in found] + ["Empezar sin trabajos anteriores"]
-        choice, ok = QInputDialog.getItem(None, "Trabajos anteriores",
-                                          "Se han encontrado copias anteriores. ¿Cuál quieres seguir usando?",
+        labels = [p.label for p in found] + [tr("Empezar sin trabajos anteriores")]
+        choice, ok = QInputDialog.getItem(None, tr("Trabajos anteriores"),
+                                          tr("Se han encontrado copias anteriores. ¿Cuál quieres seguir usando?"),
                                           labels, 0, False)
         ok = ok and choice in labels[:-1]
         prev = found[labels.index(choice)] if ok else None
@@ -235,7 +242,7 @@ def _first_run(settings):
     try:
         return migration.import_previous(prev)
     except OSError as exc:
-        QMessageBox.warning(None, "Trabajos anteriores", f"No se han podido importar los ajustes.\n{exc}")
+        QMessageBox.warning(None, tr("Trabajos anteriores"), tr("No se han podido importar los ajustes.\n{exc}", exc = exc))
         return settings
 
 
@@ -244,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging()
     log.info("Iniciando %s %s (Python %s)", APP_NAME, __version__, sys.version.split()[0])
+    from mis import i18n
+
+    log.info("Idioma de la interfaz: %s", i18n.set_language(None))
 
     if sys.platform.startswith("win"):
         try:  # agrupa la ventana con su propio icono en la barra de tareas
@@ -282,7 +292,25 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(settings)
     app._instance_server = _listen_for_instances(app, window)  # noqa: SLF001 - mantener vivo el servidor
     window.show()
-    return app.exec()
+    code = app.exec()
+    if getattr(window, "restart_requested", False):
+        _restart(app)
+    return code
+
+
+def _restart(app) -> None:
+    """Vuelve a abrir la aplicación (p. ej. tras cambiar el idioma de la interfaz)."""
+    from PySide6.QtCore import QProcess
+
+    server = getattr(app, "_instance_server", None)
+    if server is not None:
+        server.close()  # que la copia nueva no encuentre a esta y se cierre
+    if getattr(sys, "frozen", False):
+        program, args = sys.executable, sys.argv[1:]
+    else:
+        program, args = sys.executable, ["-m", "mis", *sys.argv[1:]]
+    if not QProcess.startDetached(program, args):
+        log.warning("No se ha podido volver a abrir la aplicación")
 
 
 if __name__ == "__main__":

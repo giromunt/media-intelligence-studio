@@ -23,6 +23,7 @@ ICON = str(SRC / "mis" / "ui" / "assets" / "app.ico") if WIN else None
 datas = [
     (str(SRC / "mis" / "ui" / "assets"), "mis/ui/assets"),
     (str(SRC / "mis" / "engines" / "worker"), "mis/engines/worker"),
+    (str(SRC / "mis" / "locales"), "mis/locales"),  # traducciones de la interfaz
 ]
 dicts = ROOT / "build" / "data" / "dictionaries"  # los descarga el paso de compilación
 if dicts.is_dir():

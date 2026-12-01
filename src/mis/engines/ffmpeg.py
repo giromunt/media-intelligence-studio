@@ -1,6 +1,7 @@
 """Operaciones con FFmpeg/ffprobe: análisis, extracción de audio y subtitulado."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import logging
@@ -34,9 +35,9 @@ class FFmpegTools:
         if not ff or not fp:
             missing = " y ".join(n for n, p in (("FFmpeg", ff), ("ffprobe", fp)) if not p)
             raise DependencyError(
-                f"No se encuentra {missing}.",
-                hint="Indica la ruta de ffmpeg.exe en Ajustes › Herramientas "
-                "(por ejemplo, la carpeta bin de FFmpeg dentro de D:\\Whisper).",
+                tr("No se encuentra {missing}.", missing = missing),
+                hint=tr("Indica la ruta de ffmpeg.exe en Ajustes › Herramientas "
+                "(por ejemplo, la carpeta bin de FFmpeg dentro de D:\\Whisper)."),
             )
         return cls(ff, fp)
 
@@ -57,8 +58,8 @@ def probe(t: FFmpegTools, media: Path) -> dict:
     )
     if not res.ok:
         raise MISError(
-            "No se ha podido analizar el archivo multimedia.",
-            hint="Comprueba que el archivo existe, no está dañado y es un formato de audio o vídeo.",
+            tr("No se ha podido analizar el archivo multimedia."),
+            hint=tr("Comprueba que el archivo existe, no está dañado y es un formato de audio o vídeo."),
             detail=res.stderr_text(),
         )
     data = json.loads("\n".join(res.stdout_tail) or "{}")
@@ -129,7 +130,7 @@ def _fail(what: str, res, hint: str = "") -> ExportError:
         hint = "No hay permiso de escritura en la carpeta de destino. Elige otra carpeta de trabajo en Ajustes."
     elif "No space left" in tail:
         hint = "No queda espacio en disco."
-    return ExportError(what, hint=hint or "Consulta el registro del trabajo para ver el detalle de FFmpeg.", detail=tail)
+    return ExportError(what, hint=hint or tr("Consulta el registro del trabajo para ver el detalle de FFmpeg."), detail=tail)
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +180,7 @@ def extract_audio(
     if not res.ok:
         tmp.unlink(missing_ok=True)
         if "matches no streams" in res.stderr_text():
-            raise ExportError("El archivo no contiene ninguna pista de audio.", hint="Elige un vídeo con sonido.")
+            raise ExportError(tr("El archivo no contiene ninguna pista de audio."), hint=tr("Elige un vídeo con sonido."))
         raise _fail("No se ha podido extraer el audio.", res)
     replace_with_retry(tmp, dest)
     return dest
@@ -292,8 +293,8 @@ def convert_media(
     spec = FORMATS[fmt]
     if not spec.audio_only and not has_video:
         raise ExportError(
-            f"La fuente no tiene imagen: no se puede crear un {fmt.upper()}.",
-            hint="Elige un formato de audio (MP3, M4A o WAV).",
+            tr("La fuente no tiene imagen: no se puede crear un {v}.", v = fmt.upper()),
+            hint=tr("Elige un formato de audio (MP3, M4A o WAV)."),
         )
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.stem + ".partial" + dest.suffix)
@@ -453,25 +454,25 @@ def mux_soft_subtitles(
     - WebM: pistas WebVTT (requiere vídeo VP8/VP9/AV1; si no, se recodifica).
     """
     if not tracks:
-        raise ExportError("No hay subtítulos para añadir al vídeo.")
+        raise ExportError(tr("No hay subtítulos para añadir al vídeo."))
     spec = FORMATS.get(container) or FORMATS["mp4"]
     if spec.audio_only or not spec.subtitle_codec:
-        raise ExportError(f"El formato {container.upper()} no admite pistas de subtítulos.")
+        raise ExportError(tr("El formato {v} no admite pistas de subtítulos.", v = container.upper()))
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.stem + ".partial" + dest.suffix)
     args: list = [t.ffmpeg, "-hide_banner", "-nostdin", "-y", "-i", video]
-    for tr in tracks:
-        args += ["-sub_charenc", "UTF-8", "-i", tr.path]
+    for track in tracks:
+        args += ["-sub_charenc", "UTF-8", "-i", track.path]
     args += ["-map", "0:v?", "-map", "0:a?"]
     for i in range(len(tracks)):
         args += ["-map", f"{i + 1}:0"]
     cargs, _ = codec_args(container, video_codec, audio_codec)
     args += [*cargs, "-c:s", spec.subtitle_codec, *spec.extra]
-    for i, tr in enumerate(tracks):
+    for i, track in enumerate(tracks):
         args += [
-            f"-metadata:s:s:{i}", f"language={languages.iso639_2(tr.language)}",
-            f"-metadata:s:s:{i}", f"title={tr.title}",
-            f"-disposition:s:{i}", "default" if tr.default else "0",
+            f"-metadata:s:s:{i}", f"language={languages.iso639_2(track.language)}",
+            f"-metadata:s:s:{i}", f"title={track.title}",
+            f"-disposition:s:{i}", "default" if track.default else "0",
         ]
     args += ["-progress", "pipe:1", "-nostats", tmp]
     res = run_process(args, on_stdout=_ProgressParser(duration, progress, "Añadiendo pistas de subtítulos"), cancel=cancel)

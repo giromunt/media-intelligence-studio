@@ -12,6 +12,7 @@ Windows (biblioteca ``keyring``), nunca en ``settings.json``.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import re
@@ -101,16 +102,16 @@ def _get_json(url: str, token: str | None, timeout: float = 20) -> dict:
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise MISError(
-                "No se encuentra ninguna versión publicada.",
-                hint="Si el repositorio es privado, añade un token de GitHub de solo lectura en Ajustes › General."
-                if not token else "Aún no se ha publicado ninguna versión instalable, o el token no da acceso.",
+                tr("No se encuentra ninguna versión publicada."),
+                hint=tr("Si el repositorio es privado, añade un token de GitHub de solo lectura en Ajustes › General.")
+                if not token else tr("Aún no se ha publicado ninguna versión instalable, o el token no da acceso."),
             ) from exc
         if exc.code in (401, 403):
-            raise MISError("GitHub ha rechazado la consulta.",
-                           hint="Revisa el token en Ajustes › General (puede haber caducado).") from exc
-        raise MISError("No se ha podido consultar GitHub.", detail=f"HTTP {exc.code}") from exc
+            raise MISError(tr("GitHub ha rechazado la consulta."),
+                           hint=tr("Revisa el token en Ajustes › General (puede haber caducado).")) from exc
+        raise MISError(tr("No se ha podido consultar GitHub."), detail=tr("HTTP {code}", code = exc.code)) from exc
     except (urllib.error.URLError, OSError) as exc:
-        raise MISError("No se ha podido consultar GitHub.", hint="Comprueba la conexión a Internet.",
+        raise MISError(tr("No se ha podido consultar GitHub."), hint=tr("Comprueba la conexión a Internet."),
                        detail=str(exc)) from exc
 
 
@@ -148,7 +149,7 @@ def _resolve(asset_api: str, token: str | None) -> str:
         loc = exc.headers.get("Location")
         if exc.code in (301, 302, 303, 307, 308) and loc:
             return loc
-        raise MISError("No se ha podido descargar la actualización.", detail=f"HTTP {exc.code}") from exc
+        raise MISError(tr("No se ha podido descargar la actualización."), detail=tr("HTTP {code}", code = exc.code)) from exc
 
 
 def _fetch_text(rel_api: str | None, rel_browser: str | None, token: str | None) -> str:
@@ -164,13 +165,13 @@ def _fetch_text(rel_api: str | None, rel_browser: str | None, token: str | None)
 def download_installer(rel: Release, token: str | None = None, cancel: CancelToken | None = None,
                        progress: Callable[[float | None, str], None] | None = None) -> Path:
     if not rel.sha_api and not rel.sha_browser:
-        raise MISError("La versión publicada no incluye la suma de verificación; no se instala por seguridad.")
+        raise MISError(tr("La versión publicada no incluye la suma de verificación; no se instala por seguridad."))
     try:
         sha = _fetch_text(rel.sha_api, rel.sha_browser, token).split()[0].strip().lower()
     except (OSError, IndexError) as exc:
-        raise MISError("No se ha podido descargar la suma de verificación.", detail=str(exc)) from exc
+        raise MISError(tr("No se ha podido descargar la suma de verificación."), detail=str(exc)) from exc
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
-        raise MISError("La suma de verificación publicada no es válida.")
+        raise MISError(tr("La suma de verificación publicada no es válida."))
     url = _resolve(rel.asset_api, token) if token else rel.asset_browser
     dest = paths.data_dir() / "updates" / rel.asset_name
     return download(url, dest, sha, cancel, progress, f"la versión {rel.version}")
@@ -179,7 +180,7 @@ def download_installer(rel: Release, token: str | None = None, cancel: CancelTok
 def launch_installer(installer: Path) -> None:
     """Ejecuta el instalador en silencio; él cierra la app y la vuelve a abrir al terminar."""
     if sys.platform != "win32":
-        raise MISError("La instalación automática solo está disponible en Windows.")
+        raise MISError(tr("La instalación automática solo está disponible en Windows."))
     subprocess.Popen([str(installer), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
                      close_fds=True)
 
@@ -202,11 +203,11 @@ def update_ytdlp(cancel: CancelToken | None = None,
         with net.urlopen(req, timeout=30) as r:
             sums = r.read().decode("utf-8", "replace")
     except OSError as exc:
-        raise MISError("No se ha podido consultar la última versión de yt-dlp.",
-                       hint="Comprueba la conexión a Internet.", detail=str(exc)) from exc
+        raise MISError(tr("No se ha podido consultar la última versión de yt-dlp."),
+                       hint=tr("Comprueba la conexión a Internet."), detail=str(exc)) from exc
     sha = next((ln.split()[0] for ln in sums.splitlines() if ln.split()[-1:] == [name]), None)
     if not sha:
-        raise MISError("No se encuentra la suma de verificación de yt-dlp.")
+        raise MISError(tr("No se encuentra la suma de verificación de yt-dlp."))
     dest = paths.data_dir() / "bin" / name
     download(YTDLP_BASE + name, dest, sha, cancel, progress, "yt-dlp")
     if sys.platform != "win32":

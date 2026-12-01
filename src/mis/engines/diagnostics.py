@@ -1,6 +1,7 @@
 """Detección de dependencias y diagnóstico del entorno."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import platform
@@ -36,29 +37,29 @@ def check_ffmpeg(settings: Settings) -> list[Check]:
     out = []
     ff = tools.find_ffmpeg(settings)
     if not ff:
-        out.append(Check("ffmpeg", "FFmpeg", ERROR, message="No encontrado",
-                         hint="Indica la ruta de ffmpeg.exe en Ajustes › Herramientas."))
+        out.append(Check("ffmpeg", "FFmpeg", ERROR, message=tr("No encontrado"),
+                         hint=tr("Indica la ruta de ffmpeg.exe en Ajustes › Herramientas.")))
     else:
         res = run_quick([ff, "-hide_banner", "-version"])
         ver = res.stdout_tail[0].replace("ffmpeg version", "").strip().split(" ")[0] if res.ok and res.stdout_tail else ""
         filt = run_quick([ff, "-hide_banner", "-filters"])
         has_subs = any(" subtitles " in f"{ln} " for ln in filt.stdout_tail)
         if not res.ok:
-            out.append(Check("ffmpeg", "FFmpeg", ERROR, path=str(ff), message="No se puede ejecutar", hint=res.stderr_text()[:300]))
+            out.append(Check("ffmpeg", "FFmpeg", ERROR, path=str(ff), message=tr("No se puede ejecutar"), hint=res.stderr_text()[:300]))
         elif not has_subs:
             out.append(Check("ffmpeg", "FFmpeg", WARN, ver, str(ff),
-                             "Sin filtro «subtitles» (libass): no podrá incrustar subtítulos.",
-                             "Instala una compilación completa de FFmpeg (p. ej. «full» de gyan.dev)."))
+                             tr("Sin filtro «subtitles» (libass): no podrá incrustar subtítulos."),
+                             tr("Instala una compilación completa de FFmpeg (p. ej. «full» de gyan.dev).")))
         else:
-            out.append(Check("ffmpeg", "FFmpeg", OK, ver, str(ff), "Incluye libass para incrustar subtítulos."))
+            out.append(Check("ffmpeg", "FFmpeg", OK, ver, str(ff), tr("Incluye libass para incrustar subtítulos.")))
     fp = tools.find_ffprobe(settings)
     if fp:
         res = run_quick([fp, "-hide_banner", "-version"])
         ver = res.stdout_tail[0].replace("ffprobe version", "").strip().split(" ")[0] if res.ok and res.stdout_tail else ""
         out.append(Check("ffprobe", "ffprobe", OK if res.ok else ERROR, ver, str(fp)))
     else:
-        out.append(Check("ffprobe", "ffprobe", ERROR, message="No encontrado",
-                         hint="Suele estar junto a ffmpeg.exe. Indica su ruta en Ajustes › Herramientas."))
+        out.append(Check("ffprobe", "ffprobe", ERROR, message=tr("No encontrado"),
+                         hint=tr("Suele estar junto a ffmpeg.exe. Indica su ruta en Ajustes › Herramientas.")))
     return out
 
 
@@ -66,31 +67,31 @@ def check_ytdlp(settings: Settings) -> list[Check]:
     out = []
     cmd = tools.ytdlp_command(settings)
     if not cmd:
-        out.append(Check("ytdlp", "yt-dlp", ERROR, message="No instalado", hint=tools.repair_hint()))
+        out.append(Check("ytdlp", "yt-dlp", ERROR, message=tr("No instalado"), hint=tools.repair_hint()))
     else:
         res = run_quick([*cmd, "--version"], timeout=40)
         if res.ok and res.stdout_tail:
             out.append(Check("ytdlp", "yt-dlp", OK, res.stdout_tail[-1].strip(), " ".join(cmd),
-                             "YouTube cambia a menudo: " + tools.ytdlp_update_hint()))
+                             tr("YouTube cambia a menudo: ") + tools.ytdlp_update_hint()))
         else:
-            out.append(Check("ytdlp", "yt-dlp", ERROR, path=" ".join(cmd), message="No se puede ejecutar",
+            out.append(Check("ytdlp", "yt-dlp", ERROR, path=" ".join(cmd), message=tr("No se puede ejecutar"),
                              hint=res.stderr_text()[:300]))
     deno = tools.find_deno()
     if deno:
         res = run_quick([deno, "--version"])
         ver = res.stdout_tail[0].split(" ")[1] if res.ok and res.stdout_tail and " " in res.stdout_tail[0] else ""
-        out.append(Check("deno", "Deno (JavaScript para YouTube)", OK if res.ok else WARN, ver, str(deno)))
+        out.append(Check("deno", tr("Deno (JavaScript para YouTube)"), OK if res.ok else WARN, ver, str(deno)))
     else:
-        out.append(Check("deno", "Deno (JavaScript para YouTube)", WARN, message="No encontrado",
-                         hint="yt-dlp lo necesita para YouTube. Ejecuta Instalar.bat de nuevo."))
+        out.append(Check("deno", tr("Deno (JavaScript para YouTube)"), WARN, message=tr("No encontrado"),
+                         hint=tr("yt-dlp lo necesita para YouTube. Ejecuta Instalar.bat de nuevo.")))
     return out
 
 
 def check_whisper(settings: Settings) -> list[Check]:
     cands = tools.whisper_python_candidates(settings)
     if not cands:
-        return [Check("whisper", "Whisper", ERROR, message="No hay intérprete de Python",
-                      hint="Indica python.exe del entorno de Whisper en Ajustes › Whisper.")]
+        return [Check("whisper", "Whisper", ERROR, message=tr("No hay intérprete de Python"),
+                      hint=tr("Indica python.exe del entorno de Whisper en Ajustes › Whisper."))]
     tried = []
     for py in cands:
         args = [py, "-u", WORKER, "--probe", "--audio", "-", "--output", "-",
@@ -109,28 +110,28 @@ def check_whisper(settings: Settings) -> list[Check]:
             vers = info.get("versions", {})
             backend = info.get("backend")
             ver = vers.get("openai-whisper") or vers.get("faster-whisper") or ""
-            checks = [Check("whisper", f"Whisper ({backend})", OK, ver, str(py),
-                            f"Python {vers.get('python', '?')}" + (f" · torch {vers['torch']}" if "torch" in vers else ""),
+            checks = [Check("whisper", tr("Whisper ({backend})", backend = backend), OK, ver, str(py),
+                            tr("Python {v}", v = vers.get('python', '?')) + (tr(" · torch {v}", v = vers['torch']) if "torch" in vers else ""),
                             extra={"python": str(py), "backend": backend})]
             if backend == "openai-whisper":
                 present = info.get("model_present")
                 mfile = info.get("model_file") or ""
                 if present:
-                    checks.append(Check("whisper_model", f"Modelo «{settings.whisper_model}»", OK, path=mfile))
+                    checks.append(Check("whisper_model", tr("Modelo «{whisper_model}»", whisper_model = settings.whisper_model), OK, path=mfile))
                 elif settings.whisper_allow_download:
-                    checks.append(Check("whisper_model", f"Modelo «{settings.whisper_model}»", WARN, path=mfile,
-                                        message="No está descargado; se descargará al primer uso (~1,5 GB para medium)."))
+                    checks.append(Check("whisper_model", tr("Modelo «{whisper_model}»", whisper_model = settings.whisper_model), WARN, path=mfile,
+                                        message=tr("No está descargado; se descargará al primer uso (~1,5 GB para medium).")))
                 else:
-                    checks.append(Check("whisper_model", f"Modelo «{settings.whisper_model}»", ERROR, path=mfile,
-                                        message="No encontrado en la carpeta de modelos.",
-                                        hint="Indica la carpeta que contiene el .pt en Ajustes › Whisper o permite la descarga."))
+                    checks.append(Check("whisper_model", tr("Modelo «{whisper_model}»", whisper_model = settings.whisper_model), ERROR, path=mfile,
+                                        message=tr("No encontrado en la carpeta de modelos."),
+                                        hint=tr("Indica la carpeta que contiene el .pt en Ajustes › Whisper o permite la descarga.")))
             else:
-                checks.append(Check("whisper_model", f"Modelo «{settings.whisper_model}»", WARN,
-                                    message="faster-whisper: la presencia del modelo se comprueba al transcribir."))
+                checks.append(Check("whisper_model", tr("Modelo «{whisper_model}»", whisper_model = settings.whisper_model), WARN,
+                                    message=tr("faster-whisper: la presencia del modelo se comprueba al transcribir.")))
             return checks
         tried.append(f"{py}: {info.get('message') or res.stderr_text()[-200:]}")
-    return [Check("whisper", "Whisper", ERROR, message="Ningún intérprete tiene Whisper instalado.",
-                  hint="Indica el python.exe de D:\\Whisper\\.venv en Ajustes › Whisper.",
+    return [Check("whisper", "Whisper", ERROR, message=tr("Ningún intérprete tiene Whisper instalado."),
+                  hint=tr("Indica el python.exe de D:\\Whisper\\.venv en Ajustes › Whisper."),
                   extra={"tried": tried})]
 
 
@@ -139,7 +140,7 @@ def check_ollama(settings: Settings) -> list[Check]:
 
     if not is_local_url(settings.ollama_url):
         return [Check("ollama", "Ollama", ERROR, path=settings.ollama_url,
-                      message="La dirección no es local; los envíos externos están desactivados.")]
+                      message=tr("La dirección no es local; los envíos externos están desactivados."))]
     try:
         client = OllamaClient(settings.ollama_url, timeout=5)
         ver = client.version()
@@ -148,29 +149,29 @@ def check_ollama(settings: Settings) -> list[Check]:
         return [Check("ollama", "Ollama", ERROR, path=settings.ollama_url, message=exc.message, hint=exc.hint)]
     want = settings.ollama_model
     has = want in models or (want + ":latest") in models
-    checks = [Check("ollama", "Ollama", OK, ver, settings.ollama_url, f"{len(models)} modelos instalados",
+    checks = [Check("ollama", "Ollama", OK, ver, settings.ollama_url, tr("{v} modelos instalados", v = len(models)),
                     extra={"models": models})]
-    checks.append(Check("ollama_model", f"Modelo de traducción «{want}»", OK if has else ERROR,
-                        message="" if has else "No instalado en Ollama.",
-                        hint="" if has else f"Ejecuta «ollama pull {want}» o elige otro en Ajustes › Traducción."))
+    checks.append(Check("ollama_model", tr("Modelo de traducción «{want}»", want = want), OK if has else ERROR,
+                        message="" if has else tr("No instalado en Ollama."),
+                        hint="" if has else tr("Ejecuta «ollama pull {want}» o elige otro en Ajustes › Traducción.", want = want)))
     am, vm = settings.resolved_analysis_model(), settings.resolved_vision_model()
     if am != want:
         ok = am in models or (am + ":latest") in models
-        checks.append(Check("analysis_model", f"Modelo de análisis «{am}»", OK if ok else WARN,
-                            message="" if ok else "No instalado: no se podrán crear resúmenes ni informes.",
-                            hint="" if ok else f"Ejecuta «ollama pull {am}» o elige otro en Ajustes › Análisis."))
+        checks.append(Check("analysis_model", tr("Modelo de análisis «{am}»", am = am), OK if ok else WARN,
+                            message="" if ok else tr("No instalado: no se podrán crear resúmenes ni informes."),
+                            hint="" if ok else tr("Ejecuta «ollama pull {am}» o elige otro en Ajustes › Análisis.", am = am)))
     if vm in models or (vm + ":latest") in models:
         try:
             caps = client.show(vm).get("capabilities") or []
         except MISError:
             caps = []
         vision = not caps or "vision" in caps
-        checks.append(Check("vision_model", f"Visión «{vm}» (describir capturas)", OK if vision else WARN,
-                            message="Puede analizar imágenes en este equipo." if vision else "Este modelo no admite imágenes.",
-                            hint="" if vision else "Elige un modelo con visión en Ajustes › Análisis (gemma3:4b la tiene)."))
+        checks.append(Check("vision_model", tr("Visión «{vm}» (describir capturas)", vm = vm), OK if vision else WARN,
+                            message=tr("Puede analizar imágenes en este equipo.") if vision else tr("Este modelo no admite imágenes."),
+                            hint="" if vision else tr("Elige un modelo con visión en Ajustes › Análisis (gemma3:4b la tiene).")))
     elif vm != want:
-        checks.append(Check("vision_model", f"Visión «{vm}»", WARN, message="No instalado en Ollama.",
-                            hint=f"Ejecuta «ollama pull {vm}» o elige otro en Ajustes › Análisis."))
+        checks.append(Check("vision_model", tr("Visión «{vm}»", vm = vm), WARN, message=tr("No instalado en Ollama."),
+                            hint=tr("Ejecuta «ollama pull {vm}» o elige otro en Ajustes › Análisis.", vm = vm)))
     return checks
 
 
@@ -181,14 +182,14 @@ def check_catalan_translator(settings: Settings) -> Check:
     ready = [m for m in nmt.CATALOG.values() if m.tgt == "ca" and nmt.model_ready(m)]
     pref = (settings.translation_engines or {}).get("ca", "auto")
     if pref == "ollama":
-        return Check("nmt_ca", name, OK, message="Desactivado: el catalán se traduce con el modelo de Ollama.")
+        return Check("nmt_ca", name, OK, message=tr("Desactivado: el catalán se traduce con el modelo de Ollama."))
     if not nmt.package_available():
-        return Check("nmt_ca", name, WARN, message="No instalado.", hint=tools.repair_hint())
+        return Check("nmt_ca", name, WARN, message=tr("No instalado."), hint=tools.repair_hint())
     if ready:
-        return Check("nmt_ca", name, OK, message="Descargado: " + ", ".join(
-            f"{languages.name(m.src)}→catalán" for m in ready) + ".")
-    return Check("nmt_ca", name, WARN, message="Sin descargar: el catalán se traduce con Gemma (menos fiel).",
-                 hint="Descarga «Inglés → catalán» en Ajustes › Traducción (unos 1,9 GB).")
+        return Check("nmt_ca", name, OK, message=tr("Descargado: ") + ", ".join(
+            tr("{v}→catalán", v = languages.name(m.src)) for m in ready) + ".")
+    return Check("nmt_ca", name, WARN, message=tr("Sin descargar: el catalán se traduce con Gemma (menos fiel)."),
+                 hint=tr("Descarga «Inglés → catalán» en Ajustes › Traducción (unos 1,9 GB)."))
 
 
 def check_speakers() -> Check:
@@ -196,11 +197,11 @@ def check_speakers() -> Check:
 
     name = "Identificación de hablantes"
     if not speakers.package_available() and not tools.is_frozen():
-        return Check("speakers", name, WARN, message="No instalado.", hint=tools.repair_hint())
+        return Check("speakers", name, WARN, message=tr("No instalado."), hint=tools.repair_hint())
     if speakers.models_ready():
-        return Check("speakers", name, OK, path=str(speakers.models_dir()), message="Modelos descargados.")
-    return Check("speakers", name, WARN, message="Faltan los modelos (solo hacen falta si identificas hablantes).",
-                 hint=f"Descárgalos en Ajustes › Hablantes (unos {speakers.DOWNLOAD_MB} MB).")
+        return Check("speakers", name, OK, path=str(speakers.models_dir()), message=tr("Modelos descargados."))
+    return Check("speakers", name, WARN, message=tr("Faltan los modelos (solo hacen falta si identificas hablantes)."),
+                 hint=tr("Descárgalos en Ajustes › Hablantes (unos {DOWNLOAD_MB} MB).", DOWNLOAD_MB = speakers.DOWNLOAD_MB))
 
 
 def check_fast_whisper(settings: Settings) -> Check:
@@ -208,17 +209,17 @@ def check_fast_whisper(settings: Settings) -> Check:
 
     name = "Transcripción rápida (faster-whisper)"
     if not fastwhisper.package_available():
-        return Check("faster_whisper", name, WARN, message="No instalado en la aplicación.",
+        return Check("faster_whisper", name, WARN, message=tr("No instalado en la aplicación."),
                      hint=tools.repair_hint())
     models = fastwhisper.installed_models(settings)
     model = settings.whisper_model
     if model in models:
         active = settings.whisper_backend in ("auto", "faster-whisper")
         return Check("faster_whisper", name, OK, path=str(fastwhisper.model_path(settings, model)),
-                     message=f"Modelo «{model}» descargado" + (" · en uso." if active else " (desactivado en Ajustes)."))
+                     message=tr("Modelo «{model}» descargado", model = model) + (tr(" · en uso.") if active else tr(" (desactivado en Ajustes).")))
     mb = fastwhisper.DOWNLOAD_MB.get(model, 0)
     return Check("faster_whisper", name, WARN,
-                 message=f"Falta el modelo «{model}»; se usa Whisper normal (más lento).",
+                 message=tr("Falta el modelo «{model}»; se usa Whisper normal (más lento).", model = model),
                  hint=f"Descárgalo en Ajustes › Whisper (unos {mb:,} MB desde huggingface.co).".replace(",", "."))
 
 
@@ -228,10 +229,10 @@ def check_workspace(settings: Settings) -> Check:
         probe = ws / ".write_test"
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
-        return Check("workspace", "Carpeta de trabajo", OK, path=str(ws))
+        return Check("workspace", tr("Carpeta de trabajo"), OK, path=str(ws))
     except OSError as exc:
-        return Check("workspace", "Carpeta de trabajo", ERROR, path=settings.workspace_dir, message=str(exc),
-                     hint="Elige otra carpeta en Ajustes › General.")
+        return Check("workspace", tr("Carpeta de trabajo"), ERROR, path=settings.workspace_dir, message=str(exc),
+                     hint=tr("Elige otra carpeta en Ajustes › General."))
 
 
 def check_dictionaries(settings: Settings) -> Check:
@@ -239,30 +240,30 @@ def check_dictionaries(settings: Settings) -> Check:
 
     langs = spelling.installed_languages()
     if not settings.spellcheck_translations:
-        return Check("dictionaries", "Revisión ortográfica", OK, message="Desactivada en Ajustes › Traducción.")
+        return Check("dictionaries", tr("Revisión ortográfica"), OK, message=tr("Desactivada en Ajustes › Traducción."))
     if not langs:
-        return Check("dictionaries", "Revisión ortográfica", WARN, message="Sin diccionarios instalados.",
-                     hint=tools.repair_hint() + " (descarga unos 10 MB de diccionarios de LibreOffice).")
+        return Check("dictionaries", tr("Revisión ortográfica"), WARN, message=tr("Sin diccionarios instalados."),
+                     hint=tools.repair_hint() + tr(" (descarga unos 10 MB de diccionarios de LibreOffice)."))
     from mis.core import languages as L
 
-    return Check("dictionaries", "Revisión ortográfica", OK, message=", ".join(L.name(x) for x in langs),
+    return Check("dictionaries", tr("Revisión ortográfica"), OK, message=", ".join(L.name(x) for x in langs),
                  path=str(spelling.dictionaries_dir()))
 
 
 def privacy_check(settings: Settings) -> Check:
     local = is_local_url(settings.ollama_url)
     return Check(
-        "privacy", "Privacidad (IA externa)", OK if local else ERROR,
-        message=("Modo local: la transcripción, la traducción, las capturas y los informes no se envían a servicios externos."
-                 if local else "Configuración no local detectada."),
+        "privacy", tr("Privacidad (IA externa)"), OK if local else ERROR,
+        message=(tr("Modo local: la transcripción, la traducción, las capturas y los informes no se envían a servicios externos.")
+                 if local else tr("Configuración no local detectada.")),
     )
 
 
 def run_all(settings: Settings) -> list[Check]:
     tools.clear_cache()
     checks: list[Check] = [
-        Check("app", "Media Intelligence Studio", OK, __version__, str(Path(sys.executable)),
-              f"Python {platform.python_version()} · {platform.system()} {platform.release()}"),
+        Check("app", tr("Media Intelligence Studio"), OK, __version__, str(Path(sys.executable)),
+              tr("Python {v} · {v2} {v3}", v = platform.python_version(), v2 = platform.system(), v3 = platform.release())),
         check_workspace(settings),
     ]
     checks += check_ffmpeg(settings)

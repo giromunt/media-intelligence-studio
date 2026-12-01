@@ -1,6 +1,7 @@
 """Diálogo para crear uno o varios trabajos con las mismas opciones (o editar uno)."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 from pathlib import Path
 
@@ -42,13 +43,13 @@ from mis.ui.theme import C
 TARGET_CHOICES = ["es", "ca", "en", "fr", "de", "it", "pt"]
 
 MEDIA_FILTER = (
-    "Vídeo y audio (" + " ".join(f"*{e}" for e in sorted(MEDIA_EXTENSIONS)) + ");;"
-    "Subtítulos (*.srt *.vtt);;Libros (*.epub);;Todos los archivos (*)"
+    tr("Vídeo y audio (") + " ".join(f"*{e}" for e in sorted(MEDIA_EXTENSIONS)) + tr(");;"
+    "Subtítulos (*.srt *.vtt);;Libros (*.epub);;Todos los archivos (*)")
 )
 
 MODE_TEXT = {
-    "subtitles": ("Subtítulos y transcripción", "Transcribe, traduce y subtitula"),
-    "media": ("Solo vídeo o audio", "Descarga, convierte o recorta, sin subtítulos"),
+    "subtitles": (tr("Subtítulos y transcripción"), tr("Transcribe, traduce y subtitula")),
+    "media": (tr("Solo vídeo o audio"), tr("Descarga, convierte o recorta, sin subtítulos")),
 }
 
 
@@ -58,7 +59,7 @@ def _hfw(w: QWidget) -> None:
     w.setSizePolicy(sp)
 
 
-BOOK_FILTER = "Libros (*.epub);;Todos los archivos (*)"
+BOOK_FILTER = tr("Libros (*.epub);;Todos los archivos (*)")
 
 
 def start_dir(settings=None) -> str:
@@ -75,7 +76,7 @@ def start_dir(settings=None) -> str:
 def pick_media_files(parent, settings=None, books: bool = False) -> list[str]:
     from pathlib import Path
 
-    title = "Elegir libros EPUB" if books else "Elegir vídeos, audios, subtítulos o libros EPUB"
+    title = tr("Elegir libros EPUB") if books else tr("Elegir vídeos, audios, subtítulos o libros EPUB")
     files, _ = QFileDialog.getOpenFileNames(parent, title, start_dir(settings), BOOK_FILTER if books else MEDIA_FILTER)
     if files and settings is not None:
         settings.last_import_dir = str(Path(files[0]).parent)
@@ -88,7 +89,7 @@ class NewJobDialog(QDialog):
         super().__init__(parent)
         self.settings = settings
         self.edit_job = edit_job
-        self.setWindowTitle("Nuevo trabajo" if edit_job is None else "Opciones del trabajo")
+        self.setWindowTitle(tr("Nuevo trabajo") if edit_job is None else tr("Opciones del trabajo"))
         self.setMinimumWidth(560)
         self.result_sources: list[tuple[SourceKind, str]] = []
         self.result_options: JobOptions | None = None
@@ -108,7 +109,7 @@ class NewJobDialog(QDialog):
         self.mode_group = QButtonGroup(self)
         self.mode_buttons: dict[str, QPushButton] = {}
         for key, (title, desc) in MODE_TEXT.items():
-            b = QPushButton(f"{title}\n{desc}")
+            b = QPushButton(tr("{title}\n{desc}", title = title, desc = desc))
             b.setMinimumWidth(240)
             b.setCheckable(True)
             b.setMinimumHeight(64)
@@ -124,15 +125,15 @@ class NewJobDialog(QDialog):
         root.addLayout(mode_row)
 
         # --- Fuentes ---------------------------------------------------------
-        src_box = QGroupBox("Qué quieres procesar")
+        src_box = QGroupBox(tr("Qué quieres procesar"))
         sl = QVBoxLayout(src_box)
         url_row = QHBoxLayout()
         self.url_edit = QLineEdit()
-        self.url_edit.setPlaceholderText("Pega un enlace de YouTube o X y pulsa Intro")
+        self.url_edit.setPlaceholderText(tr("Pega un enlace de YouTube o X y pulsa Intro"))
         self.url_edit.returnPressed.connect(self._add_url)
-        self.add_url_btn = QPushButton("Añadir enlace")
+        self.add_url_btn = QPushButton(tr("Añadir enlace"))
         self.add_url_btn.clicked.connect(self._add_url)
-        self.add_files_btn = QPushButton("Elegir archivos…")
+        self.add_files_btn = QPushButton(tr("Elegir archivos…"))
         self.add_files_btn.clicked.connect(self._add_files)
         url_row.addWidget(self.url_edit, 1)
         url_row.addWidget(self.add_url_btn)
@@ -146,7 +147,7 @@ class NewJobDialog(QDialog):
         self.src_hint = QLabel()
         self.src_hint.setObjectName("Muted")
         self.src_hint.setWordWrap(True)
-        self.rm_btn = QPushButton("Quitar seleccionado")
+        self.rm_btn = QPushButton(tr("Quitar seleccionado"))
         self.rm_btn.setProperty("kind", "flat")
         self.rm_btn.clicked.connect(self._remove_selected)
         rm_row.addWidget(self.src_hint, 1)
@@ -154,11 +155,11 @@ class NewJobDialog(QDialog):
         sl.addLayout(rm_row)
         self.subs_row = QWidget()
         sub_row = FlowLayout(self.subs_row, 0, 8, 6)
-        self.use_subs = QCheckBox("Usar subtítulos existentes (VTT/SRT) en lugar de transcribir")
+        self.use_subs = QCheckBox(tr("Usar subtítulos existentes (VTT/SRT) en lugar de transcribir"))
         self.subs_path = QLineEdit()
-        self.subs_path.setPlaceholderText("Archivo VTT o SRT")
+        self.subs_path.setPlaceholderText(tr("Archivo VTT o SRT"))
         self.subs_path.setEnabled(False)
-        self.subs_btn = QPushButton("Elegir…")
+        self.subs_btn = QPushButton(tr("Elegir…"))
         self.subs_btn.setEnabled(False)
         self.subs_btn.clicked.connect(self._pick_subs)
         self.use_subs.toggled.connect(self.subs_path.setEnabled)
@@ -179,28 +180,28 @@ class NewJobDialog(QDialog):
         self.sub_panel = QWidget()
         mid = QHBoxLayout(self.sub_panel)
         mid.setContentsMargins(0, 0, 0, 0)
-        tr_box = QGroupBox("Transcripción")
+        tr_box = QGroupBox(tr("Transcripción"))
         tf = QFormLayout(tr_box)
         self.lang = QComboBox()
-        self.lang.addItem("Detectar automáticamente", None)
+        self.lang.addItem(tr("Detectar automáticamente"), None)
         for lang in languages.LANGUAGES:
             self.lang.addItem(lang.name, lang.code)
-        lang_hint = QLabel("Indica el idioma si es catalán o castellano: la detección automática los confunde.")
+        lang_hint = QLabel(tr("Indica el idioma si es catalán o castellano: la detección automática los confunde."))
         lang_hint.setObjectName("Muted")
         lang_hint.setWordWrap(True)
         self.model = QComboBox()
         for m in WHISPER_MODELS:
-            self.model.addItem(f"{m} — {MODEL_HINTS.get(m, '')}", m)
-        tf.addRow("Idioma del audio", self.lang)
+            self.model.addItem(f"{m} — {tr(MODEL_HINTS.get(m, ''))}", m)
+        tf.addRow(tr("Idioma del audio"), self.lang)
         tf.addRow("", lang_hint)
-        tf.addRow("Modelo Whisper", self.model)
+        tf.addRow(tr("Modelo Whisper"), self.model)
         self.engine_hint = QLabel()
         self.engine_hint.setObjectName("Faint")
         self.engine_hint.setWordWrap(True)
         tf.addRow("", self.engine_hint)
         self.model.currentIndexChanged.connect(self._refresh_engine)
         mid.addWidget(tr_box, 1)
-        tl_box = QGroupBox("Traducir a")
+        tl_box = QGroupBox(tr("Traducir a"))
         tg = QGridLayout(tl_box)
         self.target_checks: dict[str, QCheckBox] = {}
         for i, code in enumerate(TARGET_CHOICES):
@@ -208,7 +209,7 @@ class NewJobDialog(QDialog):
             cb.toggled.connect(self._refresh_burn_choices)
             self.target_checks[code] = cb
             tg.addWidget(cb, i // 2, i % 2)
-        note = QLabel(f"Traducción local con {settings.ollama_model}. No sale nada del equipo.")
+        note = QLabel(tr("Traducción local con {ollama_model}. No sale nada del equipo.", ollama_model = settings.ollama_model))
         note.setObjectName("Muted")
         note.setWordWrap(True)
         tg.addWidget(note, 4, 0, 1, 2)
@@ -216,13 +217,13 @@ class NewJobDialog(QDialog):
         root.addWidget(self.sub_panel)
 
         # --- Resultados --------------------------------------------------------
-        out_box = QGroupBox("Resultados")
+        out_box = QGroupBox(tr("Resultados"))
         ol = QVBoxLayout(out_box)
         self.files_row = QWidget()
         fmt_row = FlowLayout(self.files_row, 0, 12, 6)
-        fmt_row.addWidget(QLabel("Archivos de texto:"))
+        fmt_row.addWidget(QLabel(tr("Archivos de texto:")))
         self.fmt_checks: dict[str, QCheckBox] = {}
-        for k, label in (("txt", "TXT"), ("srt", "SRT"), ("vtt", "VTT"), ("json", "JSON con tiempos")):
+        for k, label in (("txt", "TXT"), ("srt", "SRT"), ("vtt", "VTT"), ("json", tr("JSON con tiempos"))):
             cb = QCheckBox(label)
             self.fmt_checks[k] = cb
             fmt_row.addWidget(cb)
@@ -231,9 +232,9 @@ class NewJobDialog(QDialog):
 
         self.video_row = QWidget()
         vid_row = FlowLayout(self.video_row, 0, 12, 6)
-        vid_row.addWidget(QLabel("Vídeos:"))
+        vid_row.addWidget(QLabel(tr("Vídeos:")))
         self.video_checks: dict[str, QCheckBox] = {}
-        for k, label in (("plain", "Sin subtítulos"), ("soft", "Con pistas seleccionables"), ("burn", "Con subtítulos incrustados")):
+        for k, label in (("plain", tr("Sin subtítulos")), ("soft", tr("Con pistas seleccionables")), ("burn", tr("Con subtítulos incrustados"))):
             cb = QCheckBox(label)
             cb.toggled.connect(self._refresh_video_hint)
             self.video_checks[k] = cb
@@ -244,14 +245,14 @@ class NewJobDialog(QDialog):
         opts = QFormLayout()
         self.format = QComboBox()
         self.format.currentIndexChanged.connect(self._refresh_video_hint)
-        opts.addRow("Formato", self.format)
+        opts.addRow(tr("Formato"), self.format)
         self.burn_lang = QComboBox()
-        self.burn_lang_label = QLabel("Idioma incrustado")
+        self.burn_lang_label = QLabel(tr("Idioma incrustado"))
         opts.addRow(self.burn_lang_label, self.burn_lang)
         self.quality = QComboBox()
         for k, v in QUALITY_LABELS.items():
-            self.quality.addItem(v, k)
-        self.quality_label = QLabel("Calidad de descarga")
+            self.quality.addItem(tr(v), k)
+        self.quality_label = QLabel(tr("Calidad de descarga"))
         opts.addRow(self.quality_label, self.quality)
         ol.addLayout(opts)
         self.video_hint = QLabel()
@@ -261,21 +262,21 @@ class NewJobDialog(QDialog):
         root.addWidget(out_box)
 
         # --- Documentos e informes (cada uno opcional) -------------------------
-        self.docs_box = QGroupBox("Documentos e informes")
+        self.docs_box = QGroupBox(tr("Documentos e informes"))
         dl = QVBoxLayout(self.docs_box)
         dl.setSpacing(6)
-        intro = QLabel("Marca solo lo que necesites; cada documento es independiente. "
-                       "Todo se genera en este equipo con Ollama, sin enviar nada fuera.")
+        intro = QLabel(tr("Marca solo lo que necesites; cada documento es independiente. "
+                       "Todo se genera en este equipo con Ollama, sin enviar nada fuera."))
         intro.setObjectName("Muted")
         intro.setWordWrap(True)
         dl.addWidget(intro)
         self.doc_checks: dict[str, QCheckBox] = {}
         doc_items = (
-            ("doc_transcript", "Transcripción completa", "el texto íntegro en párrafos, sin IA"),
-            ("doc_summary", "Resumen", "resumen ejecutivo, puntos clave y citas con su minuto"),
-            ("doc_report", "Informe con capturas", "lo que se dijo junto a las diapositivas y gráficos"),
-            ("doc_guide", "Guía paso a paso", "para tutoriales y demostraciones de programas"),
-            ("captures", "Capturas como imágenes", "un JPG por cada diapositiva o pantalla distinta"),
+            ("doc_transcript", tr("Transcripción completa"), tr("el texto íntegro en párrafos, sin IA")),
+            ("doc_summary", tr("Resumen"), tr("resumen ejecutivo, puntos clave y citas con su minuto")),
+            ("doc_report", tr("Informe con capturas"), tr("lo que se dijo junto a las diapositivas y gráficos")),
+            ("doc_guide", tr("Guía paso a paso"), tr("para tutoriales y demostraciones de programas")),
+            ("captures", tr("Capturas como imágenes"), tr("un JPG por cada diapositiva o pantalla distinta")),
         )
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -295,18 +296,18 @@ class NewJobDialog(QDialog):
         dol = QVBoxLayout(self.doc_options)
         dol.setContentsMargins(0, 4, 0, 0)
         dol.setSpacing(6)
-        self.doc_translations = QCheckBox("Incluir también la transcripción de cada traducción")
-        self.describe_caps = QCheckBox("Describir las capturas con IA (lee textos y cifras de cada imagen; más lento)")
+        self.doc_translations = QCheckBox(tr("Incluir también la transcripción de cada traducción"))
+        self.describe_caps = QCheckBox(tr("Describir las capturas con IA (lee textos y cifras de cada imagen; más lento)"))
         dol.addWidget(self.doc_translations)
         dol.addWidget(self.describe_caps)
-        self.docx_cb = QCheckBox("Word")
+        self.docx_cb = QCheckBox(tr("Word"))
         self.pdf_cb = QCheckBox("PDF")
-        self.doc_ts = QCheckBox("Mostrar los minutos")
+        self.doc_ts = QCheckBox(tr("Mostrar los minutos"))
         self.doc_lang = QComboBox()
         for code in TARGET_CHOICES:
             self.doc_lang.addItem(languages.name(code), code)
-        self.doc_lang_label = QLabel("Idioma del resumen")
-        dol.addWidget(flow_row(QLabel("Formato:"), self.docx_cb, self.pdf_cb, self.doc_ts, hspacing=12))
+        self.doc_lang_label = QLabel(tr("Idioma del resumen"))
+        dol.addWidget(flow_row(QLabel(tr("Formato:")), self.docx_cb, self.pdf_cb, self.doc_ts, hspacing=12))
         dol.addWidget(flow_row(self.doc_lang_label, self.doc_lang, hspacing=8))
         self.doc_hint = QLabel()
         self.doc_hint.setObjectName("Muted")
@@ -316,17 +317,17 @@ class NewJobDialog(QDialog):
         root.addWidget(self.docs_box)
 
         # --- Hablantes y vocabulario -------------------------------------------
-        self.voices_box = QGroupBox("Hablantes y vocabulario")
+        self.voices_box = QGroupBox(tr("Hablantes y vocabulario"))
         vl = QVBoxLayout(self.voices_box)
         vl.setSpacing(6)
-        self.speakers_cb = QCheckBox("Identificar quién habla")
-        self.speakers_cb.setToolTip("Añade «Hablante 1/2…» (o los nombres que pongas) al TXT, al Word y, si quieres, "
-                                    "a los subtítulos. Se hace en este equipo.")
+        self.speakers_cb = QCheckBox(tr("Identificar quién habla"))
+        self.speakers_cb.setToolTip(tr("Añade «Hablante 1/2…» (o los nombres que pongas) al TXT, al Word y, si quieres, "
+                                    "a los subtítulos. Se hace en este equipo."))
         self.num_speakers = QComboBox()
-        self.num_speakers.addItem("Número automático", 0)
+        self.num_speakers.addItem(tr("Número automático"), 0)
         for n in range(2, 9):
-            self.num_speakers.addItem(f"{n} personas", n)
-        self.speaker_subs = QCheckBox("Poner el nombre en los subtítulos")
+            self.num_speakers.addItem(tr("{n} personas", n = n), n)
+        self.speaker_subs = QCheckBox(tr("Poner el nombre en los subtítulos"))
         self.speakers_cb.toggled.connect(self._refresh_voices)
         vl.addWidget(flow_row(self.speakers_cb, self.num_speakers, self.speaker_subs, hspacing=10))
         self.speakers_hint = QLabel()
@@ -334,20 +335,20 @@ class NewJobDialog(QDialog):
         self.speakers_hint.setWordWrap(True)
         vl.addWidget(self.speakers_hint)
         self.vocabulary = QLineEdit()
-        self.vocabulary.setPlaceholderText("Nombres y términos, separados por comas (p. ej. Talarico, NIIF, Innovamat)")
-        self.vocabulary.setToolTip("Ayuda a Whisper a escribir bien nombres propios, siglas y tecnicismos.")
+        self.vocabulary.setPlaceholderText(tr("Nombres y términos, separados por comas (p. ej. Talarico, NIIF, Innovamat)"))
+        self.vocabulary.setToolTip(tr("Ayuda a Whisper a escribir bien nombres propios, siglas y tecnicismos."))
         vl.addWidget(self.vocabulary)
         self.glossary = QPlainTextEdit()
-        self.glossary.setPlaceholderText("Glosario de traducción de este trabajo, uno por línea: término = traducción\n"
-                                         "(se suma al glosario general de Ajustes)")
+        self.glossary.setPlaceholderText(tr("Glosario de traducción de este trabajo, uno por línea: término = traducción\n"
+                                         "(se suma al glosario general de Ajustes)"))
         self.glossary.setFixedHeight(64)
         vl.addWidget(self.glossary)
         root.addWidget(self.voices_box)
 
         # --- Recorte -----------------------------------------------------------
-        trim_box = QGroupBox("Recorte")
+        trim_box = QGroupBox(tr("Recorte"))
         trl = QVBoxLayout(trim_box)
-        self.trim = QCheckBox("Quedarme solo con un tramo")
+        self.trim = QCheckBox(tr("Quedarme solo con un tramo"))
         self.trim.toggled.connect(self._refresh_trim)
         self.trim_from = QLineEdit()
         self.trim_from.setPlaceholderText("inicio")
@@ -360,22 +361,22 @@ class NewJobDialog(QDialog):
         td = QVBoxLayout(self.trim_details)
         td.setContentsMargins(24, 0, 0, 0)
         td.setSpacing(6)
-        td.addWidget(flow_row(QLabel("Desde"), self.trim_from, QLabel("hasta"), self.trim_to, hspacing=8))
-        self.cut_exact = QRadioButton("Corte exacto (recodifica el tramo)")
-        self.cut_fast = QRadioButton("Corte rápido (sin recodificar; puede empezar unos segundos antes)")
+        td.addWidget(flow_row(QLabel(tr("Desde")), self.trim_from, QLabel(tr("hasta")), self.trim_to, hspacing=8))
+        self.cut_exact = QRadioButton(tr("Corte exacto (recodifica el tramo)"))
+        self.cut_fast = QRadioButton(tr("Corte rápido (sin recodificar; puede empezar unos segundos antes)"))
         self.cut_group = QButtonGroup(self)
         self.cut_group.addButton(self.cut_exact)
         self.cut_group.addButton(self.cut_fast)
         td.addWidget(self.cut_exact)
         td.addWidget(self.cut_fast)
-        self.section_dl = QCheckBox("Con enlaces, descargar solo ese tramo (mucho más rápido en vídeos largos)")
+        self.section_dl = QCheckBox(tr("Con enlaces, descargar solo ese tramo (mucho más rápido en vídeos largos)"))
         td.addWidget(self.section_dl)
-        self.trim_hint = QLabel("Tiempos como 1:23, 01:02:03 o en segundos. Deja «hasta» vacío para llegar al final.")
+        self.trim_hint = QLabel(tr("Tiempos como 1:23, 01:02:03 o en segundos. Deja «hasta» vacío para llegar al final."))
         self.trim_hint.setObjectName("Muted")
         self.trim_hint.setWordWrap(True)
         td.addWidget(self.trim_hint)
         trl.addWidget(self.trim_details)
-        later = QLabel("También puedes marcar el tramo después, viendo el vídeo, en la pestaña Editor.")
+        later = QLabel(tr("También puedes marcar el tramo después, viendo el vídeo, en la pestaña Editor."))
         later.setObjectName("Faint")
         later.setWordWrap(True)
         self.trim_later_hint = later
@@ -386,9 +387,9 @@ class NewJobDialog(QDialog):
         btns = QHBoxLayout()
         btns.setContentsMargins(16, 0, 16, 0)
         btns.addStretch(1)
-        cancel = QPushButton("Cancelar")
+        cancel = QPushButton(tr("Cancelar"))
         cancel.clicked.connect(self.reject)
-        self.ok_btn = QPushButton("Añadir a la cola")
+        self.ok_btn = QPushButton(tr("Añadir a la cola"))
         self.ok_btn.setProperty("kind", "primary")
         self.ok_btn.setDefault(True)
         self.ok_btn.clicked.connect(self._accept)
@@ -430,8 +431,8 @@ class NewJobDialog(QDialog):
             self.use_subs.setChecked(True)
             self.subs_path.setText(job.options.subtitle_path)
         self._refresh()
-        self.src_hint.setText("Al guardar se volverá a procesar: solo se repetirán las etapas afectadas por los cambios.")
-        self.ok_btn.setText("Guardar y procesar")
+        self.src_hint.setText(tr("Al guardar se volverá a procesar: solo se repetirán las etapas afectadas por los cambios."))
+        self.ok_btn.setText(tr("Guardar y procesar"))
 
     def _apply_last(self, d: dict) -> None:
         opts = JobOptions.from_dict(d) if d else JobOptions(whisper_model=self.settings.whisper_model)
@@ -479,7 +480,7 @@ class NewJobDialog(QDialog):
         self.format.clear()
         allowed = list(VIDEO_FORMATS) + (list(AUDIO_FORMATS) if self.mode() == "media" else [])
         for k in allowed:
-            self.format.addItem(FORMATS[k].label, k)
+            self.format.addItem(tr(FORMATS[k].label), k)
         self.format.setCurrentIndex(max(0, self.format.findData(current)))
         self.format.blockSignals(False)
 
@@ -491,24 +492,24 @@ class NewJobDialog(QDialog):
             try:
                 url = validate_url(text)
             except DownloadError as exc:
-                QMessageBox.warning(self, "Enlace no válido", f"{exc.message}\n{exc.hint}")
+                QMessageBox.warning(self, tr("Enlace no válido"), tr("{message}\n{hint}", message = exc.message, hint = exc.hint))
                 return
             site = site_name(url)
-            item = QListWidgetItem(f"{site or 'Web'} · {url}")
+            item = QListWidgetItem(f"{site or tr('Web')} · {url}")
             item.setData(Qt.ItemDataRole.UserRole, (SourceKind.URL.value, url))
             if not site:
-                item.setToolTip("Sitio no probado: yt-dlp lo intentará, pero la compatibilidad no está garantizada.")
+                item.setToolTip(tr("Sitio no probado: yt-dlp lo intentará, pero la compatibilidad no está garantizada."))
         else:
             p = Path(text)
             kind = classify_path(p)
             if kind is None:
-                QMessageBox.warning(self, "Formato no admitido", f"No se reconoce el tipo de archivo:\n{p.name}")
+                QMessageBox.warning(self, tr("Formato no admitido"), tr("No se reconoce el tipo de archivo:\n{name}", name = p.name))
                 return
             if kind == SourceKind.BOOK:
-                QMessageBox.information(self, "Libro EPUB", "Los libros se traducen aparte: cierra esta ventana y "
-                                        "usa «Importar archivos…» o arrastra el EPUB a la ventana principal.")
+                QMessageBox.information(self, tr("Libro EPUB"), tr("Los libros se traducen aparte: cierra esta ventana y "
+                                        "usa «Importar archivos…» o arrastra el EPUB a la ventana principal."))
                 return
-            prefix = "Subtítulos" if kind == SourceKind.SUBTITLES else "Archivo"
+            prefix = tr("Subtítulos") if kind == SourceKind.SUBTITLES else tr("Archivo")
             item = QListWidgetItem(f"{prefix} · {p.name}")
             item.setToolTip(str(p))
             item.setData(Qt.ItemDataRole.UserRole, (kind.value, str(p)))
@@ -532,7 +533,7 @@ class NewJobDialog(QDialog):
         self._refresh()
 
     def _pick_subs(self) -> None:
-        f, _ = QFileDialog.getOpenFileName(self, "Elegir subtítulos", "", "Subtítulos (*.srt *.vtt)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("Elegir subtítulos"), "", tr("Subtítulos (*.srt *.vtt)"))
         if f:
             self.subs_path.setText(f)
 
@@ -569,14 +570,14 @@ class NewJobDialog(QDialog):
         if not single_media:
             self.use_subs.setChecked(False)
         if n == 0:
-            self.src_hint.setText("Añade al menos un enlace o archivo. También puedes arrastrarlos a la ventana principal.")
+            self.src_hint.setText(tr("Añade al menos un enlace o archivo. También puedes arrastrarlos a la ventana principal."))
         elif n == 1:
-            self.src_hint.setText("Se creará un trabajo.")
+            self.src_hint.setText(tr("Se creará un trabajo."))
         else:
-            self.src_hint.setText(f"Se crearán {n} trabajos con las mismas opciones; se procesarán uno detrás de otro.")
+            self.src_hint.setText(tr("Se crearán {n} trabajos con las mismas opciones; se procesarán uno detrás de otro.", n = n))
         self.ok_btn.setEnabled(n > 0)
         if self.edit_job is None:
-            self.ok_btn.setText("Añadir a la cola" if n <= 1 else f"Añadir {n} trabajos a la cola")
+            self.ok_btn.setText(tr("Añadir a la cola") if n <= 1 else tr("Añadir {n} trabajos a la cola", n = n))
 
     def _refresh_engine(self) -> None:
         if not hasattr(self, "engine_hint"):
@@ -590,12 +591,12 @@ class NewJobDialog(QDialog):
             self.engine_hint.setText(getattr(exc, "message", "Whisper no está disponible."))
             return
         if eng.backend == "faster-whisper":
-            self.engine_hint.setText("Motor rápido (faster-whisper): unas 3–4 veces más rápido en CPU.")
+            self.engine_hint.setText(tr("Motor rápido (faster-whisper): unas 3–4 veces más rápido en CPU."))
         elif fastwhisper.package_available():
-            self.engine_hint.setText("Motor Whisper normal. Para transcribir unas 3–4 veces más rápido, "
-                                     "descarga el modelo rápido en Ajustes › Whisper.")
+            self.engine_hint.setText(tr("Motor Whisper normal. Para transcribir unas 3–4 veces más rápido, "
+                                     "descarga el modelo rápido en Ajustes › Whisper."))
         else:
-            self.engine_hint.setText("Motor Whisper normal.")
+            self.engine_hint.setText(tr("Motor Whisper normal."))
 
     def _refresh_voices(self) -> None:
         if not hasattr(self, "speakers_hint"):
@@ -606,12 +607,11 @@ class NewJobDialog(QDialog):
         self.num_speakers.setEnabled(on)
         self.speaker_subs.setEnabled(on)
         if on and not speakers.models_ready():
-            self.speakers_hint.setText(f"Antes hay que descargar los modelos (unos {speakers.DOWNLOAD_MB} MB): "
-                                       "Ajustes › Hablantes.")
+            self.speakers_hint.setText(tr("Antes hay que descargar los modelos (unos {DOWNLOAD_MB} MB): " "Ajustes › Hablantes.", DOWNLOAD_MB = speakers.DOWNLOAD_MB))
             self.speakers_hint.setVisible(True)
         elif on:
-            self.speakers_hint.setText("Indicar el número de personas da mejores resultados. "
-                                       "Podrás poner nombres y corregir frases en el Editor.")
+            self.speakers_hint.setText(tr("Indicar el número de personas da mejores resultados. "
+                                       "Podrás poner nombres y corregir frases en el Editor."))
             self.speakers_hint.setVisible(True)
         else:
             self.speakers_hint.setVisible(False)
@@ -633,13 +633,12 @@ class NewJobDialog(QDialog):
         model = self.settings.resolved_analysis_model()
         texts = []
         if ai:
-            texts.append(f"Resumen e informe con {model}: un vídeo de una hora puede tardar 10–30 min en CPU. "
-                         "Las citas y cifras se comprueban contra la transcripción.")
+            texts.append(tr("Resumen e informe con {model}: un vídeo de una hora puede tardar 10–30 min en CPU. " "Las citas y cifras se comprueban contra la transcripción.", model = model))
         if caps:
-            texts.append("Las capturas se toman cuando cambia la imagen (diapositivas, gráficos, pantallas); "
-                         "las repetidas se descartan.")
+            texts.append(tr("Las capturas se toman cuando cambia la imagen (diapositivas, gráficos, pantallas); "
+                         "las repetidas se descartan."))
         if "doc_guide" in on:
-            texts.append("La guía solo se crea si el vídeo explica pasos concretos.")
+            texts.append(tr("La guía solo se crea si el vídeo explica pasos concretos."))
         self.doc_hint.setText(" ".join(texts))
         self.doc_hint.setVisible(bool(texts))
 
@@ -656,11 +655,11 @@ class NewJobDialog(QDialog):
     def _refresh_burn_choices(self) -> None:
         current = self.burn_lang.currentData()
         self.burn_lang.clear()
-        self.burn_lang.addItem("Primer idioma traducido (o el original)", "")
+        self.burn_lang.addItem(tr("Primer idioma traducido (o el original)"), "")
         for code, cb in self.target_checks.items():
             if cb.isChecked():
                 self.burn_lang.addItem(languages.name(code), code)
-        self.burn_lang.addItem("Original", "original")
+        self.burn_lang.addItem(tr("Original"), "original")
         self.burn_lang.setCurrentIndex(max(0, self.burn_lang.findData(current)))
 
     def _video_outputs(self) -> list[str]:
@@ -677,20 +676,20 @@ class NewJobDialog(QDialog):
         fmt = self.format.currentData() or "mp4"
         texts = []
         if FORMATS[fmt].audio_only:
-            texts.append("Se extrae solo el audio.")
+            texts.append(tr("Se extrae solo el audio."))
         elif media:
-            texts.append("El vídeo se copia sin recodificar siempre que el formato lo admita (sin pérdida y rápido).")
+            texts.append(tr("El vídeo se copia sin recodificar siempre que el formato lo admita (sin pérdida y rápido)."))
         if not media:
             if not outs:
-                texts.append("Solo se generarán archivos de subtítulos y texto.")
+                texts.append(tr("Solo se generarán archivos de subtítulos y texto."))
             if "plain" in outs:
-                texts.append("«Sin subtítulos»: el vídeo tal cual, en el formato elegido.")
+                texts.append(tr("«Sin subtítulos»: el vídeo tal cual, en el formato elegido."))
             if "soft" in outs:
-                texts.append("«Pistas seleccionables»: cada idioma es una pista que se activa en el reproductor; no se recodifica.")
+                texts.append(tr("«Pistas seleccionables»: cada idioma es una pista que se activa en el reproductor; no se recodifica."))
             if burn:
-                texts.append("«Incrustados»: el texto queda grabado en la imagen; exige recodificar y tarda más.")
+                texts.append(tr("«Incrustados»: el texto queda grabado en la imagen; exige recodificar y tarda más."))
         if fmt == "webm" and outs:
-            texts.append("WebM recodifica a VP9 si el original no lo es: puede ser lento.")
+            texts.append(tr("WebM recodifica a VP9 si el original no lo es: puede ser lento."))
         self.video_hint.setText(" ".join(texts))
 
     def _accept(self) -> None:
@@ -699,14 +698,14 @@ class NewJobDialog(QDialog):
             return
         media_mode = self.mode() == "media"
         if media_mode and any(k == SourceKind.SUBTITLES.value for k, _ in items):
-            QMessageBox.warning(self, "Solo vídeo o audio", "Un archivo de subtítulos no tiene vídeo que descargar o convertir. "
-                                "Quítalo o elige «Subtítulos y transcripción».")
+            QMessageBox.warning(self, tr("Solo vídeo o audio"), tr("Un archivo de subtítulos no tiene vídeo que descargar o convertir. "
+                                "Quítalo o elige «Subtítulos y transcripción»."))
             return
         subs = ""
         if not media_mode and self.use_subs.isChecked():
             subs = self.subs_path.text().strip()
             if not subs or Path(subs).suffix.lower() not in SUBTITLE_EXTENSIONS or not Path(subs).is_file():
-                QMessageBox.warning(self, "Subtítulos", "Elige un archivo VTT o SRT existente.")
+                QMessageBox.warning(self, tr("Subtítulos"), tr("Elige un archivo VTT o SRT existente."))
                 return
         formats = [k for k, cb in self.fmt_checks.items() if cb.isChecked()]
         outs = self._video_outputs()
@@ -714,11 +713,11 @@ class NewJobDialog(QDialog):
         doc_formats = self._doc_formats()
         wants_docs = any(v for k, v in docs.items() if k != "captures")
         if wants_docs and not doc_formats:
-            QMessageBox.warning(self, "Documentos", "Elige Word, PDF o ambos para los documentos.")
+            QMessageBox.warning(self, tr("Documentos"), tr("Elige Word, PDF o ambos para los documentos."))
             return
         if not media_mode and not formats and not outs and not any(docs.values()):
-            QMessageBox.warning(self, "Resultados",
-                                "Elige al menos un archivo de texto, un tipo de vídeo o un documento.")
+            QMessageBox.warning(self, tr("Resultados"),
+                                tr("Elige al menos un archivo de texto, un tipo de vídeo o un documento."))
             return
         t_start = t_end = None
         if self.trim.isChecked():
@@ -726,10 +725,10 @@ class NewJobDialog(QDialog):
                 t_start = parse_clock_input(self.trim_from.text())
                 t_end = parse_clock_input(self.trim_to.text())
             except ValueError as exc:
-                QMessageBox.warning(self, "Recorte", f"{exc}\nEscribe, por ejemplo, 1:23 o 01:02:03.")
+                QMessageBox.warning(self, tr("Recorte"), tr("{exc}\nEscribe, por ejemplo, 1:23 o 01:02:03.", exc = exc))
                 return
             if t_start is not None and t_end is not None and t_end - t_start < 0.5:
-                QMessageBox.warning(self, "Recorte", "El final debe ser al menos medio segundo posterior al inicio.")
+                QMessageBox.warning(self, tr("Recorte"), tr("El final debe ser al menos medio segundo posterior al inicio."))
                 return
             if t_start == 0:
                 t_start = None

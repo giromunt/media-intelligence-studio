@@ -86,6 +86,7 @@ class Settings:
 
     # --- Cola ---
     resume_queue_on_start: bool = True
+    ui_language: str = "es"  # idioma de la interfaz: es | ca | en (se aplica al reiniciar)
     check_updates_on_start: bool = False  # consulta github.com al abrir (solo la versión instalada)
 
     # --- Interfaz / último trabajo ---

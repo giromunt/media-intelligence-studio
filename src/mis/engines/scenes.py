@@ -15,6 +15,7 @@ Método (CPU, sin modelos):
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import logging
@@ -105,7 +106,7 @@ def sample_frames(
                 break
             ts = i * interval
             if progress and duration > 0 and i % 5 == 0:
-                progress(min(1.0, ts / duration), "Buscando cambios de imagen")
+                progress(min(1.0, ts / duration), tr("Buscando cambios de imagen"))
             yield ts, np.frombuffer(buf, dtype=np.uint8).reshape(H, W)
             i += 1
     finally:
@@ -114,7 +115,7 @@ def sample_frames(
         err = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
         proc.wait()
         if i == 0 and proc.returncode not in (0, None) and not (cancel and cancel.cancelled):
-            raise MISError("No se ha podido leer la imagen del vídeo.", detail=err[-3000:])
+            raise MISError(tr("No se ha podido leer la imagen del vídeo."), detail=err[-3000:])
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +216,7 @@ def extract_frame(t: FFmpegTools, media: Path, at: float, dest: Path) -> Path:
         timeout=120,
     )
     if not res.ok or not dest.exists():
-        raise MISError("No se ha podido extraer la captura.", detail=res.stderr_text())
+        raise MISError(tr("No se ha podido extraer la captura."), detail=res.stderr_text())
     return dest
 
 
@@ -265,7 +266,7 @@ def detect(
         cap.file = f"{cap.id}.jpg"
         extract_frame(t, media, cap.t, out_dir / cap.file)
         if progress:
-            progress(n / max(1, len(caps)), f"Extrayendo capturas · {n} de {len(caps)}")
+            progress(n / max(1, len(caps)), tr("Extrayendo capturas · {n} de {v}", n = n, v = len(caps)))
     return caps
 
 

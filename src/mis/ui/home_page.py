@@ -1,6 +1,7 @@
 """Pantalla de inicio: elegir entre el módulo de vídeos y el de libros."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF
@@ -9,12 +10,12 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 from mis.ui.theme import C
 
 MODULES = {
-    "media": ("Vídeos y audio",
-              "Descarga de YouTube o X, transcribe, traduce, subtitula y resume vídeos, audios y subtítulos.",
-              "Abrir vídeos"),
-    "books": ("Libros EPUB",
-              "Traduce libros completos a otro idioma conservando capítulos, índice, estilos e imágenes.",
-              "Abrir libros"),
+    "media": (tr("Vídeos y audio"),
+              tr("Descarga de YouTube o X, transcribe, traduce, subtitula y resume vídeos, audios y subtítulos."),
+              tr("Abrir vídeos")),
+    "books": (tr("Libros EPUB"),
+              tr("Traduce libros completos a otro idioma conservando capítulos, índice, estilos e imágenes."),
+              tr("Abrir libros")),
 }
 
 
@@ -102,11 +103,11 @@ class HomePage(QFrame):
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 24, 32, 24)
         root.addStretch(2)
-        title = QLabel("¿Con qué quieres trabajar?")
+        title = QLabel(tr("¿Con qué quieres trabajar?"))
         title.setObjectName("HomeTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(title)
-        sub = QLabel("Todo se procesa en este ordenador. Puedes cambiar de módulo cuando quieras desde la barra superior.")
+        sub = QLabel(tr("Todo se procesa en este ordenador. Puedes cambiar de módulo cuando quieras desde la barra superior."))
         sub.setObjectName("Muted")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setWordWrap(True)
@@ -127,13 +128,13 @@ class HomePage(QFrame):
 
     def set_counts(self, counts: dict[str, tuple[int, int]]) -> None:
         """``{módulo: (trabajos, en marcha)}`` para la línea informativa de cada tarjeta."""
-        nouns = {"media": ("trabajo", "trabajos"), "books": ("libro", "libros")}
+        nouns = {"media": (tr("trabajo"), tr("trabajos")), "books": (tr("libro"), tr("libros"))}
         for module, card in self.cards.items():
             total, running = counts.get(module, (0, 0))
             one, many = nouns[module]
-            text = "Aún no hay ninguno" if not total else f"{total} {one if total == 1 else many}"
+            text = tr("Aún no hay ninguno") if not total else f"{total} {one if total == 1 else many}"
             if running:
-                text += f" · {running} en marcha"
+                text += tr(" · {running} en marcha", running = running)
             card.info.setText(text)
 
 

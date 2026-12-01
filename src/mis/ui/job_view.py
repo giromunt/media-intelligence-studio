@@ -1,6 +1,7 @@
 """Panel de detalle de un trabajo."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import time
@@ -49,30 +50,30 @@ def describe_source(job: Job) -> str:
     info = job.source_info
     bits = []
     if job.source_kind == SourceKind.URL.value:
-        bits.append(info.get("extractor_key") or "Enlace web")
+        bits.append(info.get("extractor_key") or tr("Enlace web"))
         if info.get("uploader"):
             bits.append(info["uploader"])
     elif job.source_kind == SourceKind.BOOK.value:
-        bits.append("Libro EPUB")
+        bits.append(tr("Libro EPUB"))
         if info.get("language"):
             bits.append(languages.name(info["language"]))
         if info.get("words"):
             bits.append(f"{info['words']:,} palabras".replace(",", "."))
     elif job.source_kind == SourceKind.SUBTITLES.value:
-        bits.append("Solo subtítulos")
+        bits.append(tr("Solo subtítulos"))
     else:
-        bits.append("Archivo local")
+        bits.append(tr("Archivo local"))
     if info.get("duration"):
         bits.append(format_clock(info["duration"]))
     if info.get("has_video"):
         bits.append(f"{info.get('width')}×{info.get('height')}")
     elif info.get("has_audio"):
-        bits.append("solo audio")
+        bits.append(tr("solo audio"))
     clip = job.clip_info()
     if clip:
-        bits.append(f"recorte {format_clock(clip['start'])}–{format_clock(clip['end'])}")
+        bits.append(tr("recorte {v}–{v2}", v = format_clock(clip['start']), v2 = format_clock(clip['end'])))
     if job.options.media_only:
-        bits.append(f"solo {'audio' if job.options.is_audio_format else 'vídeo'} · {job.options.output_format.upper()}")
+        bits.append(tr("solo {v} · {v2}", v = 'audio' if job.options.is_audio_format else tr('vídeo'), v2 = job.options.output_format.upper()))
     else:
         lang = job.original_language()
         if lang:
@@ -86,12 +87,12 @@ class JobView(QWidget):
     remove_requested = Signal(str)
     show_new_job = Signal()
     EMPTY = {
-        "media": ("Añade un vídeo para empezar",
-                  "Pega un enlace de YouTube o X en la barra superior, o arrastra aquí vídeos, audios o subtítulos. "
-                  "Todo se procesa en este ordenador.", "Nuevo trabajo"),
-        "books": ("Añade un libro para empezar",
-                  "Elige un libro EPUB (o arrástralo aquí) y el idioma al que quieres traducirlo. Se conserva el "
-                  "formato y todo se procesa en este ordenador.", "Traducir un libro…"),
+        "media": (tr("Añade un vídeo para empezar"),
+                  tr("Pega un enlace de YouTube o X en la barra superior, o arrastra aquí vídeos, audios o subtítulos. "
+                  "Todo se procesa en este ordenador."), tr("Nuevo trabajo")),
+        "books": (tr("Añade un libro para empezar"),
+                  tr("Elige un libro EPUB (o arrástralo aquí) y el idioma al que quieres traducirlo. Se conserva el "
+                  "formato y todo se procesa en este ordenador."), tr("Traducir un libro…")),
     }
 
     def set_empty_mode(self, module: str | None) -> None:
@@ -125,7 +126,7 @@ class JobView(QWidget):
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(logo)
         el.addSpacing(14)
-        t = self.empty_title = QLabel("Añade un vídeo para empezar")
+        t = self.empty_title = QLabel(tr("Añade un vídeo para empezar"))
         t.setObjectName("EmptyTitle")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         d = self.empty_text = QLabel(self.EMPTY["media"][1])
@@ -133,7 +134,7 @@ class JobView(QWidget):
         d.setAlignment(Qt.AlignmentFlag.AlignCenter)
         d.setWordWrap(True)
         d.setMaximumWidth(520)
-        b = self.empty_btn = QPushButton("Nuevo trabajo")
+        b = self.empty_btn = QPushButton(tr("Nuevo trabajo"))
         b.setProperty("kind", "primary")
         b.clicked.connect(self.show_new_job.emit)
         row = QHBoxLayout()
@@ -184,16 +185,16 @@ class JobView(QWidget):
         self.subtitle.setWordWrap(True)
         hl.addWidget(self.subtitle)
 
-        self.run_btn = QPushButton("Procesar")
+        self.run_btn = QPushButton(tr("Procesar"))
         self.run_btn.setProperty("kind", "primary")
         self.run_btn.clicked.connect(lambda: self.job and self.run_requested.emit(self.job.id))
-        self.cancel_btn = QPushButton("Cancelar")
+        self.cancel_btn = QPushButton(tr("Cancelar"))
         self.cancel_btn.clicked.connect(lambda: self.job and self.cancel_requested.emit(self.job.id))
-        self.options_btn = QPushButton("Opciones…")
-        self.options_btn.setToolTip("Cambiar idiomas, modelo o vídeo de este trabajo y volver a procesarlo")
+        self.options_btn = QPushButton(tr("Opciones…"))
+        self.options_btn.setToolTip(tr("Cambiar idiomas, modelo o vídeo de este trabajo y volver a procesarlo"))
         self.options_btn.clicked.connect(lambda: self.job and self.options_requested.emit(self.job.id))
         self.redo_btn = QToolButton()
-        self.redo_btn.setText("Rehacer")
+        self.redo_btn.setText(tr("Rehacer"))
         self.redo_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.redo_btn.setStyleSheet(
             f"QToolButton {{ background:{C['surface']}; border:1px solid {C['line']}; border-radius:6px; padding:6px 12px; }}"
@@ -203,26 +204,26 @@ class JobView(QWidget):
         self._redo_actions: dict = {}
         menu.aboutToShow.connect(self._refresh_redo_menu)
         for stage, label in (
-            ("acquire", "Volver a descargar o importar"),
-            ("clip", "Volver a recortar"),
-            ("transcribe", "Volver a transcribir"),
-            ("translate", "Volver a traducir"),
-            ("speakers", "Volver a identificar hablantes"),
-            ("captures", "Volver a buscar capturas"),
-            ("analysis", "Volver a analizar (resumen, informe, guía)"),
-            ("video", "Volver a generar el vídeo"),
+            ("acquire", tr("Volver a descargar o importar")),
+            ("clip", tr("Volver a recortar")),
+            ("transcribe", tr("Volver a transcribir")),
+            ("translate", tr("Volver a traducir")),
+            ("speakers", tr("Volver a identificar hablantes")),
+            ("captures", tr("Volver a buscar capturas")),
+            ("analysis", tr("Volver a analizar (resumen, informe, guía)")),
+            ("video", tr("Volver a generar el vídeo")),
         ):
             act = menu.addAction(label)
             self._redo_actions[stage] = act
             act.triggered.connect(lambda _=False, st=stage: self.job and self.redo_requested.emit(self.job.id, st))
         self.redo_btn.setMenu(menu)
-        self.redo_btn.setToolTip("Repite una etapa aunque ya esté hecha (el resto se reutiliza)")
-        self.folder_btn = QPushButton("Abrir carpeta")
+        self.redo_btn.setToolTip(tr("Repite una etapa aunque ya esté hecha (el resto se reutiliza)"))
+        self.folder_btn = QPushButton(tr("Abrir carpeta"))
         self.folder_btn.clicked.connect(lambda: self.job and open_path(self.job.outputs_dir))
-        self.remove_btn = QPushButton("Quitar de la lista")
+        self.remove_btn = QPushButton(tr("Quitar de la lista"))
         self.remove_btn.setProperty("kind", "flat")
         self.remove_btn.clicked.connect(lambda: self.job and self.remove_requested.emit(self.job.id))
-        self.remove_btn.setToolTip("Mueve el trabajo a la papelera del espacio de trabajo (recuperable)")
+        self.remove_btn.setToolTip(tr("Mueve el trabajo a la papelera del espacio de trabajo (recuperable)"))
         hl.addSpacing(4)
         hl.addWidget(flow_row(self.run_btn, self.cancel_btn, self.options_btn, self.redo_btn, self.folder_btn,
                               self.remove_btn))
@@ -264,7 +265,7 @@ class JobView(QWidget):
         self.error_hint = QLabel()
         self.error_hint.setWordWrap(True)
         self.error_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        show_log = QPushButton("Ver detalle técnico")
+        show_log = QPushButton(tr("Ver detalle técnico"))
         show_log.setProperty("kind", "flat")
         show_log.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
         eb.addWidget(self.error_msg)
@@ -280,11 +281,11 @@ class JobView(QWidget):
         self.editor = SegmentEditor()
         self.editor.regenerate_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
         self.editor.trim_requested.connect(lambda a, b: self.job and self.trim_requested.emit(self.job.id, a, b))
-        self.tabs.addTab(self.editor, "Editor")
+        self.tabs.addTab(self.editor, tr("Editor"))
         self.review = ReportReview()
         self.review.apply_requested.connect(lambda: self.job and self.run_requested.emit(self.job.id))
         self.editor.frame_requested.connect(self._capture_frame)
-        self.review_index = self.tabs.addTab(self.review, "Informe")
+        self.review_index = self.tabs.addTab(self.review, tr("Informe"))
 
         files = QWidget()
         fl = QVBoxLayout(files)
@@ -294,14 +295,14 @@ class JobView(QWidget):
         self.files.itemDoubleClicked.connect(self._open_item)
         fl.addWidget(self.files, 1)
         frow = QHBoxLayout()
-        fhint = QLabel("Doble clic para abrir un archivo con la aplicación predeterminada de Windows.")
+        fhint = QLabel(tr("Doble clic para abrir un archivo con la aplicación predeterminada de Windows."))
         fhint.setObjectName("Muted")
         frow.addWidget(fhint, 1)
-        open_btn = QPushButton("Abrir")
+        open_btn = QPushButton(tr("Abrir"))
         open_btn.clicked.connect(lambda: self.files.currentItem() and self._open_item(self.files.currentItem()))
         frow.addWidget(open_btn)
         fl.addLayout(frow)
-        self.tabs.addTab(files, "Archivos")
+        self.tabs.addTab(files, tr("Archivos"))
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
@@ -311,7 +312,7 @@ class JobView(QWidget):
         ll = QVBoxLayout(lw)
         ll.setContentsMargins(16, 12, 16, 12)
         ll.addWidget(self.log_view)
-        self.tabs.addTab(lw, "Registro")
+        self.tabs.addTab(lw, tr("Registro"))
 
         self.info_form = QFormLayout()
         self.info_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
@@ -321,7 +322,7 @@ class JobView(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(iw)
-        self.tabs.addTab(scroll, "Detalles")
+        self.tabs.addTab(scroll, tr("Detalles"))
         dl.addWidget(self.tabs, 1)
         detail.setMinimumHeight(560)  # por debajo, el panel se desplaza en lugar de comprimirse
         self.detail_scroll = scrollable(detail)
@@ -371,8 +372,8 @@ class JobView(QWidget):
             return
         dur = job.work_duration()
         if at < 0 or (dur and at > dur + 0.05):
-            QMessageBox.information(self, "Capturar fotograma",
-                                    "Ese instante queda fuera del tramo recortado de este trabajo.")
+            QMessageBox.information(self, tr("Capturar fotograma"),
+                                    tr("Ese instante queda fuera del tramo recortado de este trabajo."))
             return
         from PySide6.QtWidgets import QApplication
 
@@ -386,16 +387,16 @@ class JobView(QWidget):
             self.review.add_frame(tools, min(at, max(0.0, dur - 0.05)) if dur else at)
         except Exception as exc:  # noqa: BLE001 - sin trazas al usuario
             QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "Capturar fotograma", f"No se ha podido capturar la imagen.\n{getattr(exc, 'message', exc)}")
+            QMessageBox.warning(self, tr("Capturar fotograma"), tr("No se ha podido capturar la imagen.\n{v}", v = getattr(exc, 'message', exc)))
             return
         QApplication.restoreOverrideCursor()
         o = job.options
         if not (o.doc_report or o.doc_guide or o.captures):
-            QMessageBox.information(self, "Capturar fotograma",
-                                    "Captura guardada. Para que salga en un documento, activa «Informe con capturas» "
-                                    "o «Capturas como imágenes» en Opciones…")
+            QMessageBox.information(self, tr("Capturar fotograma"),
+                                    tr("Captura guardada. Para que salga en un documento, activa «Informe con capturas» "
+                                    "o «Capturas como imágenes» en Opciones…"))
         else:
-            self.progress_text.setText("Captura añadida: revísala en la pestaña Informe y pulsa «Actualizar documentos».")
+            self.progress_text.setText(tr("Captura añadida: revísala en la pestaña Informe y pulsa «Actualizar documentos»."))
 
     def release_media(self, job_id: str | None = None) -> None:
         """Cierra el vídeo del reproductor si pertenece a ``job_id`` (o siempre, si es None)."""
@@ -458,13 +459,13 @@ class JobView(QWidget):
         self.options_btn.setEnabled(not active)
         self.redo_btn.setEnabled(not active and status != JobStatus.PENDING.value)
         self.run_btn.setText({
-            JobStatus.PENDING.value: "Procesar",
-            JobStatus.COMPLETED.value: "Actualizar resultados",
-            JobStatus.ERROR.value: "Reintentar",
-            JobStatus.CANCELLED.value: "Reanudar",
-            JobStatus.INTERRUPTED.value: "Reanudar",
-        }.get(status, "Procesar"))
-        self.run_btn.setToolTip("Las etapas ya completadas se reutilizan; solo se repite lo necesario.")
+            JobStatus.PENDING.value: tr("Procesar"),
+            JobStatus.COMPLETED.value: tr("Actualizar resultados"),
+            JobStatus.ERROR.value: tr("Reintentar"),
+            JobStatus.CANCELLED.value: tr("Reanudar"),
+            JobStatus.INTERRUPTED.value: tr("Reanudar"),
+        }.get(status, tr("Procesar")))
+        self.run_btn.setToolTip(tr("Las etapas ya completadas se reutilizan; solo se repite lo necesario."))
         self.folder_btn.setEnabled(bool(job.dir and job.outputs_dir.exists()))
         busy = active or running
         # Barra y vista previa solo mientras hay actividad: el amarillo indica «ahora».
@@ -484,29 +485,29 @@ class JobView(QWidget):
             if status == JobStatus.COMPLETED.value:
                 self.bar.setValue(1000)
                 n = len(job.outputs)
-                self.progress_text.setText(f"Completado · {n} archivo{'s' if n != 1 else ''} de resultados")
+                self.progress_text.setText(tr("Completado · {n} archivo{v} de resultados", n = n, v = 's' if n != 1 else ''))
             elif status == JobStatus.QUEUED.value:
-                self.progress_text.setText("En cola, esperando a que termine el trabajo en curso")
+                self.progress_text.setText(tr("En cola, esperando a que termine el trabajo en curso"))
             elif status in (JobStatus.CANCELLED.value, JobStatus.INTERRUPTED.value):
-                self.progress_text.setText("Detenido. Al reanudar se reutilizará lo ya procesado.")
+                self.progress_text.setText(tr("Detenido. Al reanudar se reutilizará lo ya procesado."))
             elif status == JobStatus.PENDING.value:
-                self.progress_text.setText("Listo para procesar")
+                self.progress_text.setText(tr("Listo para procesar"))
             elif status == JobStatus.ERROR.value:
-                self.progress_text.setText("Se detuvo por un error")
+                self.progress_text.setText(tr("Se detuvo por un error"))
         if status == JobStatus.QUEUED.value:
-            self.progress_text.setText("En cola, esperando a que termine el trabajo en curso")
+            self.progress_text.setText(tr("En cola, esperando a que termine el trabajo en curso"))
         self._fill_files()
         self._fill_info()
 
     def _preview_caption(self, job: Job) -> str:
         if job.status == JobStatus.RUNNING.value:
-            return "Transcripción en directo"
-        return "Vista previa de la transcripción en directo"
+            return tr("Transcripción en directo")
+        return tr("Vista previa de la transcripción en directo")
 
     def on_started(self) -> None:
         self._started_at = time.monotonic()
         self._eta.reset(None)
-        self.preview.clear("Transcripción en directo")
+        self.preview.clear(tr("Transcripción en directo"))
 
     def on_progress(self, fraction: float, text: str) -> None:
         if fraction < 0:
@@ -521,7 +522,7 @@ class JobView(QWidget):
                                                self._whisper_backend())
         remaining = self._eta.update(stage, None if fraction < 0 else fraction, prior_total=prior)
         hint = eta.format_remaining(remaining)
-        self.progress_text.setText(text + (f" · {hint}" if hint else ""))
+        self.progress_text.setText(text + (tr(" · {hint}", hint = hint) if hint else ""))
         self._tick()
 
     def _refresh_redo_menu(self) -> None:
@@ -544,7 +545,7 @@ class JobView(QWidget):
     def _tick(self) -> None:
         if self._started_at is not None:
             secs = time.monotonic() - self._started_at
-            self.elapsed.setText(f"Tiempo transcurrido {format_clock(secs)}")
+            self.elapsed.setText(tr("Tiempo transcurrido {v}", v = format_clock(secs)))
 
     def on_segment(self, start: float, end: float, text: str) -> None:
         self.preview.push(start, text)
@@ -556,7 +557,7 @@ class JobView(QWidget):
     def on_finished(self, ok: bool) -> None:
         if self.job:
             self.editor.set_job(self.job, force=not self.editor.has_unsaved())
-        self.preview.set_caption("Último fragmento transcrito" if self.preview.lines else "Vista previa de la transcripción en directo")
+        self.preview.set_caption(tr("Último fragmento transcrito") if self.preview.lines else tr("Vista previa de la transcripción en directo"))
 
     # ------------------------------------------------------------------
     def _load_log(self, job: Job) -> None:
@@ -573,7 +574,7 @@ class JobView(QWidget):
         if not job:
             return
         if not job.outputs:
-            item = QListWidgetItem("Todavía no hay resultados.")
+            item = QListWidgetItem(tr("Todavía no hay resultados."))
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.files.addItem(item)
             return
@@ -592,10 +593,10 @@ class JobView(QWidget):
             p = job.path(o.path)
             exists = p.exists()
             if exists and p.is_dir():
-                size = f"{sum(1 for _ in p.glob('*.jpg'))} imágenes"
+                size = tr("{v} imágenes", v = sum(1 for _ in p.glob('*.jpg')))
             else:
-                size = f"{p.stat().st_size / 1e6:.1f} MB" if exists and p.stat().st_size > 1e6 else (
-                    f"{p.stat().st_size / 1e3:.0f} KB" if exists else "no encontrado")
+                size = tr("{v:.1f} MB", v = p.stat().st_size / 1e6) if exists and p.stat().st_size > 1e6 else (
+                    tr("{v:.0f} KB", v = p.stat().st_size / 1e3) if exists else tr("no encontrado"))
             item = QListWidgetItem(f"{o.label}\n{p.name}  ·  {size}")
             item.setData(Qt.ItemDataRole.UserRole, str(p))
             item.setToolTip(str(p))
@@ -625,55 +626,55 @@ class JobView(QWidget):
             lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             form.addRow(f"{label}:", lab)
 
-        add("Origen", job.source)
+        add(tr("Origen"), job.source)
         if job.is_book:
             info = job.source_info
-            add("Título", info.get("title"))
-            add("Autor", info.get("author"))
-            add("Idioma original", languages.name(o.source_language or info.get("language")))
-            add("Tamaño", f"{info.get('words', 0):,} palabras · {info.get('units', 0):,} párrafos y títulos".replace(",", ".")
+            add(tr("Título"), info.get("title"))
+            add(tr("Autor"), info.get("author"))
+            add(tr("Idioma original"), languages.name(o.source_language or info.get("language")))
+            add(tr("Tamaño"), f"{info.get('words', 0):,} palabras · {info.get('units', 0):,} párrafos y títulos".replace(",", ".")
                 if info.get("words") else None)
-            add("Traducir a", ", ".join(languages.name(t) for t in o.target_languages))
+            add(tr("Traducir a"), ", ".join(languages.name(t) for t in o.target_languages))
             by = (job.engines.get("translation") or {}).get("by_language") or {}
-            add("Traductor", "; ".join(f"{languages.name(k)}: {v}" for k, v in by.items()))
-            add("Glosario del trabajo", o.glossary)
-            add("Carpeta del trabajo", job.dir)
-            add("Creado", job.created_at.replace("T", " "))
+            add(tr("Traductor"), "; ".join(f"{languages.name(k)}: {v}" for k, v in by.items()))
+            add(tr("Glosario del trabajo"), o.glossary)
+            add(tr("Carpeta del trabajo"), job.dir)
+            add(tr("Creado"), job.created_at.replace("T", " "))
             return
-        add("Archivo de trabajo", job.media_file())
-        add("Carpeta del trabajo", job.dir)
-        add("Creado", job.created_at.replace("T", " "))
-        add("Idioma del audio", languages.name(o.source_language) if o.source_language else "Detección automática"
+        add(tr("Archivo de trabajo"), job.media_file())
+        add(tr("Carpeta del trabajo"), job.dir)
+        add(tr("Creado"), job.created_at.replace("T", " "))
+        add(tr("Idioma del audio"), languages.name(o.source_language) if o.source_language else tr("Detección automática")
             + (f" → {languages.name(job.detected_language)}" if job.detected_language else ""))
-        add("Modelo Whisper", "No se usa" if (o.subtitle_path or job.source_kind == "subtitles" or o.media_only)
+        add(tr("Modelo Whisper"), tr("No se usa") if (o.subtitle_path or job.source_kind == "subtitles" or o.media_only)
             else o.whisper_model)
-        add("Subtítulos importados", o.subtitle_path)
+        add(tr("Subtítulos importados"), o.subtitle_path)
         if not o.media_only:
-            add("Traducir a", ", ".join(languages.name(t) for t in o.target_languages) or "Sin traducción")
-            add("Archivos de texto", ", ".join(f.upper() for f in o.formats))
+            add(tr("Traducir a"), ", ".join(languages.name(t) for t in o.target_languages) or tr("Sin traducción"))
+            add(tr("Archivos de texto"), ", ".join(f.upper() for f in o.formats))
         if o.media_only:
-            add("Tipo", "Solo vídeo o audio")
+            add(tr("Tipo"), tr("Solo vídeo o audio"))
         else:
-            names = {"plain": "sin subtítulos", "soft": "pistas seleccionables", "burn": "incrustados"}
-            add("Vídeos", ", ".join(names[v] for v in o.video_outputs if v in names) or "No")
-        add("Formato", o.output_format.upper())
+            names = {"plain": tr("sin subtítulos"), "soft": tr("pistas seleccionables"), "burn": tr("incrustados")}
+            add(tr("Vídeos"), ", ".join(names[v] for v in o.video_outputs if v in names) or tr("No"))
+        add(tr("Formato"), o.output_format.upper())
         if not o.media_only:
-            doc_names = [n for flag, n in ((o.doc_transcript, "transcripción"), (o.doc_summary, "resumen"),
-                                           (o.doc_report, "informe con capturas"), (o.doc_guide, "guía paso a paso"))
+            doc_names = [n for flag, n in ((o.doc_transcript, tr("transcripción")), (o.doc_summary, tr("resumen")),
+                                           (o.doc_report, tr("informe con capturas")), (o.doc_guide, tr("guía paso a paso")))
                          if flag]
             if doc_names:
-                fmts = " y ".join({"docx": "Word", "pdf": "PDF"}[f] for f in o.doc_formats if f in ("docx", "pdf"))
-                add("Documentos", ", ".join(doc_names) + f" ({fmts}" + ("" if o.doc_timestamps else ", sin minutos") + ")")
+                fmts = tr(" y ").join({"docx": "Word", "pdf": "PDF"}[f] for f in o.doc_formats if f in ("docx", "pdf"))
+                add(tr("Documentos"), ", ".join(doc_names) + f" ({fmts}" + ("" if o.doc_timestamps else tr(", sin minutos")) + ")")
             if o.captures:
-                add("Capturas", "Guardadas como imágenes")
+                add(tr("Capturas"), tr("Guardadas como imágenes"))
         if o.trimmed:
-            add("Recorte", f"{format_clock(o.trim_start or 0)} – "
-                f"{format_clock(o.trim_end) if o.trim_end is not None else 'final'}"
-                f" · {'exacto' if o.trim_exact else 'rápido'}")
+            add(tr("Recorte"), f"{format_clock(o.trim_start or 0)} – "
+                f"{format_clock(o.trim_end) if o.trim_end is not None else tr('final')}"
+                f" · {'exacto' if o.trim_exact else tr('rápido')}")
         if job.source_kind == SourceKind.URL.value:
-            add("Calidad", QUALITY_LABELS.get(o.download_quality, o.download_quality))
+            add(tr("Calidad"), tr(QUALITY_LABELS.get(o.download_quality, o.download_quality)))
         info = job.source_info
-        add("Códecs", " / ".join(str(x) for x in (info.get("video_codec"), info.get("audio_codec")) if x))
+        add(tr("Códecs"), " / ".join(str(x) for x in (info.get("video_codec"), info.get("audio_codec")) if x))
         if job.engines:
-            add("Motores", json.dumps(job.engines, ensure_ascii=False, indent=1)[:1500])
-        add("Versión de la aplicación", job.app_version)
+            add(tr("Motores"), json.dumps(job.engines, ensure_ascii=False, indent=1)[:1500])
+        add(tr("Versión de la aplicación"), job.app_version)

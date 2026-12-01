@@ -13,6 +13,7 @@ espacio de trabajo pueda moverse de disco.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import secrets
@@ -45,32 +46,32 @@ STAGE_ORDER = [Stage.ACQUIRE, Stage.CLIP, Stage.AUDIO, Stage.TRANSCRIBE, Stage.S
                Stage.CAPTURES, Stage.ANALYSIS, Stage.DOCUMENTS, Stage.VIDEO]
 
 STAGE_LABELS = {
-    Stage.ACQUIRE: "Obtención de la fuente",
-    Stage.CLIP: "Recorte",
-    Stage.AUDIO: "Extracción de audio",
-    Stage.TRANSCRIBE: "Transcripción",
-    Stage.SPEAKERS: "Identificación de hablantes",
-    Stage.TRANSLATE: "Traducción",
-    Stage.EXPORT: "Exportación de subtítulos",
-    Stage.CAPTURES: "Capturas de diapositivas y gráficos",
-    Stage.ANALYSIS: "Análisis con IA local",
-    Stage.DOCUMENTS: "Documentos Word y PDF",
-    Stage.VIDEO: "Vídeo y audio finales",
+    Stage.ACQUIRE: tr("Obtención de la fuente"),
+    Stage.CLIP: tr("Recorte"),
+    Stage.AUDIO: tr("Extracción de audio"),
+    Stage.TRANSCRIBE: tr("Transcripción"),
+    Stage.SPEAKERS: tr("Identificación de hablantes"),
+    Stage.TRANSLATE: tr("Traducción"),
+    Stage.EXPORT: tr("Exportación de subtítulos"),
+    Stage.CAPTURES: tr("Capturas de diapositivas y gráficos"),
+    Stage.ANALYSIS: tr("Análisis con IA local"),
+    Stage.DOCUMENTS: tr("Documentos Word y PDF"),
+    Stage.VIDEO: tr("Vídeo y audio finales"),
 }
 
 # Verbo mostrado en la cola mientras la etapa está en curso (spec 4.6).
 STAGE_ACTIVITY = {
-    Stage.ACQUIRE: "Preparando",
-    Stage.CLIP: "Recortando",
-    Stage.AUDIO: "Preparando audio",
-    Stage.TRANSCRIBE: "Transcribiendo",
-    Stage.SPEAKERS: "Identificando hablantes",
-    Stage.TRANSLATE: "Traduciendo",
-    Stage.EXPORT: "Exportando",
-    Stage.CAPTURES: "Buscando capturas",
-    Stage.ANALYSIS: "Analizando",
-    Stage.DOCUMENTS: "Creando documentos",
-    Stage.VIDEO: "Generando vídeo",
+    Stage.ACQUIRE: tr("Preparando"),
+    Stage.CLIP: tr("Recortando"),
+    Stage.AUDIO: tr("Preparando audio"),
+    Stage.TRANSCRIBE: tr("Transcribiendo"),
+    Stage.SPEAKERS: tr("Identificando hablantes"),
+    Stage.TRANSLATE: tr("Traduciendo"),
+    Stage.EXPORT: tr("Exportando"),
+    Stage.CAPTURES: tr("Buscando capturas"),
+    Stage.ANALYSIS: tr("Analizando"),
+    Stage.DOCUMENTS: tr("Creando documentos"),
+    Stage.VIDEO: tr("Generando vídeo"),
 }
 
 # Etapas que solo existen en el modo «Subtítulos y transcripción».
@@ -100,13 +101,13 @@ class JobStatus(str, Enum):
 
 
 STATUS_LABELS = {
-    JobStatus.PENDING: "Pendiente",
-    JobStatus.QUEUED: "En cola",
-    JobStatus.RUNNING: "En curso",
-    JobStatus.COMPLETED: "Completado",
-    JobStatus.ERROR: "Error",
-    JobStatus.CANCELLED: "Cancelado",
-    JobStatus.INTERRUPTED: "Interrumpido",
+    JobStatus.PENDING: tr("Pendiente"),
+    JobStatus.QUEUED: tr("En cola"),
+    JobStatus.RUNNING: tr("En curso"),
+    JobStatus.COMPLETED: tr("Completado"),
+    JobStatus.ERROR: tr("Error"),
+    JobStatus.CANCELLED: tr("Cancelado"),
+    JobStatus.INTERRUPTED: tr("Interrumpido"),
 }
 
 

@@ -44,6 +44,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "mis.engines" = ["worker/*.py"]
 "mis.ui" = ["assets/*"]
+"mis" = ["locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

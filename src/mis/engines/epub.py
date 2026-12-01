@@ -16,6 +16,7 @@ Los libros con DRM no se pueden traducir (ni se intenta quitar la protección).
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import html.entities
 import posixpath
@@ -93,15 +94,15 @@ class Book:
         try:
             self.zip = zipfile.ZipFile(self.path)
         except (zipfile.BadZipFile, OSError) as exc:
-            raise MISError("El archivo no es un EPUB válido.", detail=str(exc)) from exc
+            raise MISError(tr("El archivo no es un EPUB válido."), detail=str(exc)) from exc
         names = set(self.zip.namelist())
         if "META-INF/container.xml" not in names:
-            raise MISError("El archivo no es un EPUB válido (falta su índice interno).")
+            raise MISError(tr("El archivo no es un EPUB válido (falta su índice interno)."))
         self._check_drm(names)
         cont = etree.fromstring(self.zip.read("META-INF/container.xml"))
         root = cont.find(f".//{{{CONTAINER}}}rootfile")
         if root is None or not root.get("full-path"):
-            raise MISError("El EPUB no indica dónde está su contenido.")
+            raise MISError(tr("El EPUB no indica dónde está su contenido."))
         self.opf_name = root.get("full-path")
         self.opf = etree.fromstring(self.zip.read(self.opf_name))
         self.base = posixpath.dirname(self.opf_name)
@@ -112,8 +113,8 @@ class Book:
     # ------------------------------------------------------------------
     def _check_drm(self, names: set[str]) -> None:
         if "META-INF/rights.xml" in names:
-            raise MISError("Este libro está protegido con DRM y no se puede traducir.",
-                           hint="La aplicación no quita protecciones. Usa una edición sin DRM.")
+            raise MISError(tr("Este libro está protegido con DRM y no se puede traducir."),
+                           hint=tr("La aplicación no quita protecciones. Usa una edición sin DRM."))
         if "META-INF/encryption.xml" in names:
             try:
                 enc = etree.fromstring(self.zip.read("META-INF/encryption.xml"))
@@ -121,8 +122,8 @@ class Book:
                 enc = None
             methods = [m.get("Algorithm", "") for m in enc.iter(f"{{{ENC}}}EncryptionMethod")] if enc is not None else ["?"]
             if any(not a.startswith(FONT_OBFUSCATION) for a in methods):
-                raise MISError("Este libro está protegido con DRM y no se puede traducir.",
-                               hint="La aplicación no quita protecciones. Usa una edición sin DRM.")
+                raise MISError(tr("Este libro está protegido con DRM y no se puede traducir."),
+                               hint=tr("La aplicación no quita protecciones. Usa una edición sin DRM."))
 
     def _href(self, href: str) -> str:
         return posixpath.normpath(posixpath.join(self.base, unquote(href.split("#")[0])))

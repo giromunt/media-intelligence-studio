@@ -1,6 +1,7 @@
 """Transcripción con Whisper ejecutado en un proceso aislado (whisper_worker.py)."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import logging
@@ -124,9 +125,9 @@ class Transcriber:
                     on_segment(seg)
                 if progress:
                     if req.duration > 0:
-                        progress(min(1.0, seg.end / req.duration), f"Transcribiendo · {state['count']} segmentos")
+                        progress(min(1.0, seg.end / req.duration), tr("Transcribiendo · {v} segmentos", v = state['count']))
                     else:
-                        progress(None, f"Transcribiendo · {state['count']} segmentos")
+                        progress(None, tr("Transcribiendo · {v} segmentos", v = state['count']))
             elif kind == "status":
                 if progress:
                     progress(None, ev.get("message", ""))
@@ -135,7 +136,7 @@ class Transcriber:
             elif kind == "info":
                 state["info"] = ev
                 if on_log:
-                    on_log(f"Motor: {ev.get('backend')} · modelo {ev.get('model')} · {ev.get('versions', {})}")
+                    on_log(tr("Motor: {v} · modelo {v2} · {v3}", v = ev.get('backend'), v2 = ev.get('model'), v3 = ev.get('versions', {})))
             elif kind == "error":
                 state["error"] = ev
 
@@ -158,7 +159,7 @@ class Transcriber:
                 message, hint = _ERROR_TEXT["memory"]
             raise TranscriptionError(message, hint=hint, detail=detail)
         if not req.output.exists():
-            raise TranscriptionError("Whisper terminó sin generar resultados.", detail="\n".join(stderr_lines[-40:]))
+            raise TranscriptionError(tr("Whisper terminó sin generar resultados."), detail="\n".join(stderr_lines[-40:]))
         data = json.loads(req.output.read_text(encoding="utf-8"))
         doc = SubtitleDocument(
             normalize([Segment.from_dict(s) for s in data.get("segments", [])]),

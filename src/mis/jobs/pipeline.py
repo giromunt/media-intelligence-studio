@@ -11,6 +11,7 @@ Este módulo no depende de Qt: la interfaz recibe los eventos mediante un
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import hashlib
 import json
@@ -143,13 +144,13 @@ class BookStagesMixin:
         job = self.job
         src = Path(job.source)
         if not src.is_file():
-            raise MISError("El libro ya no existe en su ubicación.",
-                           hint=f"Ruta esperada: {src}. Vuelve a importarlo o restáuralo en esa carpeta.")
+            raise MISError(tr("El libro ya no existe en su ubicación."),
+                           hint=tr("Ruta esperada: {src}. Vuelve a importarlo o restáuralo en esa carpeta.", src = src))
         key = fingerprint("book", file_identity(src))
         if self._reusable(Stage.ACQUIRE, key, [src]) and job.source_info.get("units"):
-            self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado")
+            self._set_stage(Stage.ACQUIRE, StageState.DONE, tr("Reutilizado"))
             return
-        self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Leyendo el libro", key)
+        self._set_stage(Stage.ACQUIRE, StageState.RUNNING, tr("Leyendo el libro"), key)
         book = epub.Book(src)
         try:
             words = sum(len(u.plain.split()) for u in book.units)
@@ -167,8 +168,8 @@ class BookStagesMixin:
         finally:
             book.close()
         if not job.source_info["units"]:
-            raise MISError("No se ha encontrado texto en el libro.",
-                           hint="Puede ser un libro de imágenes (cómic, escaneado); esos no se pueden traducir.")
+            raise MISError(tr("No se ha encontrado texto en el libro."),
+                           hint=tr("Puede ser un libro de imágenes (cómic, escaneado); esos no se pueden traducir."))
         self.log(f"Libro: «{job.source_info['title']}» · {job.source_info['units']} párrafos y títulos · "
                  f"unas {words:,} palabras · idioma declarado: {languages.name(job.source_info['language'])}."
                  .replace(",", "."))
@@ -183,8 +184,8 @@ class BookStagesMixin:
         s = self.settings
         targets = list(job.options.target_languages)
         if not targets:
-            raise MISError("No se ha elegido ningún idioma al que traducir el libro.",
-                           hint="Abre «Opciones…» y elige el idioma de destino.")
+            raise MISError(tr("No se ha elegido ningún idioma al que traducir el libro."),
+                           hint=tr("Abre «Opciones…» y elige el idioma de destino."))
         src = job.options.source_language or job.source_info.get("language")
         glossary = merge_glossaries(parse_glossary(s.glossary), parse_glossary(job.options.glossary))
         source = Path(job.source)
@@ -193,9 +194,9 @@ class BookStagesMixin:
                           [list(map(str, nmt.choose(s, src, t))) for t in targets], s.ollama_model)
         outs = [job.outputs_dir / f"{stem}.{t}.epub" for t in targets]
         if self._reusable(Stage.TRANSLATE, key, outs):
-            self._set_stage(Stage.TRANSLATE, StageState.DONE, "Reutilizado")
+            self._set_stage(Stage.TRANSLATE, StageState.DONE, tr("Reutilizado"))
             return
-        self._set_stage(Stage.TRANSLATE, StageState.RUNNING, "Traduciendo el libro", key)
+        self._set_stage(Stage.TRANSLATE, StageState.RUNNING, tr("Traduciendo el libro"), key)
         if Stage.TRANSLATE.value in self.forced and self.book_dir.is_dir():
             for f in self.book_dir.glob("progress.*.jsonl"):  # «Volver a traducir»: desde cero
                 f.unlink(missing_ok=True)
@@ -206,7 +207,7 @@ class BookStagesMixin:
 
             def prog(frac, text, n=n, lang=lang):
                 overall = ((n - 1) + (frac or 0)) / len(targets)
-                self.progress(overall, text + (f" · {languages.name(lang)}" if len(targets) > 1 else ""))
+                self.progress(overall, text + (tr(" · {v}", v = languages.name(lang)) if len(targets) > 1 else ""))
 
             stats = booktrans.translate_book(s, source, dest, lang, self.book_dir, src, glossary,
                                              self.cancel, prog, self.log)
@@ -216,7 +217,7 @@ class BookStagesMixin:
                 extra.append(f"{stats['markup_projected']} párrafos con cursivas o enlaces recolocados por posición")
             if stats["failed"]:
                 extra.append(f"{stats['failed']} párrafos sin traducir (se dejan en el original)")
-            self.log(f"Libro traducido a {languages.name(lang)}: {dest.name}" + (" · " + "; ".join(extra) if extra else "."))
+            self.log(tr("Libro traducido a {v}: {name}", v = languages.name(lang), name = dest.name) + (" · " + "; ".join(extra) if extra else "."))
             made.append(OutputFile("epub", job.rel(dest), lang, "book", f"Libro · {languages.name(lang)} (EPUB)"))
         job.outputs = [o for o in job.outputs if o.variant != "book"] + made
         job.engines["translation"] = {"engine": "book", "by_language": used}
@@ -293,11 +294,11 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         job.status = JobStatus.RUNNING.value
         job.error = {}
         job.save()
-        self.log(f"Inicio del trabajo «{job.title}»")
+        self.log(tr("Inicio del trabajo «{title}»", title = job.title))
         if self.forced:
             from mis.jobs.model import STAGE_LABELS as _L
 
-            self.log("Se rehacen a petición del usuario: " + ", ".join(_L[Stage(x)] for x in sorted(self.forced)))
+            self.log(tr("Se rehacen a petición del usuario: ") + ", ".join(_L[Stage(x)] for x in sorted(self.forced)))
         current: Stage | None = None
         try:
             if job.is_book:  # libros: flujo propio (fuente → traducción)
@@ -312,8 +313,8 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             job.current_stage = ""
             job.force_stages = []
             self._save_final()
-            self.progress(1.0, "Completado")
-            self.log("Trabajo completado.")
+            self.progress(1.0, tr("Completado"))
+            self.log(tr("Trabajo completado."))
             return True
         except CancelledError:
             if current:
@@ -324,15 +325,15 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                 self.reporter.stage(job, current, StageState.CANCELLED, "Cancelado")
             job.status = JobStatus.CANCELLED.value
             self._save_final()
-            self.log("Trabajo cancelado por el usuario.")
+            self.log(tr("Trabajo cancelado por el usuario."))
             return False
         except MISError as exc:
             self._fail(current, exc)
             return False
         except Exception as exc:  # error no previsto: mensaje claro + traza en el registro
             err = MISError(
-                "Se ha producido un error inesperado.",
-                hint="Consulta el registro del trabajo. Puedes reintentar: las etapas completadas se reutilizarán.",
+                tr("Se ha producido un error inesperado."),
+                hint=tr("Consulta el registro del trabajo. Puedes reintentar: las etapas completadas se reutilizarán."),
                 detail="".join(traceback.format_exception(exc)),
             )
             self._fail(current, err)
@@ -354,9 +355,9 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                 self.reporter.stage(job, stage, StageState.ERROR, exc.message)
             except Exception:
                 log.exception("Error notificando el fallo")
-        self.log(f"ERROR: {exc.message}" + (f" — {exc.hint}" if exc.hint else ""))
+        self.log(tr("ERROR: {message}", message = exc.message) + (f" — {exc.hint}" if exc.hint else ""))
         if exc.detail:
-            self.log("Detalle técnico:\n" + exc.detail.strip()[-6000:])
+            self.log(tr("Detalle técnico:\n") + exc.detail.strip()[-6000:])
 
     def _save_final(self) -> None:
         """Guardado del estado final con reintentos adicionales."""
@@ -375,7 +376,7 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         job = self.job
         kind = SourceKind(job.source_kind)
         if kind == SourceKind.SUBTITLES:
-            self._set_stage(Stage.ACQUIRE, StageState.SKIPPED, "Solo subtítulos: no hay medio que obtener")
+            self._set_stage(Stage.ACQUIRE, StageState.SKIPPED, tr("Solo subtítulos: no hay medio que obtener"))
             return
         if kind == SourceKind.URL:
             o = job.options
@@ -386,9 +387,9 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             media = job.media_file()
             if media and self._reusable(Stage.ACQUIRE, key, [media]):
                 self._ensure_thumbnail()
-                self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado (ya descargado)")
+                self._set_stage(Stage.ACQUIRE, StageState.DONE, tr("Reutilizado (ya descargado)"))
                 return
-            self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Descargando", key)
+            self._set_stage(Stage.ACQUIRE, StageState.RUNNING, tr("Descargando"), key)
             dl = self.engines.downloader()
             old = job.media_file()
             if section:
@@ -397,7 +398,7 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                 result = dl.download(job.source, job.source_dir, o.download_quality, self.cancel, self.progress,
                                      section=section, exact_cuts=o.trim_exact)
             else:
-                self.log(f"Descargando {job.source} (calidad: {o.download_quality})")
+                self.log(tr("Descargando {source} (calidad: {download_quality})", source = job.source, download_quality = o.download_quality))
                 result = dl.download(job.source, job.source_dir, o.download_quality, self.cancel, self.progress)
             if old and old.exists() and old.resolve() != result.path.resolve() and old.parent == job.source_dir:
                 old.unlink(missing_ok=True)  # descarga anterior sustituida (creada por la aplicación)
@@ -409,24 +410,24 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             if section:
                 job.source_info["section"] = [section[0], section[1]]
             job.engines["yt-dlp"] = getattr(dl, "version", "")
-            self.log(f"Descargado: {result.path.name}")
+            self.log(tr("Descargado: {name}", name = result.path.name))
         else:
             src = Path(job.source)
             if not src.is_file():
                 raise MISError(
-                    "El archivo original ya no existe en su ubicación.",
-                    hint=f"Ruta esperada: {src}. Vuelve a importarlo o restáuralo en esa carpeta.",
+                    tr("El archivo original ya no existe en su ubicación."),
+                    hint=tr("Ruta esperada: {src}. Vuelve a importarlo o restáuralo en esa carpeta.", src = src),
                 )
             key = fingerprint("file", file_identity(src), self.settings.copy_local_sources)
             media = job.media_file()
             if media and self._reusable(Stage.ACQUIRE, key, [media]):
                 self._ensure_thumbnail()
-                self._set_stage(Stage.ACQUIRE, StageState.DONE, "Reutilizado")
+                self._set_stage(Stage.ACQUIRE, StageState.DONE, tr("Reutilizado"))
                 return
-            self._set_stage(Stage.ACQUIRE, StageState.RUNNING, "Importando", key)
+            self._set_stage(Stage.ACQUIRE, StageState.RUNNING, tr("Importando"), key)
             if self.settings.copy_local_sources:
                 dest = job.source_dir / src.name
-                self.progress(None, "Copiando el archivo al trabajo")
+                self.progress(None, tr("Copiando el archivo al trabajo"))
                 shutil.copy2(src, dest)
                 job.media_path = job.rel(dest)
             else:
@@ -434,17 +435,17 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             job.source_info = {"origin": "file", "original_path": str(src.resolve()), "imported_at": now_iso()}
         media = job.media_file()
         assert media is not None
-        self.progress(None, "Analizando el archivo")
+        self.progress(None, tr("Analizando el archivo"))
         info = ff.probe(self.fft, media)
         job.source_info.update(info)
         sec = job.source_info.get("section")
         if sec and sec[1] is None:
             sec[1] = sec[0] + float(info.get("duration") or 0)
         if not info.get("has_audio") and not job.options.subtitle_path and not job.options.media_only:
-            raise MISError("El archivo no contiene audio.", hint="Elige un vídeo o audio con sonido, o aporta un VTT/SRT.")
+            raise MISError(tr("El archivo no contiene audio."), hint=tr("Elige un vídeo o audio con sonido, o aporta un VTT/SRT."))
         dur = subfmt.format_clock(info.get("duration", 0))
         desc = f"{dur} · " + (f"{info.get('width')}×{info.get('height')} {info.get('video_codec')}" if info.get("has_video") else "solo audio")
-        self.log(f"Fuente: {media.name} ({desc})")
+        self.log(tr("Fuente: {name} ({desc})", name = media.name, desc = desc))
         self._ensure_thumbnail()
         self._set_stage(Stage.ACQUIRE, StageState.DONE, desc)
 
@@ -468,7 +469,7 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         if job.source_kind == SourceKind.SUBTITLES.value or not o.trimmed:
             if job.source_info.pop("clip", None) is not None:
                 job.save()
-            self._set_stage(Stage.CLIP, StageState.SKIPPED, "Sin recorte")
+            self._set_stage(Stage.CLIP, StageState.SKIPPED, tr("Sin recorte"))
             return
         media = job.media_file()
         assert media is not None
@@ -480,26 +481,26 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             end = min(end, total)
             if start >= total - 0.05:
                 raise MISError(
-                    "El inicio del recorte queda después del final del vídeo.",
-                    hint=f"El vídeo dura {subfmt.format_clock(total + off)}. Revisa el recorte en Opciones.",
+                    tr("El inicio del recorte queda después del final del vídeo."),
+                    hint=tr("El vídeo dura {v}. Revisa el recorte en Opciones.", v = subfmt.format_clock(total + off)),
                 )
         if end - start < 0.5:
-            raise MISError("El recorte es demasiado corto (menos de medio segundo).",
-                           hint="Revisa los tiempos de inicio y fin en Opciones.")
+            raise MISError(tr("El recorte es demasiado corto (menos de medio segundo)."),
+                           hint=tr("Revisa los tiempos de inicio y fin en Opciones."))
         label = f"{subfmt.format_clock(start + off)} – {subfmt.format_clock(end + off)}"
         if job.section() and start < 0.05 and (total <= 0 or end >= total - 0.3):
             job.source_info["clip"] = {"start": off, "end": off + (end - start), "duration": end - start, "path": ""}
-            self._set_stage(Stage.CLIP, StageState.DONE, f"{label} · tramo descargado directamente")
+            self._set_stage(Stage.CLIP, StageState.DONE, tr("{label} · tramo descargado directamente", label = label))
             return
         key = fingerprint("clip", file_identity(media), round(start, 3), round(end, 3), o.trim_exact)
         prev = job.clip_info()
         prev_path = job.path(prev["path"]) if prev.get("path") else None
         if prev_path and self._reusable(Stage.CLIP, key, [prev_path]):
-            self._set_stage(Stage.CLIP, StageState.DONE, f"{label} · reutilizado")
+            self._set_stage(Stage.CLIP, StageState.DONE, tr("{label} · reutilizado", label = label))
             return
         mode = "exacto (recodifica)" if o.trim_exact else "rápido (sin recodificar)"
-        self._set_stage(Stage.CLIP, StageState.RUNNING, f"Recortando {label}", key)
-        self.log(f"Recortando {label} — corte {mode}.")
+        self._set_stage(Stage.CLIP, StageState.RUNNING, tr("Recortando {label}", label = label), key)
+        self.log(tr("Recortando {label} — corte {mode}.", label = label, mode = mode))
         info = job.source_info
         clip = ff.cut_media(self.fft, media, job.work_dir, start, end, o.trim_exact, bool(info.get("has_video")),
                             info.get("video_codec"), info.get("audio_codec"), self.cancel, self.progress)
@@ -534,21 +535,21 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
     def stage_audio(self) -> None:
         job = self.job
         if job.options.media_only:
-            self._set_stage(Stage.AUDIO, StageState.SKIPPED, "Solo vídeo/audio: no se transcribe")
+            self._set_stage(Stage.AUDIO, StageState.SKIPPED, tr("Solo vídeo/audio: no se transcribe"))
             return
         if not self._uses_whisper():
-            self._set_stage(Stage.AUDIO, StageState.SKIPPED, "Se usan subtítulos existentes")
+            self._set_stage(Stage.AUDIO, StageState.SKIPPED, tr("Se usan subtítulos existentes"))
             return
         media = job.work_media()
         assert media is not None
         wav = job.work_dir / "audio.wav"
         key = fingerprint("audio", file_identity(media))
         if self._reusable(Stage.AUDIO, key, [wav]):
-            self._set_stage(Stage.AUDIO, StageState.DONE, "Reutilizado")
+            self._set_stage(Stage.AUDIO, StageState.DONE, tr("Reutilizado"))
             return
-        self._set_stage(Stage.AUDIO, StageState.RUNNING, "Extrayendo audio", key)
+        self._set_stage(Stage.AUDIO, StageState.RUNNING, tr("Extrayendo audio"), key)
         ff.extract_audio(self.fft, media, wav, job.work_duration(), self.cancel, self.progress)
-        self._set_stage(Stage.AUDIO, StageState.DONE, f"WAV 16 kHz ({wav.stat().st_size / 1e6:.0f} MB)")
+        self._set_stage(Stage.AUDIO, StageState.DONE, tr("WAV 16 kHz ({v:.0f} MB)", v = wav.stat().st_size / 1e6))
 
     # ------------------------------------------------------------------
     # 3. Transcripción (o importación de VTT/SRT)
@@ -557,24 +558,24 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         job = self.job
         out = docs.transcript_path(job)
         if job.options.media_only:
-            self._set_stage(Stage.TRANSCRIBE, StageState.SKIPPED, "No solicitado")
+            self._set_stage(Stage.TRANSCRIBE, StageState.SKIPPED, tr("No solicitado"))
             return
         if not self._uses_whisper():
             sub = Path(job.source if job.source_kind == SourceKind.SUBTITLES.value else job.options.subtitle_path)
             if not sub.is_file():
-                raise MISError("No se encuentra el archivo de subtítulos.", hint=str(sub))
+                raise MISError(tr("No se encuentra el archivo de subtítulos."), hint=str(sub))
             key = fingerprint("import", file_sha(sub), job.options.source_language)
             if self._reusable(Stage.TRANSCRIBE, key, [out]):
-                self._set_stage(Stage.TRANSCRIBE, StageState.DONE, "Reutilizado (subtítulos importados)")
+                self._set_stage(Stage.TRANSCRIBE, StageState.DONE, tr("Reutilizado (subtítulos importados)"))
                 self._restore_language()
                 return
-            self._set_stage(Stage.TRANSCRIBE, StageState.RUNNING, "Importando subtítulos", key)
+            self._set_stage(Stage.TRANSCRIBE, StageState.RUNNING, tr("Importando subtítulos"), key)
             try:
                 doc = subfmt.load_subtitles(sub)
             except (ValueError, OSError) as exc:
-                raise MISError("No se ha podido leer el archivo de subtítulos.", hint="Debe ser un SRT o VTT válido.", detail=str(exc)) from exc
+                raise MISError(tr("No se ha podido leer el archivo de subtítulos."), hint=tr("Debe ser un SRT o VTT válido."), detail=str(exc)) from exc
             if not doc.segments:
-                raise MISError("El archivo de subtítulos no contiene ningún segmento legible.")
+                raise MISError(tr("El archivo de subtítulos no contiene ningún segmento legible."))
             doc.language = job.options.source_language or doc.language
             doc.meta.update({"engine": "import", "file": str(sub)})
             doc.save_json(out)
@@ -584,8 +585,8 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                 job.source_info = {"origin": "subtitles", "original_path": str(sub)}
             for seg in doc.segments:
                 self.reporter.segment(job, seg)
-            self.log(f"Importados {len(doc.segments)} segmentos de {sub.name} (sin volver a transcribir).")
-            self._set_stage(Stage.TRANSCRIBE, StageState.DONE, f"{len(doc.segments)} segmentos importados")
+            self.log(tr("Importados {v} segmentos de {name} (sin volver a transcribir).", v = len(doc.segments), name = sub.name))
+            self._set_stage(Stage.TRANSCRIBE, StageState.DONE, tr("{v} segmentos importados", v = len(doc.segments)))
             return
 
         wav = job.work_dir / "audio.wav"
@@ -596,11 +597,11 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             *([vocab] if vocab else []),  # sin vocabulario, la huella es la de versiones anteriores
         )
         if self._reusable(Stage.TRANSCRIBE, key, [out]):
-            self._set_stage(Stage.TRANSCRIBE, StageState.DONE, "Reutilizado (ya transcrito)")
+            self._set_stage(Stage.TRANSCRIBE, StageState.DONE, tr("Reutilizado (ya transcrito)"))
             self._restore_language()
             return
         lang_txt = languages.name(job.options.source_language) if job.options.source_language else "detección automática"
-        self._set_stage(Stage.TRANSCRIBE, StageState.RUNNING, f"Whisper {job.options.whisper_model} · {lang_txt}", key)
+        self._set_stage(Stage.TRANSCRIBE, StageState.RUNNING, tr("Whisper {whisper_model} · {lang_txt}", whisper_model = job.options.whisper_model, lang_txt = lang_txt), key)
         from mis.engines.transcriber import TranscriptionRequest
 
         transcriber = self.engines.transcriber()
@@ -616,7 +617,7 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             partial=partial,
             vocabulary=vocab,
         )
-        self.log(f"Transcribiendo con Whisper ({job.options.whisper_model}, {lang_txt}).")
+        self.log(tr("Transcribiendo con Whisper ({whisper_model}, {lang_txt}).", whisper_model = job.options.whisper_model, lang_txt = lang_txt))
         doc = transcriber.transcribe(
             req,
             cancel=self.cancel,
@@ -626,8 +627,8 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         )
         if not doc.segments:
             raise MISError(
-                "Whisper no ha reconocido ningún texto en el audio.",
-                hint="Comprueba que el audio contiene voz y que el idioma de origen es correcto.",
+                tr("Whisper no ha reconocido ningún texto en el audio."),
+                hint=tr("Comprueba que el audio contiene voz y que el idioma de origen es correcto."),
             )
         doc.save_json(out)
         self._archive_stale_transcript_edits()
@@ -640,14 +641,14 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
 
             eta.record_transcription(str(doc.meta.get("engine")), job.options.whisper_model,
                                      job.work_duration(), float(doc.meta["elapsed_s"]))
-        self.log(f"Transcripción terminada: {len(doc.segments)} segmentos · idioma {languages.name(doc.language)}.")
-        self._set_stage(Stage.TRANSCRIBE, StageState.DONE, f"{len(doc.segments)} segmentos · {languages.name(doc.language)}")
+        self.log(tr("Transcripción terminada: {v} segmentos · idioma {v2}.", v = len(doc.segments), v2 = languages.name(doc.language)))
+        self._set_stage(Stage.TRANSCRIBE, StageState.DONE, tr("{v} segmentos · {v2}", v = len(doc.segments), v2 = languages.name(doc.language)))
 
     def _archive_stale_transcript_edits(self) -> None:
         """Una transcripción nueva deja obsoletas las correcciones anteriores: se apartan, no se borran."""
         bak = docs.discard_transcript_edits(self.job)
         if bak:
-            self.log(f"Aviso: hay una transcripción nueva; las correcciones anteriores se han guardado en {bak.name}.")
+            self.log(tr("Aviso: hay una transcripción nueva; las correcciones anteriores se han guardado en {name}.", name = bak.name))
 
     def _restore_language(self) -> None:
         if not self.job.detected_language:
@@ -664,21 +665,21 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         job = self.job
         o = job.options
         if o.media_only or not o.speakers:
-            self._set_stage(Stage.SPEAKERS, StageState.SKIPPED, "No solicitado")
+            self._set_stage(Stage.SPEAKERS, StageState.SKIPPED, tr("No solicitado"))
             return
         wav = job.work_dir / "audio.wav"
         if not wav.exists():
-            self._set_stage(Stage.SPEAKERS, StageState.SKIPPED, "Sin audio (subtítulos importados)")
+            self._set_stage(Stage.SPEAKERS, StageState.SKIPPED, tr("Sin audio (subtítulos importados)"))
             return
         key = fingerprint("speakers", file_identity(wav), o.num_speakers,
                           self.settings.speaker_threshold if o.num_speakers <= 0 else None, speakers.MODEL_VERSION)
         prev = speakers.SpeakerData.load(job.work_dir)
         if prev is not None and prev.key == key and Stage.SPEAKERS.value not in self.forced:
-            self._set_stage(Stage.SPEAKERS, StageState.DONE, f"Reutilizado ({len(prev.speaker_ids())} voces)", key)
+            self._set_stage(Stage.SPEAKERS, StageState.DONE, tr("Reutilizado ({v} voces)", v = len(prev.speaker_ids())), key)
             return
         how = f"{o.num_speakers} personas" if o.num_speakers > 0 else "número automático"
-        self._set_stage(Stage.SPEAKERS, StageState.RUNNING, f"Identificando hablantes ({how})", key)
-        self.log(f"Identificando hablantes en este equipo ({how}).")
+        self._set_stage(Stage.SPEAKERS, StageState.RUNNING, tr("Identificando hablantes ({how})", how = how), key)
+        self.log(tr("Identificando hablantes en este equipo ({how}).", how = how))
         turns = speakers.diarize(self.settings, wav, job.work_dir / "speakers.raw.json", o.num_speakers,
                                  self.cancel, self.progress, self.log)
         data = speakers.SpeakerData(key, turns)
@@ -686,18 +687,18 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             # Conservar los nombres puestos por el usuario; los cambios por segmento ya no encajan.
             data.names = {k: v for k, v in prev.names.items() if k in {t.speaker for t in turns}}
             if prev.overrides:
-                self.log("Aviso: los hablantes se han vuelto a identificar; revisa los cambios hechos a mano.")
+                self.log(tr("Aviso: los hablantes se han vuelto a identificar; revisa los cambios hechos a mano."))
         data.save(job.work_dir)
         job.engines["speakers"] = {"engine": "sherpa-onnx", "models": speakers.MODEL_VERSION,
                                    "num_speakers": o.num_speakers}
         n = len(data.speaker_ids())
-        self._set_stage(Stage.SPEAKERS, StageState.DONE, f"{n} voz" if n == 1 else f"{n} voces")
+        self._set_stage(Stage.SPEAKERS, StageState.DONE, tr("{n} voz", n = n) if n == 1 else tr("{n} voces", n = n))
 
     def stage_translate(self) -> None:
         job = self.job
         targets = [] if job.options.media_only else job.effective_targets()
         if not targets:
-            self._set_stage(Stage.TRANSLATE, StageState.SKIPPED, "Sin traducción")
+            self._set_stage(Stage.TRANSLATE, StageState.SKIPPED, tr("Sin traducción"))
             return
         src_path = docs.effective_transcript_path(job)
         assert src_path is not None
@@ -728,9 +729,9 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         overall = fingerprint(keys)
         if not todo:
             rec.info["keys"] = {**prev_keys, **keys}
-            self._set_stage(Stage.TRANSLATE, StageState.DONE, "Reutilizado (" + ", ".join(languages.name(t) for t in targets) + ")", overall)
+            self._set_stage(Stage.TRANSLATE, StageState.DONE, tr("Reutilizado (") + ", ".join(languages.name(t) for t in targets) + ")", overall)
             return
-        self._set_stage(Stage.TRANSLATE, StageState.RUNNING, "Traduciendo", overall)
+        self._set_stage(Stage.TRANSLATE, StageState.RUNNING, tr("Traduciendo"), overall)
         llm_translator = None
         used: dict[str, str] = {}
         for n, lang in enumerate(todo, 1):
@@ -747,10 +748,9 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                 translator = llm_translator
                 label = s.ollama_model
                 if nmt.find(src_lang, lang) is not None and (s.translation_engines or {}).get(lang, "auto") == "auto":
-                    self.log(f"Consejo: para {languages.name(lang)} hay un traductor especializado más fiel y rápido "
-                             "(Ajustes › Traducción › descargar).")
+                    self.log(tr("Consejo: para {v} hay un traductor especializado más fiel y rápido " "(Ajustes › Traducción › descargar).", v = languages.name(lang)))
             used[lang] = label
-            self.log(f"Traduciendo a {languages.name(lang)} con {label} (local) — {len(src_doc.segments)} segmentos.")
+            self.log(tr("Traduciendo a {v} con {label} (local) — {v2} segmentos.", v = languages.name(lang), label = label, v2 = len(src_doc.segments)))
             cfg = TranslationConfig(
                 model=s.ollama_model,
                 source_lang=job.original_language(),
@@ -770,10 +770,10 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             edited = docs.translation_edited_path(job, lang)
             if edited.exists():
                 bak = docs.archive_edits(edited)
-                self.log(f"Aviso: el texto de origen cambió; las correcciones previas de {languages.name(lang)} se han apartado en {bak.name}.")
+                self.log(tr("Aviso: el texto de origen cambió; las correcciones previas de {v} se han apartado en {name}.", v = languages.name(lang), name = bak.name))
             out_doc.save_json(docs.translation_path(job, lang))
             flagged = sum(1 for sg in out_doc.segments if sg.flags)
-            self.log(f"Traducción a {languages.name(lang)} lista" + (f"; {flagged} segmentos marcados para revisar." if flagged else "."))
+            self.log(tr("Traducción a {v} lista", v = languages.name(lang)) + (tr("; {flagged} segmentos marcados para revisar.", flagged = flagged) if flagged else "."))
             prev_keys[lang] = keys[lang]
             rec.info["keys"] = prev_keys
             job.save()
@@ -812,7 +812,7 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         out = []
         orig = docs.load_transcript(job)
         if orig is None:
-            raise MISError("No hay transcripción disponible para exportar.")
+            raise MISError(tr("No hay transcripción disponible para exportar."))
         out.append((job.original_language() or "original", "original", orig))
         for lang in job.effective_targets():
             tdoc = docs.load_translation(job, lang)
@@ -828,9 +828,9 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         job = self.job
         if job.options.media_only:
             job.outputs = [o for o in job.outputs if o.variant not in SUBTITLE_VARIANTS]
-            self._set_stage(Stage.EXPORT, StageState.SKIPPED, "No solicitado")
+            self._set_stage(Stage.EXPORT, StageState.SKIPPED, tr("No solicitado"))
             return
-        self._set_stage(Stage.EXPORT, StageState.RUNNING, "Generando archivos")
+        self._set_stage(Stage.EXPORT, StageState.RUNNING, tr("Generando archivos"))
         stem = output_stem(job)
         job.outputs_dir.mkdir(parents=True, exist_ok=True)
         new_outputs: list[OutputFile] = []
@@ -861,16 +861,16 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                     path.write_text(text, encoding=encoding, newline="\r\n" if kind in ("srt", "txt") else "\n")
                 except OSError as exc:
                     raise MISError(
-                        "No se pueden escribir los archivos de salida.",
-                        hint="Comprueba los permisos de la carpeta de trabajo o elige otra en Ajustes.",
+                        tr("No se pueden escribir los archivos de salida."),
+                        hint=tr("Comprueba los permisos de la carpeta de trabajo o elige otra en Ajustes."),
                         detail=str(exc),
                     ) from exc
                 label = f"{kind.upper()} · {languages.name(lang) if lang != 'original' else 'Original'}"
                 new_outputs.append(OutputFile(kind, job.rel(path), None if lang == "original" else lang, variant, label))
         job.outputs = [o for o in job.outputs if o.variant not in SUBTITLE_VARIANTS] + new_outputs
         job.save()
-        self.log(f"Exportados {len(new_outputs)} archivos de subtítulos/texto.")
-        self._set_stage(Stage.EXPORT, StageState.DONE, f"{len(new_outputs)} archivos")
+        self.log(tr("Exportados {v} archivos de subtítulos/texto.", v = len(new_outputs)))
+        self._set_stage(Stage.EXPORT, StageState.DONE, tr("{v} archivos", v = len(new_outputs)))
 
     # ------------------------------------------------------------------
     # 6. Vídeo y audio finales
@@ -882,18 +882,18 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
         wanted = ["plain"] if o.media_only else [v for v in o.video_outputs if v in ("plain", "soft", "burn")]
         if not wanted:
             job.outputs = [x for x in job.outputs if x.variant not in VIDEO_VARIANTS]
-            self._set_stage(Stage.VIDEO, StageState.SKIPPED, "No solicitado")
+            self._set_stage(Stage.VIDEO, StageState.SKIPPED, tr("No solicitado"))
             return
         if job.source_kind == SourceKind.SUBTITLES.value:
-            self._set_stage(Stage.VIDEO, StageState.SKIPPED, "No hay vídeo de origen (solo subtítulos)")
+            self._set_stage(Stage.VIDEO, StageState.SKIPPED, tr("No hay vídeo de origen (solo subtítulos)"))
             return
         winfo = self._work_info()
         audio_fmt = ff.FORMATS[fmt].audio_only
         if not winfo["has_video"] and not audio_fmt:
             if o.media_only:
-                raise MISError(f"La fuente es solo audio: no se puede crear un {fmt.upper()}.",
-                               hint="Elige MP3, M4A o WAV en Opciones.")
-            self._set_stage(Stage.VIDEO, StageState.SKIPPED, "La fuente es solo audio")
+                raise MISError(tr("La fuente es solo audio: no se puede crear un {v}.", v = fmt.upper()),
+                               hint=tr("Elige MP3, M4A o WAV en Opciones."))
+            self._set_stage(Stage.VIDEO, StageState.SKIPPED, tr("La fuente es solo audio"))
             return
         if audio_fmt and not o.media_only:
             fmt = "mp4"  # en modo subtítulos solo se ofrecen formatos de vídeo
@@ -934,17 +934,17 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                             fingerprint("burn", ident, file_sha(srt_files[burn_lang]), style, fmt)))
         key = fingerprint([p[2] for p in planned])
         if self._reusable(Stage.VIDEO, key, [p[1] for p in planned]):
-            self._set_stage(Stage.VIDEO, StageState.DONE, "Reutilizado")
+            self._set_stage(Stage.VIDEO, StageState.DONE, tr("Reutilizado"))
             self._register_videos(planned, burn_lang, by_lang, fmt)
             return
-        self._set_stage(Stage.VIDEO, StageState.RUNNING, "Generando", key)
+        self._set_stage(Stage.VIDEO, StageState.RUNNING, tr("Generando"), key)
         for kind, dest, _k in planned:
             self.cancel.raise_if_cancelled()
             if kind == "plain":
                 _p, reenc = ff.convert_media(self.fft, work, dest, fmt, duration, winfo["video_codec"],
                                              winfo["audio_codec"], winfo["has_video"], self.cancel, self.progress)
                 how = "recodificado" if reenc else ("convertido" if audio_fmt else "copiado sin recodificar")
-                self.log(f"{'Audio' if audio_fmt else 'Vídeo'} {fmt.upper()} {how}.")
+                self.log(f"{tr('Audio') if audio_fmt else tr('Vídeo')} {fmt.upper()} {how}.")
             elif kind == "burn":
                 self.log(f"Incrustando subtítulos ({languages.name(burn_lang) if burn_lang != 'original' else 'original'}) "
                          f"en {fmt.upper()}. Requiere recodificar la imagen.")
@@ -963,10 +963,10 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
                     )
                     for lng in order
                 ]
-                self.log(f"Añadiendo {len(tracks)} pistas seleccionables ({fmt.upper()}).")
+                self.log(tr("Añadiendo {v} pistas seleccionables ({v2}).", v = len(tracks), v2 = fmt.upper()))
                 ff.mux_soft_subtitles(self.fft, work, tracks, dest, duration, winfo["video_codec"],
                                       winfo["audio_codec"], fmt, self.cancel, self.progress)
-            self.log(f"Generado: {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
+            self.log(tr("Generado: {name} ({v:.1f} MB)", name = dest.name, v = dest.stat().st_size / 1e6))
         self._register_videos(planned, burn_lang, by_lang, fmt)
         self._set_stage(Stage.VIDEO, StageState.DONE, ", ".join(p[1].name for p in planned))
 

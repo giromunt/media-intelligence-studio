@@ -5,6 +5,7 @@ transcripción, las capturas y los resúmenes no salen del ordenador.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import base64
 import logging
@@ -44,15 +45,15 @@ class LocalLLM:
         names = self.client.models()
         if self.model not in names and f"{self.model}:latest" not in names:
             raise DependencyError(
-                f"El modelo «{self.model}» no está instalado en Ollama.",
-                hint=f"Instálalo con «ollama pull {self.model}» o elige otro en Ajustes › Análisis.",
+                tr("El modelo «{model}» no está instalado en Ollama.", model = self.model),
+                hint=tr("Instálalo con «ollama pull {model}» o elige otro en Ajustes › Análisis.", model = self.model),
             )
 
     def ensure_vision(self) -> None:
         caps = self.capabilities()
         if caps and "vision" not in caps:
             raise DependencyError(
-                f"El modelo «{self.model}» no puede analizar imágenes.",
-                hint="Elige un modelo con visión en Ajustes › Análisis (gemma3:4b la tiene) "
-                     "o desactiva «Describir las capturas con IA».",
+                tr("El modelo «{model}» no puede analizar imágenes.", model = self.model),
+                hint=tr("Elige un modelo con visión en Ajustes › Análisis (gemma3:4b la tiene) "
+                     "o desactiva «Describir las capturas con IA»."),
             )

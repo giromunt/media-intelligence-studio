@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel, QUndoCommand, QUndoStack
@@ -101,7 +102,7 @@ def _fit(btn: QPushButton) -> None:
 
 class _SetCell(QUndoCommand):
     def __init__(self, editor: "SegmentEditor", row: int, col: int, old: str, new: str) -> None:
-        super().__init__(f"Editar fila {row + 1}")
+        super().__init__(tr("Editar fila {v}", v = row + 1))
         self.editor, self.row, self.col, self.old, self.new = editor, row, col, old, new
         self._first = True
 
@@ -155,35 +156,35 @@ class SegmentEditor(QWidget):
         self.player.position_changed.connect(self._on_position)
         ll.addWidget(self.player, 1)
         self._player_col = ll
-        self.show_lang_label = QLabel("Subtítulo en pantalla")
+        self.show_lang_label = QLabel(tr("Subtítulo en pantalla"))
         self.show_lang = QComboBox()
-        self.show_lang.addItem("Traducción", "tr")
-        self.show_lang.addItem("Original", "orig")
+        self.show_lang.addItem(tr("Traducción"), "tr")
+        self.show_lang.addItem(tr("Original"), "orig")
         self.show_lang.currentIndexChanged.connect(self._push_cues)
-        self.follow = QCheckBox("Seguir la reproducción")
+        self.follow = QCheckBox(tr("Seguir la reproducción"))
         self.follow.setChecked(True)
-        self.show_lang.setToolTip("El subtítulo se dibuja sobre el vídeo con el estilo de Ajustes › Subtítulos")
-        self.names_btn = QPushButton("Nombres de hablantes…")
+        self.show_lang.setToolTip(tr("El subtítulo se dibuja sobre el vídeo con el estilo de Ajustes › Subtítulos"))
+        self.names_btn = QPushButton(tr("Nombres de hablantes…"))
         self.names_btn.setProperty("kind", "flat")
-        self.names_btn.setToolTip("Pon nombre a cada voz («Hablante 1» → «Ana»)")
+        self.names_btn.setToolTip(tr("Pon nombre a cada voz («Hablante 1» → «Ana»)"))
         self.names_btn.clicked.connect(self._rename_speakers)
         self.names_btn.setVisible(False)
         self.view_row = flow_row(self.show_lang_label, self.show_lang, self.follow, self.names_btn, hspacing=8)
         ll.addWidget(self.view_row)
 
-        self.set_start_btn = QPushButton("Inicio = ahora")
-        self.set_start_btn.setToolTip("Pone el inicio de la línea seleccionada en el instante actual del vídeo (Ctrl+[)")
+        self.set_start_btn = QPushButton(tr("Inicio = ahora"))
+        self.set_start_btn.setToolTip(tr("Pone el inicio de la línea seleccionada en el instante actual del vídeo (Ctrl+[)"))
         self.set_start_btn.clicked.connect(lambda: self.set_time_now(COL_START))
-        self.set_end_btn = QPushButton("Fin = ahora")
-        self.set_end_btn.setToolTip("Pone el final de la línea seleccionada en el instante actual del vídeo (Ctrl+])")
+        self.set_end_btn = QPushButton(tr("Fin = ahora"))
+        self.set_end_btn.setToolTip(tr("Pone el final de la línea seleccionada en el instante actual del vídeo (Ctrl+])"))
         self.set_end_btn.clicked.connect(lambda: self.set_time_now(COL_END))
         self.earlier_btn = QPushButton("−0,1 s")
-        self.earlier_btn.setToolTip("Adelanta la línea seleccionada una décima de segundo")
+        self.earlier_btn.setToolTip(tr("Adelanta la línea seleccionada una décima de segundo"))
         self.earlier_btn.clicked.connect(lambda: self.shift_selected(-NUDGE))
         self.later_btn = QPushButton("+0,1 s")
-        self.later_btn.setToolTip("Retrasa la línea seleccionada una décima de segundo")
+        self.later_btn.setToolTip(tr("Retrasa la línea seleccionada una décima de segundo"))
         self.later_btn.clicked.connect(lambda: self.shift_selected(NUDGE))
-        tl = QLabel("Línea seleccionada:")
+        tl = QLabel(tr("Línea seleccionada:"))
         tl.setObjectName("Muted")
         self._timing_label = tl
         self.timing_row = flow_row(tl, self.set_start_btn, self.set_end_btn, self.earlier_btn, self.later_btn)
@@ -196,30 +197,30 @@ class SegmentEditor(QWidget):
         tb = QVBoxLayout(trim_box)
         tb.setContentsMargins(10, 8, 10, 8)
         tb.setSpacing(6)
-        tt = QLabel("Recorte")
+        tt = QLabel(tr("Recorte"))
         tt.setStyleSheet("font-weight:600;")
-        self.trim_label = QLabel("Vídeo completo")
+        self.trim_label = QLabel(tr("Vídeo completo"))
         self.trim_label.setObjectName("Muted")
         self.trim_label.setWordWrap(True)
         head = QHBoxLayout()
         head.addWidget(tt)
         head.addWidget(self.trim_label, 1)
         tb.addLayout(head)
-        self.in_btn = QPushButton("Entrada = ahora")
-        self.in_btn.setToolTip("Marca el inicio del tramo en el instante actual del vídeo (Ctrl+I)")
+        self.in_btn = QPushButton(tr("Entrada = ahora"))
+        self.in_btn.setToolTip(tr("Marca el inicio del tramo en el instante actual del vídeo (Ctrl+I)"))
         self.in_btn.clicked.connect(lambda: self.set_mark("in"))
-        self.out_btn = QPushButton("Salida = ahora")
-        self.out_btn.setToolTip("Marca el final del tramo en el instante actual del vídeo (Ctrl+O)")
+        self.out_btn = QPushButton(tr("Salida = ahora"))
+        self.out_btn.setToolTip(tr("Marca el final del tramo en el instante actual del vídeo (Ctrl+O)"))
         self.out_btn.clicked.connect(lambda: self.set_mark("out"))
-        self.clear_trim_btn = QPushButton("Vídeo completo")
+        self.clear_trim_btn = QPushButton(tr("Vídeo completo"))
         self.clear_trim_btn.setProperty("kind", "flat")
-        self.clear_trim_btn.setToolTip("Quita las marcas de entrada y salida")
+        self.clear_trim_btn.setToolTip(tr("Quita las marcas de entrada y salida"))
         self.clear_trim_btn.clicked.connect(self.clear_marks)
-        self.apply_trim_btn = QPushButton("Aplicar recorte")
+        self.apply_trim_btn = QPushButton(tr("Aplicar recorte"))
         self.apply_trim_btn.setProperty("kind", "primary")
         self.apply_trim_btn.clicked.connect(self._apply_trim)
-        self.frame_btn = QPushButton("Capturar fotograma")
-        self.frame_btn.setToolTip("Añade la imagen actual del vídeo a las capturas del informe (pestaña Informe)")
+        self.frame_btn = QPushButton(tr("Capturar fotograma"))
+        self.frame_btn.setToolTip(tr("Añade la imagen actual del vídeo a las capturas del informe (pestaña Informe)"))
         self.frame_btn.clicked.connect(lambda: self.frame_requested.emit(self.player.position - self.offset))
         tb.addWidget(flow_row(self.in_btn, self.out_btn, self.clear_trim_btn, self.apply_trim_btn, self.frame_btn))
         ll.addWidget(trim_box)
@@ -237,29 +238,29 @@ class SegmentEditor(QWidget):
         self.lang.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.lang.currentIndexChanged.connect(self._load_translation)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Buscar (Ctrl+F)")
+        self.search.setPlaceholderText(tr("Buscar (Ctrl+F)"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
         self.search.setFixedWidth(200)
-        self.only_flagged = QCheckBox("Solo para revisar")
+        self.only_flagged = QCheckBox(tr("Solo para revisar"))
         self.only_flagged.toggled.connect(self._filter)
-        self.replace_toggle = QPushButton("Reemplazar…")
+        self.replace_toggle = QPushButton(tr("Reemplazar…"))
         self.replace_toggle.setCheckable(True)
         self.replace_toggle.toggled.connect(lambda on: self.replace_bar.setVisible(on))
-        self.undo_btn = QPushButton("Deshacer")
-        self.undo_btn.setToolTip("Deshacer (Ctrl+Z)")
+        self.undo_btn = QPushButton(tr("Deshacer"))
+        self.undo_btn.setToolTip(tr("Deshacer (Ctrl+Z)"))
         self.undo_btn.clicked.connect(self.undo.undo)
-        self.redo_btn = QPushButton("Rehacer")
-        self.redo_btn.setToolTip("Rehacer (Ctrl+Y)")
+        self.redo_btn = QPushButton(tr("Rehacer"))
+        self.redo_btn.setToolTip(tr("Rehacer (Ctrl+Y)"))
         self.redo_btn.clicked.connect(self.undo.redo)
         self.undo.canUndoChanged.connect(self.undo_btn.setEnabled)
         self.undo.canRedoChanged.connect(self.redo_btn.setEnabled)
         self.undo_btn.setEnabled(False)
         self.redo_btn.setEnabled(False)
-        cmp_label = QLabel("Comparar con")
-        self.alt_btn = QPushButton("Otra traducción…")
-        self.alt_btn.setToolTip("Traduce las frases seleccionadas con el otro motor (Aina o el modelo de Ollama) "
-                                "y elige cuál prefieres")
+        cmp_label = QLabel(tr("Comparar con"))
+        self.alt_btn = QPushButton(tr("Otra traducción…"))
+        self.alt_btn.setToolTip(tr("Traduce las frases seleccionadas con el otro motor (Aina o el modelo de Ollama) "
+                                "y elige cuál prefieres"))
         self.alt_btn.clicked.connect(self._compare_engines)
         self.alt_btn.setVisible(False)
         lay.addWidget(flow_row(cmp_label, self.lang, self.alt_btn, self.search, self.only_flagged, self.replace_toggle,
@@ -269,22 +270,22 @@ class SegmentEditor(QWidget):
         rl = QVBoxLayout(self.replace_bar)
         rl.setContentsMargins(0, 0, 0, 0)
         self.replace_with = QLineEdit()
-        self.replace_with.setPlaceholderText("Reemplazar por")
+        self.replace_with.setPlaceholderText(tr("Reemplazar por"))
         self.replace_with.setFixedWidth(200)
         self.replace_scope = QComboBox()
-        self.replace_scope.addItem("en la traducción", [COL_TR])
-        self.replace_scope.addItem("en el original", [COL_ORIG])
-        self.replace_scope.addItem("en ambos", [COL_ORIG, COL_TR])
-        self.case = QCheckBox("Mayúsculas exactas")
-        do_replace = QPushButton("Reemplazar todo")
+        self.replace_scope.addItem(tr("en la traducción"), [COL_TR])
+        self.replace_scope.addItem(tr("en el original"), [COL_ORIG])
+        self.replace_scope.addItem(tr("en ambos"), [COL_ORIG, COL_TR])
+        self.case = QCheckBox(tr("Mayúsculas exactas"))
+        do_replace = QPushButton(tr("Reemplazar todo"))
         do_replace.clicked.connect(self.replace_all)
-        rl.addWidget(flow_row(QLabel("Reemplazar lo buscado por"), self.replace_with, self.replace_scope, self.case,
+        rl.addWidget(flow_row(QLabel(tr("Reemplazar lo buscado por")), self.replace_with, self.replace_scope, self.case,
                               do_replace, hspacing=8))
         self.replace_bar.setVisible(False)
         lay.addWidget(self.replace_bar)
 
         self.model = QStandardItemModel(0, 6)
-        self.model.setHorizontalHeaderLabels(["Inicio", "Fin", "Original", "Traducción", "Revisar", "Hablante"])
+        self.model.setHorizontalHeaderLabels([tr("Inicio"), tr("Fin"), tr("Original"), tr("Traducción"), tr("Revisar"), tr("Hablante")])
         self.model.itemChanged.connect(self._changed)
         self.table = QTableView()
         self.table.setModel(self.model)
@@ -318,15 +319,15 @@ class SegmentEditor(QWidget):
         self.info.setObjectName("Muted")
         self.info.setWordWrap(True)
         lay.addWidget(self.info)
-        self.discard_btn = QPushButton("Descartar correcciones")
+        self.discard_btn = QPushButton(tr("Descartar correcciones"))
         self.discard_btn.setProperty("kind", "flat")
         self.discard_btn.clicked.connect(self._discard)
-        self.save_btn = QPushButton("Guardar correcciones")
-        self.save_btn.setToolTip("Guardar (Ctrl+S)")
+        self.save_btn = QPushButton(tr("Guardar correcciones"))
+        self.save_btn.setToolTip(tr("Guardar (Ctrl+S)"))
         self.save_btn.clicked.connect(self.save)
-        self.regen_btn = QPushButton("Regenerar archivos")
+        self.regen_btn = QPushButton(tr("Regenerar archivos"))
         self.regen_btn.setProperty("kind", "primary")
-        self.regen_btn.setToolTip("Vuelve a crear SRT, VTT, TXT y vídeos con las correcciones, reutilizando lo ya procesado.")
+        self.regen_btn.setToolTip(tr("Vuelve a crear SRT, VTT, TXT y vídeos con las correcciones, reutilizando lo ya procesado."))
         self.regen_btn.clicked.connect(self._regenerate)
         lay.addWidget(flow_row(self.save_btn, self.regen_btn, self.discard_btn))
         split.addWidget(right)
@@ -402,7 +403,7 @@ class SegmentEditor(QWidget):
         current_lang = self.lang.currentData() if same else None
         self.lang.blockSignals(True)
         self.lang.clear()
-        self.lang.addItem("Sin traducción", "")
+        self.lang.addItem(tr("Sin traducción"), "")
         if job:
             for code in docs.available_translations(job):
                 mark = " (corregida)" if docs.has_translation_edits(job, code) else ""
@@ -439,12 +440,12 @@ class SegmentEditor(QWidget):
         t = self.player.position
         if which == "in":
             if self.mark_out is not None and t >= self.mark_out - 0.5:
-                QMessageBox.information(self, "Recorte", "La entrada debe quedar antes de la salida.")
+                QMessageBox.information(self, tr("Recorte"), tr("La entrada debe quedar antes de la salida."))
                 return
             self.mark_in = t
         else:
             if t <= (self.mark_in or 0.0) + 0.5:
-                QMessageBox.information(self, "Recorte", "La salida debe quedar después de la entrada.")
+                QMessageBox.information(self, tr("Recorte"), tr("La salida debe quedar después de la entrada."))
                 return
             self.mark_out = t
         self._refresh_trim()
@@ -469,7 +470,7 @@ class SegmentEditor(QWidget):
         from mis.subtitles.formats import format_clock
 
         if self.mark_in is None and self.mark_out is None:
-            self.trim_label.setText("Vídeo completo. Marca la entrada y la salida mientras lo ves.")
+            self.trim_label.setText(tr("Vídeo completo. Marca la entrada y la salida mientras lo ves."))
             self.player.set_trim_range(None, None)
         else:
             a = self.mark_in or 0.0
@@ -528,7 +529,7 @@ class SegmentEditor(QWidget):
             sp = QStandardItem((self.spk.name(sid) or "") if self.spk else "")
             sp.setEditable(False)
             sp.setData(sid, ROLE_SPEAKER)
-            sp.setToolTip("Doble clic para cambiar el hablante de esta frase")
+            sp.setToolTip(tr("Doble clic para cambiar el hablante de esta frase"))
             row.append(sp)
             for it in row:
                 it.setData(it.text(), ROLE_COMMITTED)
@@ -569,10 +570,10 @@ class SegmentEditor(QWidget):
         menu = QMenu(self)
         ids = self.spk.speaker_ids()
         acts = {menu.addAction(self.spk.name(i)): i for i in ids}
-        new_id = f"S{max([int(i[1:]) for i in ids if i[1:].isdigit()] or [0]) + 1}"
+        new_id = tr("S{v}", v = max([int(i[1:]) for i in ids if i[1:].isdigit()] or [0]) + 1)
         acts[menu.addAction(f"Otra persona ({self.spk.name(new_id)})")] = new_id
         menu.addSeparator()
-        auto = menu.addAction("Automático")
+        auto = menu.addAction(tr("Automático"))
         act = menu.exec(QCursor.pos())
         if act is None:
             return
@@ -590,7 +591,7 @@ class SegmentEditor(QWidget):
                 it.setText(self.spk.name(sid) or "")
                 it.setData(sid, ROLE_SPEAKER)
         self._loading = False
-        self.info.setText("Hablantes actualizados. Pulsa «Regenerar archivos» para aplicarlo a TXT, subtítulos y documentos.")
+        self.info.setText(tr("Hablantes actualizados. Pulsa «Regenerar archivos» para aplicarlo a TXT, subtítulos y documentos."))
 
     def _rename_speakers(self) -> None:
         if self.spk is None:
@@ -598,14 +599,14 @@ class SegmentEditor(QWidget):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("Nombres de hablantes")
+        dlg.setWindowTitle(tr("Nombres de hablantes"))
         form = QFormLayout(dlg)
         edits = {}
         for sid in self.spk.speaker_ids():
             ed = QLineEdit(self.spk.names.get(sid, ""))
             ed.setPlaceholderText(self.spk.name(sid))
             edits[sid] = ed
-            form.addRow(f"Voz {sid[1:]}", ed)
+            form.addRow(tr("Voz {v}", v = sid[1:]), ed)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
@@ -635,7 +636,7 @@ class SegmentEditor(QWidget):
         self.table.setColumnHidden(COL_TR, True)
         self.table.setColumnHidden(COL_FLAGS, True)
         self.table.scrollToBottom()
-        self.info.setText(f"Transcribiendo… {self.model.rowCount()} segmentos recibidos. Podrás corregirlos al terminar.")
+        self.info.setText(tr("Transcribiendo… {v} segmentos recibidos. Podrás corregirlos al terminar.", v = self.model.rowCount()))
 
     # ------------------------------------------------------------------
     # Edición
@@ -676,7 +677,7 @@ class SegmentEditor(QWidget):
                 self._loading = True
                 item.setText(old)
                 self._loading = False
-                QMessageBox.warning(self, "Tiempo no válido", "Escribe el tiempo como 01:23,456 o 1:02:03,456.")
+                QMessageBox.warning(self, tr("Tiempo no válido"), "Escribe el tiempo como 01:23,456 o 1:02:03,456.")
                 return
         item.setData(new, ROLE_COMMITTED)
         self._mark_dirty(item.column())
@@ -700,12 +701,12 @@ class SegmentEditor(QWidget):
             return
         t = self.player.position - self.offset
         if t < 0:
-            QMessageBox.information(self, "Tiempo", "El vídeo está antes del tramo recortado.")
+            QMessageBox.information(self, tr("Tiempo"), tr("El vídeo está antes del tramo recortado."))
             return
         start = parse_timestamp(self.model.item(row, COL_START).text())
         end = parse_timestamp(self.model.item(row, COL_END).text())
         if (col == COL_START and t >= end) or (col == COL_END and t <= start):
-            QMessageBox.information(self, "Tiempo", "El inicio debe quedar antes del final del segmento.")
+            QMessageBox.information(self, tr("Tiempo"), tr("El inicio debe quedar antes del final del segmento."))
             return
         self._edit(row, col, format_timestamp(t))
 
@@ -713,7 +714,7 @@ class SegmentEditor(QWidget):
         row = self.selected_row()
         if row < 0:
             return
-        self.undo.beginMacro("Desplazar segmento")
+        self.undo.beginMacro(tr("Desplazar segmento"))
         for col in (COL_START, COL_END):
             t = parse_timestamp(self.model.item(row, col).text())
             self._edit(row, col, format_timestamp(max(0.0, t + delta)))
@@ -722,7 +723,7 @@ class SegmentEditor(QWidget):
     def replace_all(self) -> int:
         needle = self.search.text()
         if not needle:
-            QMessageBox.information(self, "Reemplazar", "Escribe en «Buscar» el texto que quieres sustituir.")
+            QMessageBox.information(self, tr("Reemplazar"), tr("Escribe en «Buscar» el texto que quieres sustituir."))
             return 0
         repl = self.replace_with.text()
         cols = [c for c in self.replace_scope.currentData() if not self.table.isColumnHidden(c)]
@@ -731,7 +732,7 @@ class SegmentEditor(QWidget):
         flags = 0 if self.case.isChecked() else re.IGNORECASE
         pattern = re.compile(re.escape(needle), flags)
         n = 0
-        self.undo.beginMacro(f"Reemplazar «{needle}»")
+        self.undo.beginMacro(tr("Reemplazar «{needle}»", needle = needle))
         for r in range(self.model.rowCount()):
             for c in cols:
                 old = self.model.item(r, c).text()
@@ -740,8 +741,7 @@ class SegmentEditor(QWidget):
                     self._edit(r, c, new)
                     n += k
         self.undo.endMacro()
-        self.info.setText(f"{n} sustitucion{'es' if n != 1 else ''} realizada{'s' if n != 1 else ''}. "
-                          "Puedes deshacerlo con Ctrl+Z.")
+        self.info.setText(tr("{n} sustitucion{v} realizada{v2}. " "Puedes deshacerlo con Ctrl+Z.", n = n, v = 'es' if n != 1 else '', v2 = 's' if n != 1 else ''))
         return n
 
     # ------------------------------------------------------------------
@@ -821,16 +821,16 @@ class SegmentEditor(QWidget):
 
     def _update_info(self) -> None:
         if not self.job or not self.orig:
-            self.info.setText("La transcripción aparecerá aquí cuando el trabajo la genere.")
+            self.info.setText(tr("La transcripción aparecerá aquí cuando el trabajo la genere."))
             return
         n = len(self.orig.segments)
-        parts = [f"{n} segmentos · original en {languages.name(self.orig.language)}"]
+        parts = [tr("{n} segmentos · original en {v}", n = n, v = languages.name(self.orig.language))]
         if docs.has_transcript_edits(self.job):
-            parts.append("transcripción corregida")
+            parts.append(tr("transcripción corregida"))
         if self.trans:
             flagged = sum(1 for s in self.trans.segments if s.flags)
             if flagged:
-                parts.append(f"{flagged} traducciones para revisar")
+                parts.append(tr("{flagged} traducciones para revisar", flagged = flagged))
         self.info.setText(" · ".join(parts) + ". Clic para ir al momento; doble clic para corregir.")
 
     def _compare_engines(self) -> None:
@@ -844,13 +844,13 @@ class SegmentEditor(QWidget):
         src = self.job.original_language()
         name, factory = alternative(settings, src, lang, self.trans.meta.get("engine"))
         if name is None:
-            QMessageBox.information(self, "Otra traducción", factory)
+            QMessageBox.information(self, tr("Otra traducción"), factory)
             return
         rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()}) or \
             sorted({i.row() for i in self.table.selectionModel().selectedIndexes()})
         if not rows:
-            QMessageBox.information(self, "Otra traducción",
-                                    "Selecciona las frases que quieres comparar (Mayús o Ctrl + clic para varias).")
+            QMessageBox.information(self, tr("Otra traducción"),
+                                    tr("Selecciona las frases que quieres comparar (Mayús o Ctrl + clic para varias)."))
             return
         if len(rows) > MAX_ROWS:
             rows = rows[:MAX_ROWS]
@@ -866,7 +866,7 @@ class SegmentEditor(QWidget):
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.chosen:
             for r, text in dlg.chosen.items():
                 self.model.item(r, COL_TR).setText(text)  # cuenta como edición (se puede deshacer)
-            self.info.setText(f"{len(dlg.chosen)} frases cambiadas por la otra traducción. Guarda para conservarlas.")
+            self.info.setText(tr("{v} frases cambiadas por la otra traducción. Guarda para conservarlas.", v = len(dlg.chosen)))
 
     def _update_buttons(self) -> None:
         dirty = self.has_unsaved()
@@ -889,7 +889,7 @@ class SegmentEditor(QWidget):
             start = parse_timestamp(self.model.item(r, COL_START).text())
             end = parse_timestamp(self.model.item(r, COL_END).text())
             if end <= start:
-                raise ValueError(f"Fila {r + 1}: el final debe ser posterior al inicio.")
+                raise ValueError(tr("Fila {v}: el final debe ser posterior al inicio.", v = r + 1))
             segs.append(Segment(start, end, self.model.item(r, COL_ORIG).text().strip()))
             tr_texts.append(self.model.item(r, COL_TR).text().strip())
         return segs, tr_texts
@@ -900,15 +900,15 @@ class SegmentEditor(QWidget):
         try:
             segs, tr_texts = self._collect()
         except ValueError as exc:
-            QMessageBox.warning(self, "Tiempo no válido", f"{exc}\nFormato esperado: 00:01:23,456")
+            QMessageBox.warning(self, tr("Tiempo no válido"), tr("{exc}\nFormato esperado: 00:01:23,456", exc = exc))
             return False
         text_changed = any(a.text != b.text for a, b in zip(segs, self.orig.segments))
         if self._dirty_orig:
             if text_changed and (self.trans is not None or docs.available_translations(self.job)):
                 ok = QMessageBox.question(
-                    self, "Corregir el original",
-                    "Has cambiado el texto original. Al regenerar, las traducciones se volverán a calcular "
-                    "a partir del texto corregido (las correcciones de traducción actuales se conservarán aparte).\n\n¿Guardar?",
+                    self, tr("Corregir el original"),
+                    tr("Has cambiado el texto original. Al regenerar, las traducciones se volverán a calcular "
+                    "a partir del texto corregido (las correcciones de traducción actuales se conservarán aparte).\n\n¿Guardar?"),
                 )
                 if ok != QMessageBox.StandardButton.Yes:
                     return False
@@ -936,9 +936,9 @@ class SegmentEditor(QWidget):
         if not self.job:
             return
         ok = QMessageBox.question(
-            self, "Descartar correcciones",
-            "Se volverá a usar el resultado automático. Tus correcciones no se borran: se guardan como copia (.bak) "
-            "en la carpeta del trabajo.\n\n¿Continuar?",
+            self, tr("Descartar correcciones"),
+            tr("Se volverá a usar el resultado automático. Tus correcciones no se borran: se guardan como copia (.bak) "
+            "en la carpeta del trabajo.\n\n¿Continuar?"),
         )
         if ok != QMessageBox.StandardButton.Yes:
             return

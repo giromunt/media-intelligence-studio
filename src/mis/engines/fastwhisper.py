@@ -9,6 +9,7 @@ usando openai-whisper de ``D:\\Whisper\\.venv`` como hasta ahora.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import importlib.util
 import shutil
@@ -81,19 +82,19 @@ def select_engine(settings: Settings, model: str) -> Engine:
         if choice == "faster-whisper":
             if not package_available():
                 raise DependencyError(
-                    "faster-whisper no está instalado en la aplicación.",
-                    hint=tools.repair_hint() + " O elige «openai-whisper» en Ajustes › Whisper.",
+                    tr("faster-whisper no está instalado en la aplicación."),
+                    hint=tools.repair_hint() + tr(" O elige «openai-whisper» en Ajustes › Whisper."),
                 )
             raise DependencyError(
-                f"El modelo «{model}» de faster-whisper no está descargado.",
-                hint="Descárgalo en Ajustes › Whisper › «Descargar modelo rápido» o elige otro motor.",
+                tr("El modelo «{model}» de faster-whisper no está descargado.", model = model),
+                hint=tr("Descárgalo en Ajustes › Whisper › «Descargar modelo rápido» o elige otro motor."),
             )
     py = tools.whisper_python(settings)
     if not py:
         raise DependencyError(
-            "No se encuentra un intérprete de Python con Whisper.",
-            hint="Indica en Ajustes › Whisper la ruta de python.exe (p. ej. D:\\Whisper\\.venv\\Scripts\\python.exe) "
-                 "o descarga el modelo rápido (faster-whisper).",
+            tr("No se encuentra un intérprete de Python con Whisper."),
+            hint=tr("Indica en Ajustes › Whisper la ruta de python.exe (p. ej. D:\\Whisper\\.venv\\Scripts\\python.exe) "
+                 "o descarga el modelo rápido (faster-whisper)."),
         )
     return Engine("openai-whisper", Path(py))
 
@@ -109,7 +110,7 @@ def download(settings: Settings, model: str, cancel: CancelToken | None = None,
              on_log: Callable[[str], None] | None = None) -> Path:
     """Descarga el modelo (operación externa explícita). Atómico: carpeta temporal + renombrado."""
     if not package_available():
-        raise DependencyError("faster-whisper no está instalado en la aplicación.",
+        raise DependencyError(tr("faster-whisper no está instalado en la aplicación."),
                               hint=tools.repair_hint())
     dest = model_path(settings, model)
     tmp = dest.with_name(dest.name + ".descargando")
@@ -127,8 +128,8 @@ def download(settings: Settings, model: str, cancel: CancelToken | None = None,
         detail = res.stderr_text()
         shutil.rmtree(tmp, ignore_errors=True)
         raise DependencyError(
-            f"No se ha podido descargar el modelo «{model}».",
-            hint=f"Comprueba la conexión a Internet (se descarga de {SOURCE_HOST}) y el espacio libre en disco.",
+            tr("No se ha podido descargar el modelo «{model}».", model = model),
+            hint=tr("Comprueba la conexión a Internet (se descarga de {SOURCE_HOST}) y el espacio libre en disco.", SOURCE_HOST = SOURCE_HOST),
             detail=str(detail),
         )
     if dest.exists():

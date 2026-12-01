@@ -7,6 +7,7 @@ al incrustarse (ver ``ui/caption.py``).
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import bisect
 from pathlib import Path
@@ -153,7 +154,7 @@ class Player(QWidget):
         controls.setSpacing(8)
         self.play_btn = QPushButton()
         self.play_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
-        self.play_btn.setToolTip("Reproducir / pausa (Ctrl+Espacio)")
+        self.play_btn.setToolTip(tr("Reproducir / pausa (Ctrl+Espacio)"))
         self.play_btn.setFixedWidth(42)
         self.play_btn.clicked.connect(self.toggle)
         self.back_btn = QPushButton("−5 s")
@@ -192,7 +193,7 @@ class Player(QWidget):
             self.media.mediaStatusChanged.connect(self._on_status)
         self.overlay = _Overlay(self)
         self.scene.addItem(self.overlay)
-        self.set_enabled(False, "Sin vídeo")
+        self.set_enabled(False, tr("Sin vídeo"))
 
     # ------------------------------------------------------------------
     def set_settings(self, settings: Settings) -> None:
@@ -216,17 +217,17 @@ class Player(QWidget):
         found = reach.exists(path) if path is not None else False
         if not found:
             if path is None:
-                msg = "Este trabajo no tiene vídeo que reproducir"
+                msg = tr("Este trabajo no tiene vídeo que reproducir")
             elif found is None:
-                msg = f"El archivo está en una unidad de red que no responde ({reach.root_of(path)})"
+                msg = tr("El archivo está en una unidad de red que no responde ({v})", v = reach.root_of(path))
             else:
-                msg = "No se encuentra el archivo de vídeo"
+                msg = tr("No se encuentra el archivo de vídeo")
             self.set_enabled(False, msg)
             if self.media:
                 self.media.setSource(QUrl())
             return
         if not self.media:
-            self.set_enabled(False, "El reproductor no está disponible en esta instalación de Qt")
+            self.set_enabled(False, tr("El reproductor no está disponible en esta instalación de Qt"))
             return
         self._want_first_frame = True
         self.media.setSource(QUrl.fromLocalFile(str(path)))
@@ -326,7 +327,7 @@ class Player(QWidget):
             self.media.pause()
 
     def _on_error(self, _err, text: str) -> None:
-        self.set_enabled(False, f"No se puede reproducir: {text}")
+        self.set_enabled(False, tr("No se puede reproducir: {text}", text = text))
 
     def _native_size(self, size) -> None:
         if size.width() > 0 and size.height() > 0:

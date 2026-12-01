@@ -1,6 +1,7 @@
 """Diagnóstico de dependencias (se ejecuta en segundo plano)."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import threading
 
@@ -21,7 +22,7 @@ from mis.core.config import Settings
 from mis.engines import diagnostics as diag
 from mis.ui.theme import C
 
-STATUS_TEXT = {diag.OK: "Correcto", diag.WARN: "Aviso", diag.ERROR: "Problema"}
+STATUS_TEXT = {diag.OK: tr("Correcto"), diag.WARN: tr("Aviso"), diag.ERROR: tr("Problema")}
 STATUS_COLOR = {diag.OK: C["ok"], diag.WARN: "#8A6A00", diag.ERROR: C["error"]}
 
 
@@ -33,7 +34,7 @@ class DiagnosticsRunner(QObject):
             try:
                 checks = diag.run_all(settings)
             except Exception as exc:  # pragma: no cover
-                checks = [diag.Check("diag", "Diagnóstico", diag.ERROR, message=str(exc))]
+                checks = [diag.Check("diag", tr("Diagnóstico"), diag.ERROR, message=str(exc))]
             self.done.emit(checks)
 
         threading.Thread(target=work, daemon=True).start()
@@ -43,21 +44,21 @@ class DiagnosticsDialog(QDialog):
     def __init__(self, settings: Settings, parent=None, checks: list | None = None) -> None:
         super().__init__(parent)
         self.settings = settings
-        self.setWindowTitle("Diagnóstico")
+        self.setWindowTitle(tr("Diagnóstico"))
         from mis.ui.layout import cap_to_screen, fit_to_screen
 
         cap_to_screen(self)
         fit_to_screen(self, 860, 520)
         lay = QVBoxLayout(self)
-        self.summary = QLabel("Comprobando herramientas…")
+        self.summary = QLabel(tr("Comprobando herramientas…"))
         self.summary.setObjectName("SectionTitle")
         lay.addWidget(self.summary)
-        sub = QLabel("Comprobación local de FFmpeg, yt-dlp, Whisper y Ollama. No se envía nada fuera del equipo.")
+        sub = QLabel(tr("Comprobación local de FFmpeg, yt-dlp, Whisper y Ollama. No se envía nada fuera del equipo."))
         sub.setObjectName("Muted")
         sub.setWordWrap(True)
         lay.addWidget(sub)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Componente", "Estado", "Versión", "Detalle"])
+        self.tree.setHeaderLabels([tr("Componente"), tr("Estado"), tr("Versión"), tr("Detalle")])
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         self.tree.setWordWrap(True)
@@ -68,13 +69,13 @@ class DiagnosticsDialog(QDialog):
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         lay.addWidget(self.tree, 1)
         btns = QHBoxLayout()
-        copy = QPushButton("Copiar informe")
+        copy = QPushButton(tr("Copiar informe"))
         copy.clicked.connect(self._copy)
         btns.addWidget(copy)
         btns.addStretch(1)
-        self.again = QPushButton("Volver a comprobar")
+        self.again = QPushButton(tr("Volver a comprobar"))
         self.again.clicked.connect(self.start)
-        close = QPushButton("Cerrar")
+        close = QPushButton(tr("Cerrar"))
         close.setProperty("kind", "primary")
         close.clicked.connect(self.accept)
         btns.addWidget(self.again)
@@ -90,7 +91,7 @@ class DiagnosticsDialog(QDialog):
 
     def start(self) -> None:
         self.again.setEnabled(False)
-        self.summary.setText("Comprobando herramientas… (Whisper puede tardar unos segundos)")
+        self.summary.setText(tr("Comprobando herramientas… (Whisper puede tardar unos segundos)"))
         self.tree.clear()
         self.runner.run(self.settings)
 

@@ -6,6 +6,7 @@ No se implementa ningún mecanismo para eludir DRM ni restricciones de acceso.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import logging
@@ -57,8 +58,8 @@ def validate_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise DownloadError(
-            "La dirección no es un enlace web válido.",
-            hint="Copia la URL completa del vídeo, empezando por https://",
+            tr("La dirección no es un enlace web válido."),
+            hint=tr("Copia la URL completa del vídeo, empezando por https://"),
         )
     return url
 
@@ -140,8 +141,8 @@ def explain_error(stderr: str) -> DownloadError:
                                  detail=stderr[-4000:])
     first = errors[0].replace("ERROR:", "").strip() if errors else "Error desconocido"
     return DownloadError(
-        "yt-dlp no ha podido descargar el vídeo.",
-        hint="Detalle: " + first[:300] + " — Si el sitio ha cambiado: " + tools.ytdlp_update_hint(),
+        tr("yt-dlp no ha podido descargar el vídeo."),
+        hint=tr("Detalle: ") + first[:300] + tr(" — Si el sitio ha cambiado: ") + tools.ytdlp_update_hint(),
         detail=stderr[-4000:],
     )
 
@@ -152,8 +153,8 @@ class Downloader:
         cmd = tools.ytdlp_command(settings)
         if not cmd:
             raise DependencyError(
-                "yt-dlp no está instalado.",
-                hint="Ejecuta Instalar.bat de nuevo o indica la ruta de yt-dlp.exe en Ajustes › Herramientas.",
+                tr("yt-dlp no está instalado."),
+                hint=tr("Ejecuta Instalar.bat de nuevo o indica la ruta de yt-dlp.exe en Ajustes › Herramientas."),
             )
         self.cmd = cmd
         self.version = _ytdlp_version(cmd)
@@ -185,7 +186,7 @@ class Downloader:
         try:
             data = json.loads("\n".join(out))
         except ValueError as exc:
-            raise DownloadError("Respuesta inesperada de yt-dlp.", detail="\n".join(out)[-2000:]) from exc
+            raise DownloadError(tr("Respuesta inesperada de yt-dlp."), detail="\n".join(out)[-2000:]) from exc
         return slim_metadata(data)
 
     def download(
@@ -243,7 +244,7 @@ class Downloader:
             raise explain_error(res.stderr_text())
         if not final or not Path(final[-1]).is_file():
             raise DownloadError(
-                "La descarga terminó pero no se encuentra el archivo resultante.",
+                tr("La descarga terminó pero no se encuentra el archivo resultante."),
                 detail=res.stderr_text(),
             )
         return DownloadResult(Path(final[-1]), meta)

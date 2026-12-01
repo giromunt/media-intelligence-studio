@@ -263,3 +263,11 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 - **corregido** Abrir la app con otra copia colgada ya no termina en silencio: la copia abierta contesta «ok»; si no contesta en 2,5 s se ofrece cerrarla (comprobando que el PID guardado sigue siendo la app) y arrancar de nuevo.
 - **diagnóstico** Si la interfaz se queda parada más de 20 s, `logs/bloqueos.log` guarda dónde estaba cada hilo.
 - **probado (pruebas automáticas)** 211 pruebas; detección de copia colgada con procesos reales.
+
+## v0.8.0 — idioma de la interfaz: castellano, catalán o inglés (01-12-2026)
+
+- **probado (pruebas automáticas)** Ajustes › General › «Idioma de la interfaz» (Castellano, Català, English). Se aplica al reiniciar; la app ofrece «Reiniciar ahora» y la cola se reanuda sola.
+- Diseño: el texto castellano es la clave (`mis/i18n.py`, `tr("…")`); catálogos `mis/locales/en.json` y `ca.json` (≈920 textos). Los procesos auxiliares heredan el idioma (`MIS_LANG`). Los botones estándar de Qt usan su traducción (qtbase_ca / inglés nativo).
+- Alcance: ventanas, diálogos, mensajes de error y avisos, estados y registro de los trabajos. No cambia: los documentos y subtítulos (siguen el idioma elegido en cada trabajo), las instrucciones internas a los modelos de IA ni el registro técnico (`app.log`).
+- **probado (pruebas automáticas)** Todos los textos marcados tienen traducción en los dos catálogos y las traducciones conservan sus marcadores; recorrido automático de las ventanas principales en inglés sin textos en castellano.
+- **pendiente** Revisión de estilo por una persona nativa (sobre todo catalán); algunos textos compuestos por trozos (p. ej. listas generadas) pueden quedar con concordancias mejorables.

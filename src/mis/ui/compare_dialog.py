@@ -5,6 +5,7 @@ de la traducción actual y deja escoger cuáles adoptar. Todo en local.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
@@ -36,11 +37,11 @@ def alternative(settings: Settings, src: str | None, lang: str, current_engine: 
     if current_engine == "nmt":
         from mis.engines.translator import Translator
 
-        return f"{settings.ollama_model} (Ollama)", lambda: Translator(settings)
+        return tr("{ollama_model} (Ollama)", ollama_model = settings.ollama_model), lambda: Translator(settings)
     if m is None:
-        return None, f"No hay traductor especializado de {languages.name(src or '')} a {languages.name(lang)}."
+        return None, tr("No hay traductor especializado de {v} a {v2}.", v = languages.name(src or ''), v2 = languages.name(lang))
     if not nmt.model_ready(m):
-        return None, f"Para comparar, descarga «{m.label}» en Ajustes › Traducción."
+        return None, tr("Para comparar, descarga «{label}» en Ajustes › Traducción.", label = m.label)
     return m.label, lambda: nmt.NMTTranslator(settings, m)
 
 
@@ -55,16 +56,16 @@ class _Run(QThread):
         from mis.core.errors import CancelledError, MISError
 
         try:
-            tr = self.factory()
-            tr.check_ready(self.cfg.model) if hasattr(tr, "check_ready") else None
-            out = tr.translate(self.doc, self.cfg, self.token)
+            engine = self.factory()
+            engine.check_ready(self.cfg.model) if hasattr(engine, "check_ready") else None
+            out = engine.translate(self.doc, self.cfg, self.token)
             self.done.emit([s.text for s in out.segments], "")
         except CancelledError:
             self.done.emit(None, "")
         except MISError as exc:
-            self.done.emit(None, f"{exc.message}\n{exc.hint}")
+            self.done.emit(None, tr("{message}\n{hint}", message = exc.message, hint = exc.hint))
         except Exception as exc:  # noqa: BLE001 - sin trazas al usuario
-            self.done.emit(None, f"No se ha podido traducir ({type(exc).__name__}).")
+            self.done.emit(None, tr("No se ha podido traducir ({name__}).", name__ = type(exc).__name__))
 
 
 class CompareDialog(QDialog):
@@ -72,15 +73,15 @@ class CompareDialog(QDialog):
                  rows: list[int], originals: list[Segment], current: list[str], offset: float = 0.0,
                  glossary=None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Comparar traducciones")
+        self.setWindowTitle(tr("Comparar traducciones"))
         self.rows = rows
         self.chosen: dict[int, str] = {}
         lay = QVBoxLayout(self)
-        self.info = QLabel(f"Traduciendo {len(rows)} frases con {engine_name}…")
+        self.info = QLabel(tr("Traduciendo {v} frases con {engine_name}…", v = len(rows), engine_name = engine_name))
         self.info.setWordWrap(True)
         lay.addWidget(self.info)
         self.table = QTableWidget(len(rows), 4)
-        self.table.setHorizontalHeaderLabels(["Minuto", "Original", "Actual", engine_name])
+        self.table.setHorizontalHeaderLabels([tr("Minuto"), tr("Original"), tr("Actual"), engine_name])
         self.table.verticalHeader().setVisible(False)
         self.table.setWordWrap(True)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -98,12 +99,12 @@ class CompareDialog(QDialog):
             alt.setCheckState(Qt.CheckState.Unchecked)
             self.table.setItem(k, 3, alt)
         lay.addWidget(self.table, 1)
-        hint = QLabel("Marca las frases en las que prefieres la alternativa. Podrás retocarlas después en el Editor.")
+        hint = QLabel(tr("Marca las frases en las que prefieres la alternativa. Podrás retocarlas después en el Editor."))
         hint.setObjectName("Faint")
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Usar las marcadas")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("Usar las marcadas"))
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
         self.buttons.accepted.connect(self._accept)
         self.buttons.rejected.connect(self.reject)
@@ -122,7 +123,7 @@ class CompareDialog(QDialog):
 
     def _done(self, texts, message: str) -> None:
         if texts is None:
-            self.info.setText(message or "Comparación cancelada.")
+            self.info.setText(message or tr("Comparación cancelada."))
             return
         self.table.blockSignals(True)
         for k, t in enumerate(texts):
@@ -134,7 +135,7 @@ class CompareDialog(QDialog):
         self.table.blockSignals(False)
         self.table.resizeRowsToContents()
         same = sum(1 for k, t in enumerate(texts) if t.strip() == (self.table.item(k, 2).text() or "").strip())
-        self.info.setText(f"{len(texts)} frases traducidas" + (f"; {same} coinciden con la actual." if same else "."))
+        self.info.setText(tr("{v} frases traducidas", v = len(texts)) + (tr("; {same} coinciden con la actual.", same = same) if same else "."))
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
 
     def _accept(self) -> None:

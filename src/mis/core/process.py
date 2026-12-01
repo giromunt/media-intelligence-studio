@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import collections
 import logging
@@ -127,14 +128,14 @@ def run_process(
         )
     except FileNotFoundError as exc:
         raise DependencyError(
-            f"No se encuentra el programa «{name}».",
-            hint="Revisa la ruta en Ajustes › Herramientas o ejecuta el Diagnóstico.",
+            tr("No se encuentra el programa «{name}».", name = name),
+            hint=tr("Revisa la ruta en Ajustes › Herramientas o ejecuta el Diagnóstico."),
             detail=str(exc),
         ) from exc
     except PermissionError as exc:
         raise DependencyError(
-            f"No se puede ejecutar «{name}» (permiso denegado).",
-            hint="Comprueba que la ruta apunta a un ejecutable y que tienes permisos.",
+            tr("No se puede ejecutar «{name}» (permiso denegado).", name = name),
+            hint=tr("Comprueba que la ruta apunta a un ejecutable y que tienes permisos."),
             detail=str(exc),
         ) from exc
 

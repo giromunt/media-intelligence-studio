@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mis.i18n import tr
+
 from dataclasses import dataclass
 
 
@@ -14,20 +16,20 @@ class Language:
 
 
 LANGUAGES: list[Language] = [
-    Language("es", "Castellano", "español", "spa"),
-    Language("ca", "Catalán", "català", "cat"),
-    Language("en", "Inglés", "English", "eng"),
-    Language("fr", "Francés", "français", "fra"),
-    Language("de", "Alemán", "Deutsch", "deu"),
-    Language("it", "Italiano", "italiano", "ita"),
-    Language("pt", "Portugués", "português", "por"),
-    Language("eu", "Euskera", "euskara", "eus"),
-    Language("gl", "Gallego", "galego", "glg"),
-    Language("nl", "Neerlandés", "Nederlands", "nld"),
-    Language("zh", "Chino", "中文", "zho"),
-    Language("ja", "Japonés", "日本語", "jpn"),
-    Language("ru", "Ruso", "русский", "rus"),
-    Language("ar", "Árabe", "العربية", "ara"),
+    Language("es", tr("Castellano"), "español", "spa"),
+    Language("ca", tr("Catalán"), "català", "cat"),
+    Language("en", tr("Inglés"), "English", "eng"),
+    Language("fr", tr("Francés"), "français", "fra"),
+    Language("de", tr("Alemán"), "Deutsch", "deu"),
+    Language("it", tr("Italiano"), "italiano", "ita"),
+    Language("pt", tr("Portugués"), "português", "por"),
+    Language("eu", tr("Euskera"), "euskara", "eus"),
+    Language("gl", tr("Gallego"), "galego", "glg"),
+    Language("nl", tr("Neerlandés"), "Nederlands", "nld"),
+    Language("zh", tr("Chino"), "中文", "zho"),
+    Language("ja", tr("Japonés"), "日本語", "jpn"),
+    Language("ru", tr("Ruso"), "русский", "rus"),
+    Language("ar", tr("Árabe"), "العربية", "ara"),
 ]
 
 BY_CODE = {lang.code: lang for lang in LANGUAGES}

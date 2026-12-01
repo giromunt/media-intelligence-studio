@@ -1,6 +1,7 @@
 """Diálogo «Traducir libro» (EPUB): idioma original, destino(s) y glosario."""
 
 from __future__ import annotations
+from mis.i18n import tr
 
 from pathlib import Path
 
@@ -49,12 +50,12 @@ def estimate(settings: Settings, src: str | None, tgt: str, words: int) -> str:
 
     engine, model = nmt.choose(settings, src, tgt)
     if engine == nmt.ENGINE_NMT:
-        return f"{model.label}: rápido (minutos)."
+        return tr("{label}: rápido (minutos).", label = model.label)
     hours = max(1, round(words / 10000))  # ~10.000 palabras por hora con un modelo de 4B en CPU (orientativo)
     extra = ""
     if nmt.find(src, tgt) is not None:
-        extra = " Con el traductor Aina (Ajustes › Traducción) serían minutos."
-    return f"{settings.ollama_model}: lento en CPU, del orden de {hours} h; se puede cancelar y reanudar.{extra}"
+        extra = tr(" Con el traductor Aina (Ajustes › Traducción) serían minutos.")
+    return tr("{ollama_model}: lento en CPU, del orden de {hours} h; se puede cancelar y reanudar.{extra}", ollama_model = settings.ollama_model, hours = hours, extra = extra)
 
 
 class BookDialog(QDialog):
@@ -64,14 +65,14 @@ class BookDialog(QDialog):
         self.edit_job = edit_job
         self.books = [edit_job.source] if edit_job is not None else list(books or [])
         self.result_options: JobOptions | None = None
-        self.setWindowTitle("Traducir libro" if edit_job is None else "Opciones del libro")
+        self.setWindowTitle(tr("Traducir libro") if edit_job is None else tr("Opciones del libro"))
         outer = QVBoxLayout(self)
         content = QWidget()
         root = QVBoxLayout(content)
         outer.addWidget(scrollable(content), 1)
 
         self.infos = [book_summary(b) for b in self.books]
-        box = QGroupBox("Libro" if len(self.books) == 1 else f"{len(self.books)} libros")
+        box = QGroupBox(tr("Libro") if len(self.books) == 1 else tr("{v} libros", v = len(self.books)))
         bl = QVBoxLayout(box)
         for path, info in zip(self.books, self.infos):
             if "error" in info:
@@ -84,14 +85,14 @@ class BookDialog(QDialog):
             bl.addWidget(lab)
         root.addWidget(box)
 
-        form_box = QGroupBox("Traducción")
+        form_box = QGroupBox(tr("Traducción"))
         form = QFormLayout(form_box)
         self.src = QComboBox()
-        self.src.addItem("El que indica el libro", None)
+        self.src.addItem(tr("El que indica el libro"), None)
         for lang in languages.LANGUAGES:
             self.src.addItem(lang.name, lang.code)
         self.src.currentIndexChanged.connect(self._refresh)
-        form.addRow("Idioma original", self.src)
+        form.addRow(tr("Idioma original"), self.src)
         tw = QWidget()
         grid = QGridLayout(tw)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -101,21 +102,21 @@ class BookDialog(QDialog):
             cb.toggled.connect(self._refresh)
             self.targets[code] = cb
             grid.addWidget(cb, i // 4, i % 4)
-        form.addRow("Traducir a", tw)
+        form.addRow(tr("Traducir a"), tw)
         self.hint = QLabel()
         self.hint.setObjectName("Muted")
         self.hint.setWordWrap(True)
         form.addRow("", self.hint)
         self.glossary = QPlainTextEdit()
-        self.glossary.setPlaceholderText("Glosario opcional, uno por línea: término = traducción\n"
-                                         "(nombres de personajes o lugares que deben traducirse siempre igual)")
+        self.glossary.setPlaceholderText(tr("Glosario opcional, uno por línea: término = traducción\n"
+                                         "(nombres de personajes o lugares que deben traducirse siempre igual)"))
         self.glossary.setFixedHeight(72)
-        form.addRow("Glosario", self.glossary)
+        form.addRow(tr("Glosario"), self.glossary)
         root.addWidget(form_box)
 
-        note = QLabel("Se conserva el formato del libro: capítulos, índice, estilos, imágenes, cursivas y enlaces. "
+        note = QLabel(tr("Se conserva el formato del libro: capítulos, índice, estilos, imágenes, cursivas y enlaces. "
                       "El original no se modifica y todo se hace en este equipo. Los libros con DRM no se pueden "
-                      "traducir. Es una traducción automática: conviene revisarla antes de darla por buena.")
+                      "traducir. Es una traducción automática: conviene revisarla antes de darla por buena."))
         note.setObjectName("Faint")
         note.setWordWrap(True)
         root.addWidget(note)
@@ -123,9 +124,9 @@ class BookDialog(QDialog):
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.ok_btn = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.ok_btn.setText("Traducir" if edit_job is None else "Guardar y traducir")
+        self.ok_btn.setText(tr("Traducir") if edit_job is None else tr("Guardar y traducir"))
         self.ok_btn.setProperty("kind", "primary")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
         self.buttons.accepted.connect(self._accept)
         self.buttons.rejected.connect(self.reject)
         outer.addWidget(self.buttons)
@@ -154,16 +155,15 @@ class BookDialog(QDialog):
             for info in infos[:1]:
                 words = sum(i["words"] for i in infos)
                 lines.append(f"{languages.name(code)} — " + estimate(self.settings, self._source_lang(info), code, words))
-        self.hint.setText("\n".join(lines) if lines else "Elige al menos un idioma.")
+        self.hint.setText("\n".join(lines) if lines else tr("Elige al menos un idioma."))
         self.ok_btn.setEnabled(bool(chosen) and bool(infos))
 
     def _accept(self) -> None:
         chosen = [c for c, cb in self.targets.items() if cb.isChecked()]
         same = [i for i in self.infos if "error" not in i and self._source_lang(i) in chosen]
         if same:
-            QMessageBox.warning(self, "Traducir libro",
-                                f"«{same[0]['title']}» ya está en {languages.name(self._source_lang(same[0]))}. "
-                                "Quita ese idioma o indica el idioma original correcto.")
+            QMessageBox.warning(self, tr("Traducir libro"),
+                                tr("«{v}» ya está en {v2}. " "Quita ese idioma o indica el idioma original correcto.", v = same[0]['title'], v2 = languages.name(self._source_lang(same[0]))))
             return
         self.result_options = JobOptions(mode="subtitles", source_language=self.src.currentData(),
                                          target_languages=chosen, glossary=self.glossary.toPlainText().strip(),

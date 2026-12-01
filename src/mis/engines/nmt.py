@@ -22,6 +22,7 @@ repositorio.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 import os
@@ -145,8 +146,8 @@ def remote_files(m: NMTModel, revision: str = "main") -> tuple[str, list[dict]]:
     try:
         data = _api(f"https://huggingface.co/api/models/{m.repo}/revision/{revision}?blobs=true")
     except OSError as exc:
-        raise MISError(f"No se ha podido consultar el modelo {m.label}.",
-                       hint="Comprueba la conexión a Internet.", detail=str(exc)) from exc
+        raise MISError(tr("No se ha podido consultar el modelo {label}.", label = m.label),
+                       hint=tr("Comprueba la conexión a Internet."), detail=str(exc)) from exc
     files = []
     for f in data.get("siblings", []):
         name = f.get("rfilename", "")
@@ -155,7 +156,7 @@ def remote_files(m: NMTModel, revision: str = "main") -> tuple[str, list[dict]]:
         lfs = f.get("lfs") or {}
         files.append({"name": name, "sha256": lfs.get("sha256"), "size": lfs.get("size") or f.get("size") or 0})
     if not any(f["name"] == "model.bin" for f in files):
-        raise MISError(f"El repositorio de {m.label} no tiene un modelo CTranslate2.")
+        raise MISError(tr("El repositorio de {label} no tiene un modelo CTranslate2.", label = m.label))
     return data.get("sha", revision), files
 
 
@@ -176,7 +177,7 @@ def _download_opus(m: NMTModel, cancel: CancelToken | None, progress: ProgressCb
 
         archive_sha = sha256_file(archive)
         if progress:
-            progress(None, f"Preparando {m.label} (un minuto)…")
+            progress(None, tr("Preparando {label} (un minuto)…", label = m.label))
         try:
             with zipfile.ZipFile(archive) as z:
                 for info in z.infolist():
@@ -186,7 +187,7 @@ def _download_opus(m: NMTModel, cancel: CancelToken | None, progress: ProgressCb
                     with z.open(info) as src, open(raw / name, "wb") as out:
                         shutil.copyfileobj(src, out)
         except (zipfile.BadZipFile, OSError) as exc:
-            raise MISError(f"El paquete de {m.label} está dañado.", detail=str(exc)) from exc
+            raise MISError(tr("El paquete de {label} está dañado.", label = m.label), detail=str(exc)) from exc
         archive.unlink(missing_ok=True)
         if cancel is not None and cancel.cancelled:
             raise CancelledError()
@@ -196,15 +197,15 @@ def _download_opus(m: NMTModel, cancel: CancelToken | None, progress: ProgressCb
 
             OpusMTConverter(str(raw)).convert(str(out_dir), quantization="int8", force=True)
         except ImportError as exc:
-            raise DependencyError("Falta el componente que prepara el traductor.",
-                                  hint="Ejecuta Actualizar.bat o reinstala la aplicación.") from exc
+            raise DependencyError(tr("Falta el componente que prepara el traductor."),
+                                  hint=tr("Ejecuta Actualizar.bat o reinstala la aplicación.")) from exc
         except Exception as exc:  # noqa: BLE001 - archivo inesperado, memoria…
-            raise MISError(f"No se ha podido preparar {m.label}.",
-                           hint="Cierra otros programas (necesita unos 2 GB de memoria) y vuelve a intentarlo.",
+            raise MISError(tr("No se ha podido preparar {label}.", label = m.label),
+                           hint=tr("Cierra otros programas (necesita unos 2 GB de memoria) y vuelve a intentarlo."),
                            detail=f"{type(exc).__name__}: {exc}") from exc
         for name in ("source.spm", "target.spm"):
             if not (raw / name).is_file():
-                raise MISError(f"El paquete de {m.label} no trae su tokenizador ({name}).")
+                raise MISError(tr("El paquete de {label} no trae su tokenizador ({name}).", label = m.label, name = name))
             shutil.copy2(raw / name, out_dir / name)
         atomic_write_text(out_dir / "source.json", json.dumps(
             {"repo": m.repo, "revision": Path(m.url).name, "archive_sha256": archive_sha,
@@ -240,7 +241,7 @@ def download_model(m: NMTModel, cancel: CancelToken | None = None, progress: Pro
         done += int(f["size"] or 0)
     atomic_write_text(tmp / "source.json", json.dumps({"repo": m.repo, "revision": sha}, indent=1))
     if not all((tmp / n).is_file() for n in NEEDED):
-        raise MISError(f"La descarga de {m.label} está incompleta.")
+        raise MISError(tr("La descarga de {label} está incompleta.", label = m.label))
     import shutil
 
     if dest.exists():
@@ -336,14 +337,14 @@ def _load(m: NMTModel, threads: int = 0):
                 import ctranslate2
                 import sentencepiece as spm
             except ImportError as exc:
-                raise DependencyError("Falta el componente de traducción especializada.",
-                                      hint="Ejecuta Actualizar.bat o reinstala la aplicación.") from exc
+                raise DependencyError(tr("Falta el componente de traducción especializada."),
+                                      hint=tr("Ejecuta Actualizar.bat o reinstala la aplicación.")) from exc
             threads = threads or max(1, min(8, (os.cpu_count() or 2) - 1))
             try:
-                tr = ctranslate2.Translator(key, device="cpu", compute_type="int8", intra_threads=threads)
+                ct2 = ctranslate2.Translator(key, device="cpu", compute_type="int8", intra_threads=threads)
             except (RuntimeError, ValueError) as exc:
-                raise MISError(f"No se ha podido cargar el traductor {m.label}.",
-                               hint="Vuelve a descargarlo en Ajustes › Traducción.", detail=str(exc)) from exc
+                raise MISError(tr("No se ha podido cargar el traductor {label}.", label = m.label),
+                               hint=tr("Vuelve a descargarlo en Ajustes › Traducción."), detail=str(exc)) from exc
             d = model_dir(m)
             if (d / "spm.model").is_file():
                 sp_src = sp_tgt = spm.SentencePieceProcessor(model_file=str(d / "spm.model"))
@@ -351,7 +352,7 @@ def _load(m: NMTModel, threads: int = 0):
                 sp_src = spm.SentencePieceProcessor(model_file=str(d / "source.spm"))
                 sp_tgt = spm.SentencePieceProcessor(model_file=str(d / "target.spm"))
             _CACHE.clear()  # un modelo a la vez (memoria)
-            _CACHE[key] = (tr, sp_src, sp_tgt)
+            _CACHE[key] = (ct2, sp_src, sp_tgt)
         return _CACHE[key]
 
 
@@ -371,16 +372,16 @@ class NMTTranslator:
 
     def check_ready(self, _model: str | None = None) -> None:
         if not package_available():
-            raise DependencyError("Falta el componente de traducción especializada.",
-                                  hint="Ejecuta Actualizar.bat o reinstala la aplicación.")
+            raise DependencyError(tr("Falta el componente de traducción especializada."),
+                                  hint=tr("Ejecuta Actualizar.bat o reinstala la aplicación."))
         if not model_ready(self.model):
-            raise DependencyError(f"Falta el traductor {self.model.label}.",
-                                  hint="Descárgalo en Ajustes › Traducción o elige Gemma para este idioma.")
+            raise DependencyError(tr("Falta el traductor {label}.", label = self.model.label),
+                                  hint=tr("Descárgalo en Ajustes › Traducción o elige Gemma para este idioma."))
 
     def translate_texts(self, texts: list[str], cancel: CancelToken | None = None,
                         progress: ProgressCb | None = None, batch: int = 16) -> list[str]:
         loaded = _load(self.model)
-        tr, sp, sp_out = loaded[0], loaded[1], loaded[-1]
+        ct2, sp, sp_out = loaded[0], loaded[1], loaded[-1]
         out: list[str] = []
         for start in range(0, len(texts), batch):
             if cancel is not None and cancel.cancelled:
@@ -388,14 +389,14 @@ class NMTTranslator:
             chunk = texts[start:start + batch]
             toks = [sp.encode(t, out_type=str) if t.strip() else [] for t in chunk]
             idx = [k for k, t in enumerate(toks) if t]
-            res = tr.translate_batch([toks[k] for k in idx], beam_size=4, max_decoding_length=512,
+            res = ct2.translate_batch([toks[k] for k in idx], beam_size=4, max_decoding_length=512,
                                      max_batch_size=batch) if idx else []
             got = [""] * len(chunk)
             for k, r in zip(idx, res):
                 got[k] = " ".join(sp_out.decode(r.hypotheses[0]).replace("\u2047", " ").split())  # ⁇ = símbolo desconocido
             out += got
             if progress:
-                progress(min(1.0, (start + len(chunk)) / max(1, len(texts))), "Traduciendo")
+                progress(min(1.0, (start + len(chunk)) / max(1, len(texts))), tr("Traduciendo"))
         return out
 
     def translate(self, doc: SubtitleDocument, cfg, cancel: CancelToken | None = None,
@@ -410,7 +411,7 @@ class NMTTranslator:
                 text = _term_re(a).sub(b, text)
             sources.append(text)
         if on_log:
-            on_log(f"{self.model.label}: {len(segs)} segmentos agrupados en {len(groups)} frases.")
+            on_log(tr("{label}: {v} segmentos agrupados en {v2} frases.", label = self.model.label, v = len(segs), v2 = len(groups)))
         translated = self.translate_texts(sources, cancel, progress)
         out_texts: list[str] = [""] * len(segs)
         flags: list[list[str]] = [[] for _ in segs]

@@ -14,6 +14,7 @@ si se cancela o se apaga el equipo, al reanudar se continúa donde se quedó.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import hashlib
 import json
@@ -319,7 +320,7 @@ class BookTranslator:
                 seen.add(k)
                 pending.append(u)
         if log and self.stats["reused"]:
-            log(f"Se reutilizan {self.stats['reused']} párrafos ya traducidos.")
+            log(tr("Se reutilizan {v} párrafos ya traducidos.", v = self.stats['reused']))
         total_chars = sum(len(u.plain) for u in pending) or 1
         done_chars = 0
 
@@ -328,7 +329,7 @@ class BookTranslator:
             done_chars += n_chars
             if progress:
                 progress(min(1.0, done_chars / total_chars),
-                         f"Traduciendo el libro · {done_chars * 100 // total_chars} %")
+                         tr("Traduciendo el libro · {v} %", v = done_chars * 100 // total_chars))
 
         if self.engine == nmt.ENGINE_NMT:
             self._run_nmt(pending, store, cancel, tick)
@@ -343,7 +344,7 @@ class BookTranslator:
 
     # --- traductor especializado ------------------------------------------
     def _run_nmt(self, pending, store, cancel, tick) -> None:
-        tr = nmt.NMTTranslator(self.settings, self.model)
+        engine = nmt.NMTTranslator(self.settings, self.model)
         for start in range(0, len(pending), 24):
             if cancel is not None and cancel.cancelled:
                 raise CancelledError()
@@ -367,7 +368,7 @@ class BookTranslator:
                 plans.append(plan)
                 if u.has_markup:
                     span_src += [s for s in epub.top_level_spans(u.text) if s not in span_src]
-            got = tr.translate_texts(sents + span_src, cancel)
+            got = engine.translate_texts(sents + span_src, cancel)
             spans = dict(zip(span_src, got[len(sents):]))
             texts = []
             for plan in plans:
@@ -447,7 +448,7 @@ class BookTranslator:
                     t, flags = u.text, ["sin traducir"]
                     self.stats["failed"] += 1
                     if log:
-                        log(f"Aviso: no se ha podido traducir un párrafo («{u.plain[:60]}…»); se deja en el original.")
+                        log(tr("Aviso: no se ha podido traducir un párrafo («{v}…»); se deja en el original.", v = u.plain[:60]))
                 elif u.has_markup and not epub.valid_markers(u.text, t):
                     t = epub.project_markers(u.text, epub.strip_markers(t))
                     self.stats["markup_projected"] += 1
@@ -475,18 +476,18 @@ def translate_book(settings: Settings, source: Path, dest: Path, tgt: str, work_
     try:
         src = src or book.language
         if src == tgt:
-            raise MISError(f"El libro ya está en {languages.name(tgt)}.",
-                           hint="Elige otro idioma de destino o indica el idioma original en las opciones.")
-        tr = BookTranslator(settings, src, tgt, book.title, glossary, client)
-        tr.check_ready()
+            raise MISError(tr("El libro ya está en {v}.", v = languages.name(tgt)),
+                           hint=tr("Elige otro idioma de destino o indica el idioma original en las opciones."))
+        bt = BookTranslator(settings, src, tgt, book.title, glossary, client)
+        bt.check_ready()
         if log:
             words = sum(len(u.plain.split()) for u in book.units)
             log(f"«{book.title}»: {len(book.units)} párrafos y títulos, unas {words:,} palabras. ".replace(",", ".")
-                + f"Traducción de {languages.name(src)} a {languages.name(tgt)} con {tr.label} (local).")
-        translations = tr.translate(book.units, work_dir / f"progress.{tgt}.jsonl", cancel, progress, log)
+                + tr("Traducción de {v} a {v2} con {label} (local).", v = languages.name(src), v2 = languages.name(tgt), label = bt.label))
+        translations = bt.translate(book.units, work_dir / f"progress.{tgt}.jsonl", cancel, progress, log)
         book.apply(translations)
         book.set_language(tgt)
         book.save(dest)
-        return {**tr.stats, "engine": tr.label, "source_language": src, "title": book.title}
+        return {**bt.stats, "engine": bt.label, "source_language": src, "title": book.title}
     finally:
         book.close()

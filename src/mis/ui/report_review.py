@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import json
 from pathlib import Path
@@ -53,7 +54,7 @@ class _PointsTable(QTableWidget):
         super().__init__(0, 3 if not steps else 2)
         self.steps = steps
         self._items = list(rows)
-        self.setHorizontalHeaderLabels(["Minuto", "Tipo", "Texto"] if not steps else ["Minuto", "Paso"])
+        self.setHorizontalHeaderLabels([tr("Minuto"), tr("Tipo"), tr("Texto")] if not steps else [tr("Minuto"), tr("Paso")])
         self.verticalHeader().setVisible(False)
         self.setWordWrap(True)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -110,14 +111,14 @@ class _SectionEditor(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         span = f"{format_clock(sec.start + offset)}–{format_clock(sec.end + offset)}"
-        head = QLabel(f"Apartado · {span}")
+        head = QLabel(tr("Apartado · {span}", span = span))
         head.setObjectName("Faint")
         lay.addWidget(head)
         self.heading = QLineEdit(sec.heading)
-        self.heading.setPlaceholderText("Título del apartado")
+        self.heading.setPlaceholderText(tr("Título del apartado"))
         lay.addWidget(self.heading)
         self.summary = QPlainTextEdit(sec.summary)
-        self.summary.setPlaceholderText("Resumen del apartado")
+        self.summary.setPlaceholderText(tr("Resumen del apartado"))
         self.summary.setFixedHeight(76)
         lay.addWidget(self.summary)
         self.points = _PointsTable(sec.points, False, offset) if sec.points else None
@@ -125,7 +126,7 @@ class _SectionEditor(QFrame):
             lay.addWidget(self.points)
         self.steps = _PointsTable(sec.steps, True, offset) if sec.steps else None
         if self.steps:
-            lay.addWidget(QLabel("Pasos"))
+            lay.addWidget(QLabel(tr("Pasos")))
             lay.addWidget(self.steps)
 
     def value(self) -> Section:
@@ -156,12 +157,12 @@ class ReportReview(QWidget):
         self.status = QLabel()
         self.status.setObjectName("Muted")
         self.status.setWordWrap(True)
-        self.apply_btn = QPushButton("Actualizar documentos")
+        self.apply_btn = QPushButton(tr("Actualizar documentos"))
         self.apply_btn.setProperty("kind", "primary")
         self.apply_btn.clicked.connect(self._apply)
-        self.save_btn = QPushButton("Guardar textos")
+        self.save_btn = QPushButton(tr("Guardar textos"))
         self.save_btn.clicked.connect(self.save_texts)
-        self.discard_btn = QPushButton("Volver al texto automático")
+        self.discard_btn = QPushButton(tr("Volver al texto automático"))
         self.discard_btn.clicked.connect(self._discard)
         root.addWidget(flow_row(self.apply_btn, self.save_btn, self.discard_btn, hspacing=8))
         root.addWidget(self.status)
@@ -172,8 +173,8 @@ class ReportReview(QWidget):
         cw = QWidget()
         cl = QVBoxLayout(cw)
         cl.setContentsMargins(0, 8, 0, 0)
-        hint = QLabel("Marca las que deben salir. Para añadir otra, ve al Editor, pausa en el momento "
-                      "y pulsa «Capturar fotograma».")
+        hint = QLabel(tr("Marca las que deben salir. Para añadir otra, ve al Editor, pausa en el momento "
+                      "y pulsa «Capturar fotograma»."))
         hint.setObjectName("Faint")
         hint.setWordWrap(True)
         cl.addWidget(hint)
@@ -190,18 +191,18 @@ class ReportReview(QWidget):
         self.caps.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.caps.customContextMenuRequested.connect(self._cap_menu)
         cl.addWidget(self.caps, 1)
-        self.empty_caps = QLabel("Este trabajo no tiene capturas. Actívalas con «Opciones… › Informe con capturas».")
+        self.empty_caps = QLabel(tr("Este trabajo no tiene capturas. Actívalas con «Opciones… › Informe con capturas»."))
         self.empty_caps.setObjectName("Muted")
         self.empty_caps.setWordWrap(True)
         cl.addWidget(self.empty_caps)
-        self.inner.addTab(cw, "Capturas")
+        self.inner.addTab(cw, tr("Capturas"))
 
         # Textos
         tw = QWidget()
         self.texts_layout = QVBoxLayout(tw)
         self.texts_layout.setContentsMargins(0, 8, 12, 8)
         self.texts_scroll = scrollable(tw)
-        self.inner.addTab(self.texts_scroll, "Textos")
+        self.inner.addTab(self.texts_scroll, tr("Textos"))
         root.addWidget(self.inner, 1)
 
     # ------------------------------------------------------------------
@@ -259,7 +260,7 @@ class ReportReview(QWidget):
             a = desc.get(c.id)
             relevant = a.get("relevant", True) if a else True
             kind = KIND_LABELS.get((a or {}).get("kind", ""), "") if a else ""
-            label = format_clock(c.t + offset) + (f" · {kind}" if kind else "") + (" · a mano" if c.manual else "")
+            label = format_clock(c.t + offset) + (tr(" · {kind}", kind = kind) if kind else "") + (tr(" · a mano") if c.manual else "")
             it = QListWidgetItem(QIcon(QPixmap(str(img))), label)
             it.setData(Qt.ItemDataRole.UserRole, (c.id, relevant, c.manual))
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -271,8 +272,8 @@ class ReportReview(QWidget):
                 if a.get("description"):
                     tip.append(a["description"])
                 if not relevant:
-                    tip.append("La IA la consideró no relevante (personas, videollamada o pantalla vacía).")
-            it.setToolTip("\n".join(tip) or "Sin descripción (no se ha analizado con IA).")
+                    tip.append(tr("La IA la consideró no relevante (personas, videollamada o pantalla vacía)."))
+            it.setToolTip("\n".join(tip) or tr("Sin descripción (no se ha analizado con IA)."))
             self.caps.addItem(it)
             n += 1
         self.caps.setVisible(n > 0)
@@ -305,8 +306,8 @@ class ReportReview(QWidget):
             return
         cid, _rel, manual = item.data(Qt.ItemDataRole.UserRole)
         menu = QMenu(self)
-        open_act = menu.addAction("Ver a tamaño completo")
-        del_act = menu.addAction("Eliminar esta captura") if manual else None
+        open_act = menu.addAction(tr("Ver a tamaño completo"))
+        del_act = menu.addAction(tr("Eliminar esta captura")) if manual else None
         act = menu.exec(self.caps.viewport().mapToGlobal(pos))
         if act is open_act:
             from PySide6.QtCore import QUrl
@@ -325,7 +326,7 @@ class ReportReview(QWidget):
         assert self.job is not None
         media = self.job.work_media()
         if media is None:
-            raise ValueError("sin vídeo")
+            raise ValueError(tr("sin vídeo"))
         scenes.add_manual(ffmpeg_tools, media, at_work, self.captures_dir)
         self.reload()
 
@@ -346,7 +347,7 @@ class ReportReview(QWidget):
         data = an.load_report_data(self.job) if self.job else None
         self._base_key = data.get("key") if data else None
         if self._report is None:
-            msg = QLabel("Los textos aparecerán aquí cuando el trabajo tenga resumen, informe o guía.")
+            msg = QLabel(tr("Los textos aparecerán aquí cuando el trabajo tenga resumen, informe o guía."))
             msg.setObjectName("Muted")
             msg.setWordWrap(True)
             self.texts_layout.addWidget(msg)
@@ -354,16 +355,16 @@ class ReportReview(QWidget):
             return
         r = self._report
         offset = self.job.doc_time_offset()
-        hint = QLabel("Corrige lo que quieras: los cambios se guardan aparte y no se pierden si vuelves a "
+        hint = QLabel(tr("Corrige lo que quieras: los cambios se guardan aparte y no se pierden si vuelves a "
                       "crear los documentos. En las tablas, Supr borra la fila seleccionada; el tipo puede ser "
-                      "cita, paráfrasis, observación o inferencia.")
+                      "cita, paráfrasis, observación o inferencia."))
         hint.setObjectName("Faint")
         hint.setWordWrap(True)
         self.texts_layout.addWidget(hint)
         self.title_edit = QLineEdit(r.title)
-        self.title_edit.setPlaceholderText("Título")
+        self.title_edit.setPlaceholderText(tr("Título"))
         self.texts_layout.addWidget(self.title_edit)
-        self.texts_layout.addWidget(QLabel("Resumen ejecutivo (una idea por línea)"))
+        self.texts_layout.addWidget(QLabel(tr("Resumen ejecutivo (una idea por línea)")))
         self.exec_edit = QPlainTextEdit("\n".join(r.executive_summary))
         self.exec_edit.setFixedHeight(110)
         self.texts_layout.addWidget(self.exec_edit)
@@ -408,7 +409,7 @@ class ReportReview(QWidget):
             an.save_edited_report(self.job, self.edited_report(), self._base_key)
         except Exception as exc:  # noqa: BLE001 - mensaje al usuario sin trazas
             if not quiet:
-                QMessageBox.warning(self, "Guardar textos", f"No se han podido guardar los cambios.\n{exc}")
+                QMessageBox.warning(self, tr("Guardar textos"), tr("No se han podido guardar los cambios.\n{exc}", exc = exc))
             return False
         self._dirty_texts = False
         self._refresh_status()
@@ -417,8 +418,8 @@ class ReportReview(QWidget):
     def _discard(self) -> None:
         if self.job is None:
             return
-        if QMessageBox.question(self, "Volver al texto automático",
-                                "Se descartarán tus cambios en los textos del informe. ¿Continuar?") \
+        if QMessageBox.question(self, tr("Volver al texto automático"),
+                                tr("Se descartarán tus cambios en los textos del informe. ¿Continuar?")) \
                 != QMessageBox.StandardButton.Yes:
             return
         an.discard_edited_report(self.job)
@@ -447,17 +448,16 @@ class ReportReview(QWidget):
             return
         parts = []
         if self._dirty_texts:
-            parts.append("Hay cambios en los textos sin guardar.")
+            parts.append(tr("Hay cambios en los textos sin guardar."))
         elif self._report is not None and an.has_edited_report(self.job):
-            parts.append("Los documentos usan tus textos revisados.")
+            parts.append(tr("Los documentos usan tus textos revisados."))
         n = self.needs_reanalysis()
         if n:
-            parts.append(f"Has añadido {n} captura{'s' if n != 1 else ''}: al actualizar se volverá a analizar "
-                         "el vídeo para escribir sobre ella" + ("s" if n != 1 else "") + " (puede tardar)"
-                         + ("; tus textos revisados se guardarán aparte y habrá que repasarlos."
+            parts.append(tr("Has añadido {n} captura{v}: al actualizar se volverá a analizar " "el vídeo para escribir sobre ella", n = n, v = 's' if n != 1 else '') + ("s" if n != 1 else "") + tr(" (puede tardar)")
+                         + (tr("; tus textos revisados se guardarán aparte y habrá que repasarlos.")
                             if an.has_edited_report(self.job) else "."))
         else:
-            parts.append("«Actualizar documentos» vuelve a crear el Word/PDF con esta selección en unos segundos.")
+            parts.append(tr("«Actualizar documentos» vuelve a crear el Word/PDF con esta selección en unos segundos."))
         self.status.setText(" ".join(parts))
         self.discard_btn.setEnabled(self._report is not None and (self._dirty_texts or an.has_edited_report(self.job)))
         self.save_btn.setEnabled(self._dirty_texts)

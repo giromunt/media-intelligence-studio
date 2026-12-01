@@ -5,6 +5,7 @@ renombra al final: un corte o una cancelación nunca dejan un archivo a medias.
 """
 
 from __future__ import annotations
+from mis.i18n import tr
 
 import hashlib
 import logging
@@ -43,19 +44,19 @@ def download(url: str, dest: Path, sha256: str | None = None, cancel: CancelToke
                 done += len(chunk)
                 if progress:
                     progress(done / total if total else None,
-                             f"Descargando {label or dest.name} · {done / 1e6:.1f}" + (f" de {total / 1e6:.1f} MB" if total else " MB"))
+                             tr("Descargando {v} · {v2:.1f}", v = label or dest.name, v2 = done / 1e6) + (tr(" de {v:.1f} MB", v = total / 1e6) if total else " MB"))
     except CancelledError:
         part.unlink(missing_ok=True)
         raise
     except OSError as exc:
         part.unlink(missing_ok=True)
         log.warning("Descarga fallida de %s: %s: %s", url, type(exc).__name__, exc)
-        raise MISError(f"No se ha podido descargar {label or dest.name}.",
-                       hint="Comprueba la conexión a Internet y vuelve a intentarlo.", detail=f"{url}: {exc}") from exc
+        raise MISError(tr("No se ha podido descargar {v}.", v = label or dest.name),
+                       hint=tr("Comprueba la conexión a Internet y vuelve a intentarlo."), detail=f"{url}: {exc}") from exc
     if sha256 and h.hexdigest() != sha256.lower():
         part.unlink(missing_ok=True)
-        raise MISError(f"La descarga de {label or dest.name} no coincide con la esperada y se ha descartado.",
-                       hint="Puede ser un corte de conexión; vuelve a intentarlo.",
+        raise MISError(tr("La descarga de {v} no coincide con la esperada y se ha descartado.", v = label or dest.name),
+                       hint=tr("Puede ser un corte de conexión; vuelve a intentarlo."),
                        detail=f"SHA-256 {h.hexdigest()} ≠ {sha256}")
     replace_with_retry(part, dest)
     return dest
