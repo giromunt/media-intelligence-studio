@@ -26,7 +26,8 @@ _lang: str | None = None
 _catalog: dict[str, str] = {}
 
 
-def _settings_language() -> str:
+def settings_language() -> str:
+    """Idioma guardado en los ajustes (``es`` si no hay)."""
     try:
         from mis.core import paths
 
@@ -39,7 +40,7 @@ def _settings_language() -> str:
 def set_language(lang: str | None) -> str:
     """Fija el idioma (``None`` = el de la variable de entorno o los ajustes) y carga su catálogo."""
     global _lang, _catalog
-    lang = (lang or os.environ.get("MIS_LANG") or _settings_language()).strip().lower()
+    lang = (lang or os.environ.get("MIS_LANG") or settings_language()).strip().lower()
     if lang not in LANGUAGES:
         lang = DEFAULT
     _lang = lang
@@ -70,4 +71,4 @@ def tr(text: str, /, **values) -> str:
     return out
 
 
-__all__ = ["LANGUAGES", "DEFAULT", "tr", "set_language", "language"]
+__all__ = ["LANGUAGES", "DEFAULT", "tr", "set_language", "language", "settings_language"]

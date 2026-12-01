@@ -72,3 +72,12 @@ def test_settings_dialog_has_language_choice(qtbot, settings):
     dlg.ui_language.setCurrentIndex(dlg.ui_language.findData("en"))
     dlg._save()
     assert dlg.settings.ui_language == "en"
+
+
+def test_app_language_follows_settings_not_inherited_env(tmp_path, monkeypatch):
+    """Al reiniciar tras cambiar de idioma, la copia nueva hereda MIS_LANG del proceso anterior."""
+    monkeypatch.setenv("MIS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MIS_LANG", "es")
+    (tmp_path / "settings.json").write_text('{"ui_language": "en"}', encoding="utf-8")
+    assert i18n.set_language(i18n.settings_language()) == "en"
+    assert i18n.tr("Abrir carpeta") == "Open folder"

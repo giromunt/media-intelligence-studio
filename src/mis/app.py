@@ -253,7 +253,9 @@ def main(argv: list[str] | None = None) -> int:
     log.info("Iniciando %s %s (Python %s)", APP_NAME, __version__, sys.version.split()[0])
     from mis import i18n
 
-    log.info("Idioma de la interfaz: %s", i18n.set_language(None))
+    # la ventana principal manda los ajustes (MIS_LANG es solo para los procesos auxiliares; al
+    # reiniciar tras cambiar de idioma se hereda el antiguo)
+    log.info("Idioma de la interfaz: %s", i18n.set_language(i18n.settings_language()))
 
     if sys.platform.startswith("win"):
         try:  # agrupa la ventana con su propio icono en la barra de tareas
@@ -305,6 +307,7 @@ def _restart(app) -> None:
     server = getattr(app, "_instance_server", None)
     if server is not None:
         server.close()  # que la copia nueva no encuentre a esta y se cierre
+    os.environ.pop("MIS_LANG", None)  # que la copia nueva lea el idioma de los ajustes
     if getattr(sys, "frozen", False):
         program, args = sys.executable, sys.argv[1:]
     else:
