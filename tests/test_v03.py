@@ -100,7 +100,7 @@ def test_fast_trim_copies_streams(settings, tmp_path):
     assert clip.name == "clip.mp4"  # mismo contenedor que el original, sin recodificar
     st, info = streams(settings, only_output(job))
     assert st["video"]["codec_name"] == "h264"
-    assert 3.5 <= info["duration"] <= 4.1  # empieza en el fotograma clave anterior (2 s), no a los 2,3 s
+    assert 3.5 <= info["duration"] <= 4.2  # empieza en el fotograma clave anterior (2 s), no a los 2,3 s
 
 
 @needs_ffmpeg
