@@ -272,3 +272,11 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 - **probado (pruebas automáticas)** Todos los textos marcados tienen traducción en los dos catálogos y las traducciones conservan sus marcadores; recorrido automático de las ventanas principales en inglés sin textos en castellano.
 - **pendiente** Revisión de estilo por una persona nativa (sobre todo catalán); algunos textos compuestos por trozos (p. ej. listas generadas) pueden quedar con concordancias mejorables.
 - **probado (PC del usuario, 01-12-2026)** Instalador 0.8.0: Ajustes › General › Idioma → Català; cerrando y abriendo la app, la interfaz sale en catalán (inicio, Llibres, Configuració). Fallo encontrado: con «Reiniciar ahora» la copia nueva heredaba `MIS_LANG` del proceso anterior y seguía en castellano. **Corregido en 0.8.1** (la ventana principal lee siempre el idioma de los ajustes y el reinicio no pasa `MIS_LANG`). Se dejó el PC en castellano, como estaba.
+
+## v0.8.2 — subtítulos sincronizados con la voz (04-12-2026)
+
+- **causa (comprobada con el vídeo del usuario, 6:21, X)** Los tiempos de segmento de faster-whisper son aproximados: con habla continua el inicio de cada frase se pega al final de la anterior. En el primer minuto los subtítulos llegaban de media 2,5 s tarde (hasta 3,7 s). Audio y vídeo del original y del MKV generado empiezan a la vez (no era un desfase de pistas).
+- **corregido** Tiempos por palabra (`word_timestamps`) en faster-whisper y openai-whisper; el segmento empieza en su primera palabra y los largos se parten por palabras con su tiempo real.
+- **probado (PC del usuario)** Mismo vídeo retranscrito con 0.8.2: el inicio de los segmentos cae en el arranque de la voz (contraste de energía al inicio 1,0 dB → 7,2 dB); desaparece además una frase repetida que Whisper había inventado a los 29 s. Coste: la transcripción tarda más (5 min 31 s → 8 min 9 s con medium en CPU).
+- **probado (CI)** `packaging/sync_check.py` con habla limpia: ambos métodos ≈0,22 s (esa prueba no reproduce el problema; queda como control de regresión).
+- **pendiente** Detección de idioma: el vídeo (castellano) se detectó como catalán (0,97); los subtítulos están en castellano pero etiquetados «Català». Conviene indicar el idioma del audio en Opciones.
