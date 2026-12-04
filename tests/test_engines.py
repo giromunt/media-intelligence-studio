@@ -225,7 +225,8 @@ def test_transcriber_streams_segments_and_detects_language(fake_whisper, setting
 def test_transcriber_resumes_from_partial(fake_whisper, settings, tmp_path):
     wav = _wav(tmp_path)
     partial = tmp_path / "p.jsonl"
-    signature = {"backend": "openai-whisper", "model": "medium", "language": "es", "audio_size": wav.stat().st_size}
+    signature = {"backend": "openai-whisper", "model": "medium", "language": "es", "audio_size": wav.stat().st_size,
+                 "timing": "words"}
     partial.write_text(
         json.dumps({"signature": signature}) + "\n" + json.dumps({"start": 0.0, "end": 2.0, "text": "YA HECHO"}) + "\n",
         encoding="utf-8",

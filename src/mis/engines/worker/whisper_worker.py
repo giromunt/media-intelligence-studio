@@ -164,6 +164,65 @@ def openai_model_file(name: str, model_dir: str | None) -> str | None:
     return os.path.join(root, os.path.basename(url))
 
 
+# ---------------------------------------------------------------------------
+# Tiempos por palabra
+# ---------------------------------------------------------------------------
+# Los tiempos de segmento de Whisper son aproximados (ventanas de 30 s, saltos de
+# 20 ms y el inicio suele pegarse al final del segmento anterior): en vídeos con
+# habla continua los subtítulos aparecen tarde. Con ``word_timestamps`` cada
+# palabra lleva su tiempo; el segmento empieza en su primera palabra y termina en
+# la última, y los segmentos largos se parten por palabras con su tiempo real
+# (no repartiendo la duración por caracteres).
+
+MAX_CHARS = 84  # dos líneas de 42
+MAX_SECONDS = 7.0
+_BREAK_AFTER = (".", "?", "!", "…", ";", ":", ",")
+
+
+def split_by_words(words: list, max_chars: int = MAX_CHARS, max_seconds: float = MAX_SECONDS) -> list[dict]:
+    """``words``: [(inicio, fin, texto)] de un segmento. Devuelve segmentos ``{start, end, text}``
+    con los tiempos de sus propias palabras, partidos por signos de puntuación o, si no hay,
+    por palabras, para no pasar de ``max_chars`` ni de ``max_seconds``."""
+    words = [(float(a), float(b), str(t)) for a, b, t in words if str(t).strip()]
+    if not words:
+        return []
+    out: list[dict] = []
+    cur: list = []
+
+    def text_of(ws) -> str:
+        return " ".join("".join(w[2] for w in ws).split())
+
+    def flush(ws) -> None:
+        if ws:
+            out.append({"start": round(ws[0][0], 3), "end": round(max(ws[-1][1], ws[0][0] + 0.2), 3),
+                        "text": text_of(ws)})
+
+    for w in words:
+        cand = cur + [w]
+        too_long = len(text_of(cand)) > max_chars or (cur and w[1] - cur[0][0] > max_seconds)
+        if cur and too_long:
+            # cortar en el último signo de puntuación del tramo si deja algo razonable
+            cut = max((i for i, x in enumerate(cur) if x[2].strip().endswith(_BREAK_AFTER) and i >= 2), default=None)
+            if cut is not None and cut < len(cur) - 1:
+                flush(cur[:cut + 1])
+                cur = cur[cut + 1:] + [w]
+            else:
+                flush(cur)
+                cur = [w]
+        else:
+            cur = cand
+    flush(cur)
+    return out
+
+
+def _segment_dicts(start: float, end: float, text: str, words) -> list[dict]:
+    """Segmentos a emitir para un segmento de Whisper (por palabras si las hay)."""
+    pieces = split_by_words(words) if words else []
+    if pieces and "".join(p["text"] for p in pieces).replace(" ", "") == " ".join(text.split()).replace(" ", ""):
+        return pieces
+    return [{"start": round(start, 3), "end": round(end, 3), "text": text}] if text else []
+
+
 def _prompt(args, keep: list) -> str:
     """Contexto inicial para Whisper: vocabulario del trabajo + final del texto ya transcrito."""
     vocab = (args.vocabulary or "").strip()[:200]
@@ -221,6 +280,7 @@ def run_openai(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
         verbose=True,
         fp16=False,
         condition_on_previous_text=True,
+        word_timestamps=True,  # los tiempos impresos se ajustan a la primera y última palabra
     )
     if keep:
         kwargs["initial_prompt"] = _prompt(args, keep)
@@ -233,10 +293,11 @@ def run_openai(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
         try:
             result = model.transcribe(audio, **kwargs)
         except TypeError:
-            # Versión antigua sin clip_timestamps: se repite desde el principio.
-            if "clip_timestamps" not in kwargs:
+            # Versión antigua sin clip_timestamps o sin tiempos por palabra: se repite desde el principio.
+            if "clip_timestamps" not in kwargs and "word_timestamps" not in kwargs:
                 raise
-            kwargs.pop("clip_timestamps")
+            kwargs.pop("clip_timestamps", None)
+            kwargs.pop("word_timestamps", None)
             kwargs.pop("initial_prompt", None)
             if args.vocabulary:
                 kwargs["initial_prompt"] = _prompt(args, [])
@@ -281,7 +342,7 @@ def run_faster(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
             raise WorkerError("model_missing", f"El modelo «{args.model}» de faster-whisper no está descargado. {msg}")
         raise
     language = None if args.language in ("", "auto") else args.language
-    kwargs = dict(language=language, task="transcribe", vad_filter=True, beam_size=5)
+    kwargs = dict(language=language, task="transcribe", vad_filter=True, beam_size=5, word_timestamps=True)
     if keep:
         kwargs["clip_timestamps"] = [float(keep[-1]["end"])]
         kwargs["initial_prompt"] = _prompt(args, keep)
@@ -303,10 +364,11 @@ def run_faster(args, audio, keep: list[dict], writer: PartialWriter) -> tuple[st
         text = s.text.strip()
         if not text:
             continue
-        seg = {"start": round(s.start, 3), "end": round(s.end, 3), "text": text}
-        writer.add(seg)
-        emit({"type": "segment", **seg})
-        n += 1
+        words = [(w.start, w.end, w.word) for w in (getattr(s, "words", None) or [])]
+        for seg in _segment_dicts(s.start, s.end, text, words):
+            writer.add(seg)
+            emit({"type": "segment", **seg})
+            n += 1
     return info.language, n
 
 
@@ -385,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
             "model": args.model,
             "language": args.language,
             "audio_size": os.path.getsize(args.audio),
+            "timing": "words",  # parciales de versiones anteriores (tiempos por segmento) no se mezclan
         }
         keep = read_partial(args.partial, signature)
         audio = load_wav(args.audio)

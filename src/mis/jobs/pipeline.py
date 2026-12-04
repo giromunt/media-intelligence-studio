@@ -600,7 +600,7 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             self._set_stage(Stage.TRANSCRIBE, StageState.DONE, tr("Reutilizado (ya transcrito)"))
             self._restore_language()
             return
-        lang_txt = languages.name(job.options.source_language) if job.options.source_language else "detección automática"
+        lang_txt = languages.name(job.options.source_language) if job.options.source_language else tr("detección automática")
         self._set_stage(Stage.TRANSCRIBE, StageState.RUNNING, tr("Whisper {whisper_model} · {lang_txt}", whisper_model = job.options.whisper_model, lang_txt = lang_txt), key)
         from mis.engines.transcriber import TranscriptionRequest
 
