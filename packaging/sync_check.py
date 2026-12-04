@@ -48,10 +48,12 @@ def main() -> int:
 
     from mis.engines.worker.whisper_worker import _segment_dicts
 
-    jfk, sr = sf.read(sys.argv[1], dtype="float32")  # la grabación ya es de 16 kHz
+    jfk, sr = sf.read(sys.argv[1], dtype="float32")
     if jfk.ndim > 1:
         jfk = jfk.mean(1)
-    assert sr == SR, sr
+    if sr != SR:  # remuestreo lineal a 16 kHz (suficiente para Whisper)
+        t = np.arange(0, len(jfk) / sr, 1 / SR)
+        jfk = np.interp(t, np.arange(len(jfk)) / sr, jfk).astype(np.float32)
     model_name = sys.argv[2] if len(sys.argv) > 2 else "medium"
     gaps = [2.5, 0.35, 0.5, 0.3, 0.6, 0.4, 0.3, 0.45]  # habla casi continua, como un informativo
     parts = []
