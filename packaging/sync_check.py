@@ -43,11 +43,15 @@ def speech_onsets(x: np.ndarray, min_pause: float = 0.18) -> list[float]:
 
 
 def main() -> int:
-    from faster_whisper import WhisperModel, decode_audio
+    import soundfile as sf
+    from faster_whisper import WhisperModel
 
     from mis.engines.worker.whisper_worker import _segment_dicts
 
-    jfk = decode_audio(sys.argv[1], sampling_rate=SR)
+    jfk, sr = sf.read(sys.argv[1], dtype="float32")  # la grabación ya es de 16 kHz
+    if jfk.ndim > 1:
+        jfk = jfk.mean(1)
+    assert sr == SR, sr
     model_name = sys.argv[2] if len(sys.argv) > 2 else "medium"
     gaps = [2.5, 0.35, 0.5, 0.3, 0.6, 0.4, 0.3, 0.45]  # habla casi continua, como un informativo
     parts = []

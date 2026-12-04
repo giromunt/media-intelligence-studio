@@ -83,7 +83,7 @@ jobs:
       - name: Dependencias
         run: |
           python -m pip install --upgrade pip
-          pip install "faster-whisper>=1.1" numpy
+          pip install "faster-whisper>=1.1" numpy soundfile
           pip install -e . --no-deps
       - name: Comparar tiempos por segmento y por palabra (modelo medium)
         run: |
