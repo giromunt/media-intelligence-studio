@@ -4,7 +4,7 @@ from __future__ import annotations
 from mis.i18n import tr
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QPen, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from mis.ui.theme import C
@@ -16,6 +16,9 @@ MODULES = {
     "books": (tr("Libros EPUB"),
               tr("Traduce libros completos a otro idioma conservando capítulos, índice, estilos e imágenes."),
               tr("Abrir libros")),
+    "podcasts": (tr("Podcasts"),
+                 tr("Indexa canales de iVoox y busca en qué podcast y en qué minuto se habló de un tema."),
+                 tr("Abrir podcasts")),
 }
 
 
@@ -39,6 +42,17 @@ def module_pixmap(module: str, size: int = 72) -> QPixmap:
         p.drawPolygon(QPolygonF([QPointF(s * 0.40, s * 0.27), QPointF(s * 0.40, s * 0.59), QPointF(s * 0.66, s * 0.43)]))
         p.setBrush(QColor(C["signal"]))  # línea de subtítulo
         p.drawRoundedRect(QRectF(s * 0.24, s * 0.70, s * 0.52, s * 0.07), s * 0.035, s * 0.035)
+    elif module == "podcasts":
+        p.setBrush(QColor("white"))  # micrófono
+        p.drawRoundedRect(QRectF(s * 0.40, s * 0.20, s * 0.20, s * 0.36), s * 0.10, s * 0.10)
+        pen_w = s * 0.05
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor("white"), pen_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(QRectF(s * 0.31, s * 0.26, s * 0.38, s * 0.38), 180 * 16, 180 * 16)
+        p.drawLine(QPointF(s * 0.50, s * 0.64), QPointF(s * 0.50, s * 0.73))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(C["signal"]))
+        p.drawRoundedRect(QRectF(s * 0.32, s * 0.74, s * 0.36, s * 0.06), s * 0.03, s * 0.03)
     else:
         p.setBrush(QColor("white"))
         for x0, x1 in ((0.20, 0.485), (0.515, 0.80)):
@@ -67,7 +81,7 @@ class ModuleCard(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(title)
         self.setMinimumSize(250, 250)
-        self.setMaximumWidth(380)
+        self.setMaximumWidth(340)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(26, 26, 26, 22)
         lay.setSpacing(8)
@@ -128,13 +142,15 @@ class HomePage(QFrame):
 
     def set_counts(self, counts: dict[str, tuple[int, int]]) -> None:
         """``{módulo: (trabajos, en marcha)}`` para la línea informativa de cada tarjeta."""
-        nouns = {"media": (tr("trabajo"), tr("trabajos")), "books": (tr("libro"), tr("libros"))}
+        nouns = {"media": (tr("trabajo"), tr("trabajos")), "books": (tr("libro"), tr("libros")),
+                 "podcasts": (tr("canal"), tr("canales"))}
         for module, card in self.cards.items():
             total, running = counts.get(module, (0, 0))
             one, many = nouns[module]
             text = tr("Aún no hay ninguno") if not total else f"{total} {one if total == 1 else many}"
             if running:
-                text += tr(" · {running} en marcha", running = running)
+                text += (tr(" · {running} episodios en cola", running = running) if module == "podcasts"
+                         else tr(" · {running} en marcha", running = running))
             card.info.setText(text)
 
 

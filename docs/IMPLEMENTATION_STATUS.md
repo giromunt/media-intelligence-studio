@@ -1,4 +1,4 @@
-# Estado de implementación — v0.7
+# Estado de implementación — v0.9
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
@@ -63,6 +63,19 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Reproductor integrado, editor sincronizado, estilos avanzados | pendiente (0.2) |
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | **v0.4** (ver abajo) |
+
+## Novedades v0.9 (módulo de podcasts)
+
+| Función | Estado | Notas |
+|---|---|---|
+| Añadir canal por enlace de iVoox (página, enlace corto `go.ivoox.com`) o RSS directo | probado con dobles · validar en Windows | `mis/podcasts/feeds.py`. El sandbox no llega a iVoox: la lectura real del RSS se comprueba en el PC |
+| Lista de episodios con fecha, duración y estado; marcar los N más recientes; estimación de tiempo | probado (offscreen) | estimación orientativa por modelo (small ≈ 0,45 h por hora de audio en CPU) |
+| Cola de indexado en segundo plano: descarga → WAV 16 kHz → Whisper (idioma del RSS) → fragmentos | probado con dobles · validar en Windows | `mis/podcasts/indexer.py`, `queue.py`. Espera si la cola de vídeos trabaja. Reanuda al abrir. Reutiliza la transcripción guardada |
+| Buscador (SQLite FTS5): sin acentos ni mayúsculas, frase exacta, prefijo, excluir | probado | fragmentos de ~30 s, resultados agrupados por episodio con el minuto |
+| Escuchar desde el minuto (archivo local o en línea si el mp3 se borró) | parcial · validar en Windows | QtMultimedia |
+| Búsqueda por tema (semántica, con embeddings de Ollama) | pendiente | siguiente entrega |
+
+Pruebas: `tests/test_v09.py` (7). Suite completa en Linux: 227 superadas, 2 omitidas.
 
 ## Novedades v0.7
 

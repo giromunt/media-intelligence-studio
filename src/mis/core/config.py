@@ -39,6 +39,10 @@ class Settings:
     whisper_threads: int = 0  # 0 = automático
     faster_whisper_compute_type: str = "int8"
 
+    # --- Podcasts (v0.9) ---
+    podcast_model: str = "small"  # modelo de Whisper para indexar (rápido en CPU)
+    podcast_keep_audio: bool = False  # conservar el mp3 tras indexar (si no, se escucha en línea)
+
     # --- Traducción (Ollama local) ---
     translation_engine: str = "ollama"
     ollama_url: str = "http://127.0.0.1:11434"

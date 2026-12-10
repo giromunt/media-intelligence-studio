@@ -304,6 +304,16 @@ class SettingsDialog(QDialog):
         self.threads.setSpecialValueText(tr("Automático"))
         self.threads.setValue(s.whisper_threads)
         wf.addRow(tr("Hilos de CPU"), self.threads)
+        self.podcast_model = QComboBox()
+        for m in WHISPER_MODELS:
+            self.podcast_model.addItem(f"{m} — {tr(MODEL_HINTS.get(m, ''))}", m)
+        self.podcast_model.setCurrentIndex(max(0, self.podcast_model.findData(s.podcast_model or "small")))
+        wf.addRow(tr("Modelo para podcasts"), self.podcast_model)
+        self.podcast_keep = QCheckBox(tr("Conservar los mp3 de los podcasts tras indexarlos"))
+        self.podcast_keep.setChecked(s.podcast_keep_audio)
+        wf.addRow("", self.podcast_keep)
+        wf.addRow("", _hint(tr("Los episodios suelen durar horas: «small» transcribe unas tres veces más rápido que "
+                            "«medium» y basta para buscar temas. Sin los mp3, los resultados se escuchan en línea.")))
         tabs.addTab(scrollable(w), "Whisper")
         self._refresh_fw()
 
@@ -842,6 +852,8 @@ class SettingsDialog(QDialog):
         s.whisper_python = self.whisper_python.text()
         s.whisper_backend = self.backend.currentData()
         s.whisper_model = self.model.currentData()
+        s.podcast_model = self.podcast_model.currentData() or "small"
+        s.podcast_keep_audio = self.podcast_keep.isChecked()
         s.whisper_model_dir = self.model_dir.text()
         s.whisper_allow_download = self.allow_dl.isChecked()
         s.whisper_threads = self.threads.value()

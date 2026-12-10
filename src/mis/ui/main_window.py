@@ -94,6 +94,7 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self.home)
         self.pages.addWidget(split)
+        self.podcasts = None  # módulo de podcasts: se crea al entrar (o al abrir, si hay cola pendiente)
         root.addWidget(self.pages, 1)
         self.setCentralWidget(central)
 
@@ -127,6 +128,13 @@ class MainWindow(QMainWindow):
         self._place_window(settings.window_geometry)
         self.set_module(start_module)
 
+        try:  # episodios de podcast que quedaron a medias: se reanudan sin entrar en el módulo
+            from mis.podcasts import indexer
+
+            if indexer.library_path(self.settings).is_file():
+                self._ensure_podcasts()
+        except Exception:  # noqa: BLE001 - el módulo de podcasts nunca impide abrir la aplicación
+            log.exception("No se ha podido abrir la biblioteca de podcasts")
         recovered = self.store.recover_interrupted()
         self.reload_jobs()
         if recovered and settings.resume_queue_on_start:
@@ -197,7 +205,7 @@ class MainWindow(QMainWindow):
         brand.addWidget(self.brand_sub)
         lay.addWidget(self.brand)
         self.tabs: dict[str, QPushButton] = {}
-        for module, label in (("media", tr("Vídeos")), ("books", tr("Libros"))):
+        for module, label in (("media", tr("Vídeos")), ("books", tr("Libros")), ("podcasts", tr("Podcasts"))):
             tab = QPushButton(label)
             tab.setProperty("kind", "tab")
             tab.setCheckable(True)
@@ -291,26 +299,40 @@ class MainWindow(QMainWindow):
 
     def set_module(self, module: str | None) -> None:
         """Cambia de módulo (``None`` = pantalla de inicio). La cola sigue trabajando en cualquiera."""
-        if module not in (None, "media", "books"):
+        if module not in (None, "media", "books", "podcasts"):
             module = None
         if module != self.module and self.view.job is not None and self.view.editor.has_unsaved():
             if not self.view.editor.save():
                 return
         self.module = module
         media = module == "media"
+        pods = module == "podcasts"
+        if pods:
+            self._ensure_podcasts()
         self.url_bar.setVisible(media)
         self.import_btn.setVisible(media)
         self.bar_spacer.setVisible(not media)
-        self.new_btn.setVisible(module is not None)
+        self.new_btn.setVisible(module is not None and not pods)
         self._label_new_btn()
         for name, tab in self.tabs.items():
             tab.setChecked(name == module)
         self.view.set_empty_mode(module)
-        self.pages.setCurrentIndex(0 if module is None else 1)
+        self.pages.setCurrentIndex(0 if module is None else 2 if pods else 1)
         self.setWindowTitle(APP_NAME if module is None else f"{MODULES[module][0]} · {APP_NAME}")
         self.reload_jobs()
         if module is None:
             self.home.cards["media"].setFocus()
+        elif pods:
+            self.podcasts.url.setFocus() if not self.podcasts.lib.podcasts() else self.podcasts.query.setFocus()
+
+    def _ensure_podcasts(self):
+        if self.podcasts is None:
+            from mis.ui.podcasts_page import PodcastsPage
+
+            self.podcasts = PodcastsPage(lambda: self.settings, other_busy=self.queue.busy)
+            self.podcasts.counts_changed.connect(self._update_home)
+            self.pages.addWidget(self.podcasts)
+        return self.podcasts
 
     def _in_module(self, job: Job) -> bool:
         return self.module is None or job.is_book == (self.module == "books")
@@ -322,10 +344,15 @@ class MainWindow(QMainWindow):
             c[0] += 1
             if job.status in (JobStatus.RUNNING.value, JobStatus.QUEUED.value):
                 c[1] += 1
+        if self.podcasts is not None:
+            counts["podcasts"] = list(self.podcasts.counts())
         self.home.set_counts({k: (v[0], v[1]) for k, v in counts.items()})
 
     def new_for_module(self) -> None:
         """«Nuevo» según el módulo: diálogo de trabajo (vídeos) o elegir un EPUB (libros)."""
+        if self.module == "podcasts":
+            self.podcasts.url.setFocus()
+            return
         if self.module == "books":
             files = pick_media_files(self, self.settings, books=True)
             if files:
@@ -762,7 +789,7 @@ class MainWindow(QMainWindow):
             if r == QMessageBox.StandardButton.Save and not self.view.editor.save():
                 e.ignore()
                 return
-        if self.queue.busy():
+        if self.queue.busy() or (self.podcasts is not None and self.podcasts.busy()):
             r = QMessageBox.question(
                 self, tr("Hay trabajos en marcha"),
                 tr("Si sales ahora se detendrá el trabajo en curso. Podrás reanudarlo al volver a abrir la aplicación "
@@ -774,4 +801,6 @@ class MainWindow(QMainWindow):
         self.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode()
         self._save_settings()
         self.queue.shutdown()
+        if self.podcasts is not None:
+            self.podcasts.shutdown()
         e.accept()
