@@ -73,6 +73,7 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Cola de indexado en segundo plano: descarga → WAV 16 kHz → Whisper (idioma del RSS) → fragmentos | probado con dobles · validar en Windows | `mis/podcasts/indexer.py`, `queue.py`. Espera si la cola de vídeos trabaja. Reanuda al abrir. Reutiliza la transcripción guardada |
 | Buscador (SQLite FTS5): sin acentos ni mayúsculas, frase exacta, prefijo, excluir | probado | fragmentos de ~30 s, resultados agrupados por episodio con el minuto |
 | Escuchar desde el minuto (archivo local o en línea si el mp3 se borró) | parcial · validar en Windows | QtMultimedia |
+| Transcripción de cada episodio en TXT (`Documentos\\Media Intelligence Studio\\Podcasts\\<podcast>\\Transcripciones\\<episodio>.txt`) | probado en Windows (0.9.1) | párrafos de ~30 s con su minuto, UTF-8 con BOM y CRLF. Se crean también para los ya indexados. Carpeta configurable |
 | Búsqueda por tema (semántica, con embeddings de Ollama) | pendiente | siguiente entrega |
 
 Pruebas: `tests/test_v09.py` (7). Suite completa en Linux: 227 superadas, 2 omitidas. CI en Windows (pruebas, sincronía e instalador): correcto.
@@ -295,3 +296,5 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 - **probado (PC del usuario)** Mismo vídeo retranscrito con 0.8.2: el inicio de los segmentos cae en el arranque de la voz (contraste de energía al inicio 1,0 dB → 7,2 dB); desaparece además una frase repetida que Whisper había inventado a los 29 s. Coste: la transcripción tarda más (5 min 31 s → 8 min 9 s con medium en CPU).
 - **probado (CI)** `packaging/sync_check.py` con habla limpia: ambos métodos ≈0,22 s (esa prueba no reproduce el problema; queda como control de regresión).
 - **pendiente** Detección de idioma: el vídeo (castellano) se detectó como catalán (0,97); los subtítulos están en castellano pero etiquetados «Català». Conviene indicar el idioma del audio en Opciones.
+
+**Comprobación 0.9.1 en el PC (11 dic 2026):** la transcripción del episodio 113 cubre 00:00:00–01:00:26 (1.657 segmentos, 10.546 palabras, sin huecos de más de 67 s). El mp3 se borró tras indexar (carpeta `audio` vacía). Al abrir la 0.9.1 se creó `113 - Charla del maratón Vincent Finch.txt` (56.137 caracteres) y se abre con doble clic. Al final del episodio Whisper repite «INSELECTUAL» sobre la música de cierre.
