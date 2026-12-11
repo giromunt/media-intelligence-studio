@@ -312,6 +312,11 @@ class SettingsDialog(QDialog):
         self.podcast_keep = QCheckBox(tr("Conservar los mp3 de los podcasts tras indexarlos"))
         self.podcast_keep.setChecked(s.podcast_keep_audio)
         wf.addRow("", self.podcast_keep)
+        from mis.podcasts.indexer import export_root
+
+        default_export = export_root(type(s)()) if s.podcast_export_dir else export_root(s)
+        self.podcast_export = PathField(s.podcast_export_dir, str(default_export), "dir")
+        wf.addRow(tr("Carpeta de transcripciones de podcasts"), self.podcast_export)
         wf.addRow("", _hint(tr("Los episodios suelen durar horas: «small» transcribe unas tres veces más rápido que "
                             "«medium» y basta para buscar temas. Sin los mp3, los resultados se escuchan en línea.")))
         tabs.addTab(scrollable(w), "Whisper")
@@ -854,6 +859,7 @@ class SettingsDialog(QDialog):
         s.whisper_model = self.model.currentData()
         s.podcast_model = self.podcast_model.currentData() or "small"
         s.podcast_keep_audio = self.podcast_keep.isChecked()
+        s.podcast_export_dir = self.podcast_export.text()
         s.whisper_model_dir = self.model_dir.text()
         s.whisper_allow_download = self.allow_dl.isChecked()
         s.whisper_threads = self.threads.value()

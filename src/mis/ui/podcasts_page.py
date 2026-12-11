@@ -191,6 +191,7 @@ class PodcastsPage(QWidget):
         self._items: dict[int, QTreeWidgetItem] = {}
         self._build()
         self._reload_channels()
+        self._run(lambda: indexer.export_existing(self.lib, settings_provider()), lambda *_: None)
         resumed = self.lib.reset_interrupted()
         if resumed:
             self.queue.enqueue(resumed)
@@ -279,6 +280,8 @@ class PodcastsPage(QWidget):
         self.episodes.header().setStretchLastSection(False)
         self.episodes.itemChanged.connect(lambda *_: self._update_estimate())
         self.episodes.itemDoubleClicked.connect(self._episode_double)
+        self.episodes.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.episodes.customContextMenuRequested.connect(self._episode_menu)
         el.addWidget(self.episodes, 1)
         row = QHBoxLayout()
         latest = QPushButton(tr("Marcar los 5 más recientes"))
@@ -291,8 +294,12 @@ class PodcastsPage(QWidget):
         self.stop_btn = QPushButton(tr("Detener"))
         self.stop_btn.setToolTip(tr("Quita los episodios de la cola y detiene el que se está procesando"))
         self.stop_btn.clicked.connect(lambda: self.queue.cancel(None))
+        folder = QPushButton(tr("Abrir la carpeta de transcripciones"))
+        folder.setToolTip(tr("Cada episodio indexado se guarda también como TXT con su minuto"))
+        folder.clicked.connect(self.open_transcripts_folder)
         row.addWidget(latest)
         row.addWidget(none)
+        row.addWidget(folder)
         row.addStretch(1)
         row.addWidget(self.stop_btn)
         row.addWidget(self.index_btn)
@@ -359,7 +366,8 @@ class PodcastsPage(QWidget):
         self.episodes.clear()
         self._items.clear()
         for ep in self.lib.episodes(pid):
-            title = ep.title if pid is not None else f"{ep.podcast_title} · {ep.title}"
+            short = indexer.short_title(ep.title, ep.podcast_title)
+            title = short if pid is not None else f"{ep.podcast_title} · {short}"
             it = QTreeWidgetItem([title, date_text(ep.published), hms(ep.duration) if ep.duration else "", ""])
             it.setData(0, ROLE_EP, ep.id)
             it.setToolTip(0, ep.title)
@@ -556,7 +564,7 @@ class PodcastsPage(QWidget):
         for h in hits:
             top = groups.get(h.episode_id)
             if top is None:
-                label = f"{h.podcast_title} · {h.episode_title}"
+                label = f"{h.podcast_title} · {indexer.short_title(h.episode_title, h.podcast_title)}"
                 top = QTreeWidgetItem([label, date_text(h.published)])
                 top.setToolTip(0, label)
                 top.setData(0, ROLE_EP, h.episode_id)
@@ -588,8 +596,58 @@ class PodcastsPage(QWidget):
 
     def _episode_double(self, item: QTreeWidgetItem, _col: int = 0) -> None:
         ep = self.lib.episode(item.data(0, ROLE_EP))
-        if ep:
+        if ep and ep.status == INDEXED:
+            self.open_txt(ep)
+        elif ep:
             self.player.open(ep, 0.0)
+
+    def _txt(self, ep: EpisodeRow) -> Path:
+        pod = self.lib.podcast(ep.podcast_id)
+        return indexer.txt_path(self.settings_provider(), pod.title if pod else ep.podcast_title, ep)
+
+    def open_txt(self, ep: EpisodeRow) -> None:
+        path = self._txt(ep)
+        if not path.is_file():
+            indexer.export_existing(self.lib, self.settings_provider())
+        if path.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        else:
+            self.status.setText(tr("No se encuentra la transcripción de este episodio."))
+
+    def open_transcripts_folder(self) -> None:
+        pid = self._selected_podcast()
+        settings = self.settings_provider()
+        folder = indexer.export_root(settings)
+        pod = self.lib.podcast(pid) if pid is not None else None
+        if pod:
+            sub = indexer.txt_path(settings, pod.title, EpisodeRow(0, pid, "", "x", None, 0, 0, "", "", NEW, "", "",
+                                                                    "", "")).parent
+            folder = sub if sub.is_dir() else folder
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _episode_menu(self, pos) -> None:
+        it = self.episodes.itemAt(pos)
+        ep = self.lib.episode(it.data(0, ROLE_EP)) if it else None
+        if ep is None:
+            return
+        menu = QMenu(self)
+        txt = menu.addAction(tr("Abrir la transcripción (TXT)"))
+        txt.setEnabled(ep.status == INDEXED)
+        play = menu.addAction(tr("Escuchar el episodio"))
+        web = menu.addAction(tr("Abrir la página del episodio"))
+        web.setEnabled(bool(ep.link))
+        menu.addSeparator()
+        folder = menu.addAction(tr("Abrir la carpeta de transcripciones"))
+        act = menu.exec(self.episodes.viewport().mapToGlobal(pos))
+        if act is txt:
+            self.open_txt(ep)
+        elif act is play:
+            self.player.open(ep, 0.0)
+        elif act is web:
+            QDesktopServices.openUrl(QUrl(ep.link))
+        elif act is folder:
+            self.open_transcripts_folder()
 
     # ------------------------------------------------------------------
     def _on_progress(self, eid: int, frac: float, msg: str) -> None:
@@ -609,7 +667,7 @@ class PodcastsPage(QWidget):
             if ep.status == ERROR:
                 self.status.setText(f"{ep.title[:70]} · {ep.error}")
             elif ep.status == INDEXED:
-                self.status.setText(tr("Indexado: {v}", v=ep.title[:80]))
+                self.status.setText(tr("Indexado: {v}. Transcripción en {path}", v=ep.title[:80], path=str(self._txt(ep))))
         it = self._items.get(eid)
         if it is not None and ep:
             self.episodes.blockSignals(True)

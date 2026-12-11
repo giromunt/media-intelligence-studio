@@ -104,6 +104,7 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
     from mis.subtitles.model import Segment, SubtitleDocument
 
     settings.workspace_dir = str(tmp_path / "ws")
+    settings.podcast_export_dir = str(tmp_path / "Podcasts")
     lib = Library(indexer.library_path(settings))
     pid, _ = lib.upsert_channel(feeds.parse_feed(FEED, "https://feeds.ivoox.com/f.xml"))
     ep = lib.episodes(pid)[0]
@@ -143,11 +144,26 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
     assert not indexer.transcript_path(settings, ep).with_name(f"{ep.id}.wav").exists()
     data = json.loads(indexer.transcript_path(settings, ep).read_text(encoding="utf-8"))
     assert data["segments"][0]["text"].startswith("Hablamos")
+    txt = tmp_path / "Podcasts" / "Los Aristócratas" / "Transcripciones" / "121. 10 años de aristocracia.txt"
+    assert indexer.txt_path(settings, "Los Aristócratas", ep) == txt
+    body = txt.read_text(encoding="utf-8-sig")
+    assert body.startswith("Los Aristócratas\n121. 10 años de aristocracia\n")
+    assert "[00:00:01] Hablamos de inteligencia artificial" in body and "_" not in txt.name
+    txt.unlink()
+    assert indexer.export_existing(lib, settings) == 1 and txt.is_file()
+    assert indexer.export_existing(lib, settings) == 0  # ya existe
     # reindexar reutiliza la transcripción: ni descarga ni Whisper
     lib.set_status(ep.id, NEW)
     assert indexer.index_episode(lib, settings, lib.episode(ep.id), "es", factory=None) == 1
     assert len(downloaded) == 1 and lib.search("inteligencia")[0].episode_id == ep.id
     lib.close()
+
+
+def test_readable_names():
+    assert indexer.short_title("Los Aristócratas - 113 - Charla", "Los Aristócratas") == "113 - Charla"
+    assert indexer.short_title("Los Aristócratas -106 - Family Fax", "Los aristócratas") == "106 - Family Fax"
+    assert indexer.short_title("Los Aristócratas", "Los Aristócratas") == "Los Aristócratas"
+    assert indexer.readable_name("112 - Vincent Finch: 10 años / después?") == "112 - Vincent Finch - 10 años después"
 
 
 def test_queue_marks_errors(qtbot, tmp_path, settings, monkeypatch):
@@ -176,6 +192,7 @@ def test_podcasts_module_in_window(qtbot, settings, tmp_path):
     from mis.ui.main_window import MainWindow
 
     settings.workspace_dir = str(tmp_path / "ws")
+    settings.podcast_export_dir = str(tmp_path / "Podcasts")
     w = MainWindow(settings, store=JobStore(settings.resolved_workspace()), run_diagnostics=False)
     qtbot.addWidget(w)
     w.resize(1300, 800)

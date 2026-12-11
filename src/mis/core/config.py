@@ -42,6 +42,7 @@ class Settings:
     # --- Podcasts (v0.9) ---
     podcast_model: str = "small"  # modelo de Whisper para indexar (rápido en CPU)
     podcast_keep_audio: bool = False  # conservar el mp3 tras indexar (si no, se escucha en línea)
+    podcast_export_dir: str = ""  # vacío = Documentos\Media Intelligence Studio\Podcasts
 
     # --- Traducción (Ollama local) ---
     translation_engine: str = "ollama"
