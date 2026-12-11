@@ -24,6 +24,13 @@ from mis.podcasts.library import ERROR, NEW, QUEUED, Library
 log = logging.getLogger(__name__)
 
 
+def vocabulary(pod, ep) -> str:
+    """Nombres del canal y del episodio para que Whisper los escriba bien (p. ej. los presentadores)."""
+    parts = [pod.title, pod.author] if pod else []
+    parts.append(ep.title)
+    return ", ".join(p for p in parts if p)
+
+
 class _Thread(QThread):
     def __init__(self, owner: "PodcastQueue") -> None:
         super().__init__()
@@ -147,7 +154,7 @@ class PodcastQueue(QObject):
 
         try:
             n = indexer.index_episode(self.lib, settings, ep, language=pod.language if pod else "",
-                                      cancel=cancel, progress=prog)
+                                      cancel=cancel, progress=prog, vocabulary=vocabulary(pod, ep))
             log.info("Episodio %s indexado: %s fragmentos", eid, n)
         except CancelledError:
             # cancelado por el usuario o al cerrar: al cerrar se queda «en cola» para reanudarse

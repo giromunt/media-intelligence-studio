@@ -124,6 +124,7 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
     class FakeTranscriber:
         def transcribe(self, req, cancel=None, progress=None):
             seen["language"], seen["model"] = req.language, req.model
+            assert req.vocabulary == "Los Aristócratas, Víctor Olid"
             return SubtitleDocument([Segment(1, 3, "Hablamos de inteligencia artificial")], "es", {})
 
     class Factory:
@@ -133,7 +134,8 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
         def transcriber(self):
             return FakeTranscriber()
 
-    assert indexer.index_episode(lib, settings, ep, "es", factory=Factory()) == 1
+    assert indexer.index_episode(lib, settings, ep, "es", factory=Factory(),
+                                 vocabulary="Los Aristócratas, Víctor Olid") == 1
     assert seen == {"language": "es", "model": "small"} and downloaded == [ep.audio_url]
     row = lib.episode(ep.id)
     assert row.status == INDEXED and row.local_audio == ""  # el mp3 se borra por defecto

@@ -45,6 +45,8 @@ def hms(seconds: float) -> str:
 
 
 def hours_text(hours: float) -> str:
+    if hours <= 0:
+        return tr("{v} min", v=0)
     return tr("{v} min", v=max(1, round(hours * 60))) if hours < 1 else tr("{v:.1f} h", v=hours)
 
 

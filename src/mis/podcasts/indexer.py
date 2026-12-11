@@ -63,7 +63,7 @@ def needs_model_download(settings: Settings) -> bool:
 
 def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: str = "",
                   cancel: CancelToken | None = None, progress: Progress | None = None,
-                  factory=None) -> int:
+                  factory=None, vocabulary: str = "") -> int:
     """Indexa ``ep`` y devuelve cuántos fragmentos se han guardado."""
     from mis.engines import ffmpeg as ff
     from mis.engines.transcriber import TranscriptionRequest, Transcriber
@@ -100,7 +100,8 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
         transcriber = factory.transcriber() if factory else Transcriber(settings)
         req = TranscriptionRequest(audio=wav, output=tpath.with_suffix(".tmp.json"), model=model,
                                    language=language or None, duration=duration,
-                                   partial=tpath.with_suffix(".partial.jsonl"))
+                                   partial=tpath.with_suffix(".partial.jsonl"),
+                                   vocabulary=vocabulary[:400])
         doc = transcriber.transcribe(req, cancel=cancel, progress=progress)
     finally:
         wav.unlink(missing_ok=True)
