@@ -129,7 +129,7 @@ def export_txt(settings: Settings, pod: Podcast | None, ep: EpisodeRow, segments
         lines.append(f"[{_clock(start)}] {text}")
         lines.append("")
     tmp = path.with_suffix(".tmp")
-    tmp.write_text("\r\n".join(lines), encoding="utf-8-sig")
+    tmp.write_text("\n".join(lines), encoding="utf-8-sig", newline="\r\n")  # CRLF también en Windows
     os.replace(tmp, path)
     return path
 

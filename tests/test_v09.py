@@ -146,6 +146,8 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
     assert data["segments"][0]["text"].startswith("Hablamos")
     txt = tmp_path / "Podcasts" / "Los Aristócratas" / "Transcripciones" / "121. 10 años de aristocracia.txt"
     assert indexer.txt_path(settings, "Los Aristócratas", ep) == txt
+    raw = txt.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and b"\r\r" not in raw and raw.count(b"\r\n") == raw.count(b"\n")
     body = txt.read_text(encoding="utf-8-sig")
     assert body.startswith("Los Aristócratas\n121. 10 años de aristocracia\n")
     assert "[00:00:01] Hablamos de inteligencia artificial" in body and "_" not in txt.name
