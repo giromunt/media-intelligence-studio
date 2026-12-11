@@ -60,16 +60,19 @@ def status_text(ep: EpisodeRow) -> str:
 
 
 class _Call(QThread):
-    """Tarea corta en segundo plano (leer un RSS) con el resultado por señal."""
+    """Tarea en segundo plano (leer un RSS) con progreso y resultado por señal."""
     done = Signal(object, object)  # resultado, error
+    progress = Signal(str)
 
-    def __init__(self, fn, parent=None) -> None:
+    def __init__(self, fn, parent=None, with_progress: bool = False) -> None:
         super().__init__(parent)
         self.fn = fn
+        self.with_progress = with_progress
 
     def run(self) -> None:
         try:
-            self.done.emit(self.fn(), None)
+            result = self.fn(self.progress.emit) if self.with_progress else self.fn()
+            self.done.emit(result, None)
         except Exception as exc:  # noqa: BLE001
             self.done.emit(None, exc)
 
@@ -188,6 +191,9 @@ class PodcastsPage(QWidget):
         self.queue.idle.connect(self._refresh_all)
         self._progress: dict[int, tuple[float, str]] = {}
         self._calls: list[_Call] = []
+        from mis.core.cancel import CancelToken
+
+        self._net_cancel = CancelToken()  # se cancela al cerrar para no esperar a la lectura de iVoox
         self._items: dict[int, QTreeWidgetItem] = {}
         self._build()
         self._reload_channels()
@@ -445,8 +451,9 @@ class PodcastsPage(QWidget):
         self.stop_btn.setEnabled(bool(pending))
 
     # ------------------------------------------------------------------
-    def _run(self, fn, done) -> None:
-        call = _Call(fn, self)
+    def _run(self, fn, done, with_progress: bool = False) -> None:
+        call = _Call(fn, self, with_progress)
+        call.progress.connect(self.status.setText)
         self._calls.append(call)
 
         def finish(result, error):
@@ -464,17 +471,21 @@ class PodcastsPage(QWidget):
             return
         self.status.setText(tr("Leyendo el canal…"))
 
-        def done(channel, error):
+        def done(result, error):
             if error is not None:
                 self._show_error(error)
                 return
+            channel, archived = result
             pid, new = self.lib.upsert_channel(channel, url)
+            if archived:
+                self.lib.mark_archive_done(pid)
             self.url.clear()
             self.status.setText(tr("«{v}»: {v2} episodios con audio público.", v=channel.title, v2=len(channel.episodes)))
             self._reload_channels(select=pid)
             self.tabs.setCurrentIndex(1)
 
-        self._run(lambda: feeds.load_channel(url), done)
+        self._run(lambda prog: feeds.load_channel_full(url, progress=prog, cancel=self._net_cancel), done,
+                  with_progress=True)
 
     def refresh_channels(self) -> None:
         pods = self.lib.podcasts()
@@ -483,11 +494,16 @@ class PodcastsPage(QWidget):
         self.refresh_btn.setEnabled(False)
         self.status.setText(tr("Buscando episodios nuevos…"))
 
-        def work():
+        def work(prog):
             found, errors = 0, []
             for p in pods:
                 try:
-                    _pid, new = self.lib.upsert_channel(feeds.load_channel(p.feed_url))
+                    ch, archived = feeds.load_channel_full(p.feed_url, known=self.lib.guids(p.feed_url),
+                                                           archive=not p.archive_done, progress=prog,
+                                                           cancel=self._net_cancel)
+                    pid, new = self.lib.upsert_channel(ch)
+                    if archived:
+                        self.lib.mark_archive_done(pid)
                     found += new
                 except MISError as exc:
                     errors.append(f"{p.title}: {exc.message}")
@@ -503,7 +519,7 @@ class PodcastsPage(QWidget):
             self.status.setText(msg + (" " + " · ".join(errors) if errors else ""))
             self._reload_channels()
 
-        self._run(work, done)
+        self._run(work, done, with_progress=True)
 
     def index_checked(self) -> None:
         eps = self._checked()
@@ -696,6 +712,7 @@ class PodcastsPage(QWidget):
     def shutdown(self) -> None:
         self._search_timer.stop()
         self._closed = True
+        self._net_cancel.cancel()
         self.player.stop()
         self.queue.shutdown()
         for call in list(self._calls):

@@ -220,3 +220,74 @@ def test_podcasts_module_in_window(qtbot, settings, tmp_path):
     assert w.module == "media" and w.pages.currentIndex() == 1
     w.set_module(None)
     assert "1 canal" in w.home.cards["podcasts"].info.text()
+
+
+def _ivoox_fake(total_feed=250, old=3):
+    """RSS lleno (250) + 2 páginas del canal + páginas de episodio, como iVoox."""
+    items = "".join(
+        f"<item><title>Ep {n}</title><guid>https://www.ivoox.com/{1000 + n}</guid>"
+        f"<link>https://www.ivoox.com/ep-{n}-audios-mp3_rf_{1000 + n}_1.html</link>"
+        f"<enclosure url='https://www.ivoox.com/ep-{n}_mf_{1000 + n}_feed_1.mp3'/></item>"
+        for n in range(total_feed + old, old, -1))
+    feed = (f"<rss><channel><title>TDC</title><link>https://www.ivoox.com/podcast-tdc_sq_f1153358_1.html</link>"
+            f"{items}</channel></rss>").encode()
+    every = list(range(total_feed + old, 0, -1))
+    pages = {}
+    per = (len(every) + 1) // 2
+    for p in (1, 2):
+        chunk = every[(p - 1) * per:p * per]
+        pages[f"https://www.ivoox.com/podcast-tdc_sq_f1153358_{p}.html"] = "".join(
+            f'<h3 data-v><a href="/ep-{n}-audios-mp3_rf_{1000 + n}_1.html" class="x">\n  Ep {n} &amp; listado\n</a></h3>'
+            for n in chunk).encode()
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if url.endswith(".xml"):
+            return url, feed
+        if url in pages:
+            return url, pages[url]
+        m = __import__("re").search(r"_rf_(\d+)_1\.html", url)
+        if m:
+            n = int(m.group(1)) - 1000
+            body = (f'<div data-prm-pubdate="2015-0{n}-01T08:00:00.000Z"></div><script type="application/ld+json">'
+                    f'{{"@graph":[{{"@type":"PodcastEpisode","name":"Ep {n} completo","duration":"PT1H2M3S"}}]}}'
+                    f'</script>')
+            return url, body.encode()
+        raise MISError("404", detail=url)
+
+    return fetch, calls
+
+
+def test_ivoox_archive_adds_episodes_beyond_feed_cap():
+    fetch, calls = _ivoox_fake()
+    ch, archived = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0)
+    assert archived and len(ch.episodes) == 253
+    old = ch.episodes[-3:]
+    assert [e.title for e in old] == ["Ep 3 completo", "Ep 2 completo", "Ep 1 completo"]
+    assert old[-1].guid == "https://www.ivoox.com/1001" and old[-1].duration == 3723
+    assert old[-1].audio_url == "https://www.ivoox.com/episodio_mf_1001_feed_1.mp3" and old[-1].published > 0
+    # solo se leen las páginas de los episodios que faltan
+    assert sum("_rf_" in c for c in calls) == 3
+    # si ya están en la biblioteca no se vuelven a leer, y con menos de 250 no se busca nada
+    fetch, calls = _ivoox_fake()
+    ch, _ = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0,
+                                    known=["https://www.ivoox.com/1001 x y", "a https://www.ivoox.com/ep-2_mf_1002_feed_1.mp3 b",
+                                           "https://www.ivoox.com/1003"])
+    assert len(ch.episodes) == 250 and not any("_rf_" in c for c in calls)
+    fetch, calls = _ivoox_fake(total_feed=40)
+    ch, archived = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0)
+    assert len(ch.episodes) == 40 and not archived and len(calls) == 1
+
+
+def test_library_archive_flag(tmp_path):
+    fetch, _ = _ivoox_fake()
+    ch, archived = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0)
+    lib = Library(tmp_path / "b.sqlite")
+    pid, new = lib.upsert_channel(ch)
+    assert new == 253 and not lib.podcast(pid).archive_done
+    lib.mark_archive_done(pid)
+    assert lib.podcast(pid).archive_done
+    assert "Ep 1 completo" in [e.title for e in lib.episodes(pid)]
+    assert len(lib.guids(ch.feed_url)) == 253
+    lib.close()

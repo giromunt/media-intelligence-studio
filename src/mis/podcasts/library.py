@@ -59,6 +59,7 @@ class Podcast:
     checked_at: float
     episodes: int = 0
     indexed: int = 0
+    archive_done: bool = False
 
 
 @dataclass
@@ -161,6 +162,9 @@ class Library:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(_SCHEMA)
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(podcasts)")}
+        if "archive_done" not in cols:  # v0.9.2: episodios antiguos de iVoox fuera del RSS
+            self.db.execute("ALTER TABLE podcasts ADD COLUMN archive_done INTEGER DEFAULT 0")
         self.db.commit()
 
     def close(self) -> None:
@@ -204,10 +208,21 @@ class Library:
                 "SELECT p.*, COUNT(e.id) AS n, SUM(e.status='indexed') AS ix FROM podcasts p"
                 " LEFT JOIN episodes e ON e.podcast_id=p.id GROUP BY p.id ORDER BY p.title COLLATE NOCASE").fetchall()
         return [Podcast(r["id"], r["feed_url"], r["title"], r["author"] or "", r["language"] or "", r["image"] or "",
-                        r["link"] or "", r["checked_at"] or 0, r["n"] or 0, r["ix"] or 0) for r in rows]
+                        r["link"] or "", r["checked_at"] or 0, r["n"] or 0, r["ix"] or 0,
+                        bool(r["archive_done"])) for r in rows]
 
     def podcast(self, pid: int) -> Podcast | None:
         return next((p for p in self.podcasts() if p.id == pid), None)
+
+    def mark_archive_done(self, pid: int) -> None:
+        with self._lock, self.db:
+            self.db.execute("UPDATE podcasts SET archive_done=1 WHERE id=?", (pid,))
+
+    def guids(self, feed_url: str) -> list[str]:
+        with self._lock:
+            rows = self.db.execute("SELECT e.guid, e.audio_url, e.link FROM episodes e JOIN podcasts p ON p.id=e.podcast_id"
+                                   " WHERE p.feed_url=?", (feed_url,)).fetchall()
+        return [" ".join((r["guid"] or "", r["audio_url"] or "", r["link"] or "")) for r in rows]
 
     def remove_podcast(self, pid: int) -> None:
         with self._lock, self.db:

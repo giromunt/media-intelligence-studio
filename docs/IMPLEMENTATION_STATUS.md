@@ -74,6 +74,7 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Buscador (SQLite FTS5): sin acentos ni mayúsculas, frase exacta, prefijo, excluir | probado | fragmentos de ~30 s, resultados agrupados por episodio con el minuto |
 | Escuchar desde el minuto (archivo local o en línea si el mp3 se borró) | parcial · validar en Windows | QtMultimedia |
 | Transcripción de cada episodio en TXT (`Documentos\\Media Intelligence Studio\\Podcasts\\<podcast>\\Transcripciones\\<episodio>.txt`) | probado en Windows (0.9.1) | párrafos de ~30 s con su minuto, UTF-8 con BOM y CRLF. Se crean también para los ya indexados. Carpeta configurable |
+| Episodios antiguos de iVoox fuera del RSS (el RSS público solo lleva los 250 últimos) | probado con dobles · validar en Windows (0.9.2) | se recorren las páginas del canal (20 por página) y la página de cada episodio que falta (título, fecha, duración). Audio en `…_mf_<id>_feed_1.mp3`, comprobado que redirige al CDN. Se hace una sola vez por canal |
 | Búsqueda por tema (semántica, con embeddings de Ollama) | pendiente | siguiente entrega |
 
 Pruebas: `tests/test_v09.py` (7). Suite completa en Linux: 227 superadas, 2 omitidas. CI en Windows (pruebas, sincronía e instalador): correcto.
