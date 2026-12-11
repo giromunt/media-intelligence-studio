@@ -75,7 +75,9 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Escuchar desde el minuto (archivo local o en línea si el mp3 se borró) | parcial · validar en Windows | QtMultimedia |
 | Búsqueda por tema (semántica, con embeddings de Ollama) | pendiente | siguiente entrega |
 
-Pruebas: `tests/test_v09.py` (7). Suite completa en Linux: 227 superadas, 2 omitidas.
+Pruebas: `tests/test_v09.py` (7). Suite completa en Linux: 227 superadas, 2 omitidas. CI en Windows (pruebas, sincronía e instalador): correcto.
+
+**Prueba en el PC del usuario (11 dic 2026, instalador 0.9.0):** enlace corto `go.ivoox.com/sq/320674` → «Los Aristócratas», 121 episodios con fecha y duración. Episodio 113 (59:47) descargado e indexado con `small` en unos 19 min (0,32 h por hora de audio, la estimación decía 27 min), tras descargar el modelo (485 MB, con aviso previo). Búsqueda `"angel codon"` encuentra «Ángel Codón» en 0:26 y 0:57. Doble clic reproduce en línea desde 0:54. Detectado: Whisper escribió «Victor Uniz» por «Víctor Olid» → desde 505e396 se pasan el título y el autor del canal como vocabulario (pendiente de comprobar en el PC).
 
 ## Novedades v0.7
 
