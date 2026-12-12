@@ -237,3 +237,16 @@ def test_details_panel(qtbot, tmp_path, settings, monkeypatch):
     page._play_hit(child)
     assert page.tabs.currentIndex() == 1 and page.episodes.currentItem() is page._items[a.id]
     page.shutdown()
+
+
+def test_late_signals_after_shutdown_are_ignored(qtbot, tmp_path, settings):
+    from mis.ui.podcasts_page import PodcastsPage
+
+    settings.workspace_dir = str(tmp_path / "ws")
+    settings.podcast_export_dir = str(tmp_path / "Podcasts")
+    page = PodcastsPage(lambda: settings)
+    qtbot.addWidget(page)
+    page.shutdown()
+    page._on_changed(1)  # antes: «Cannot operate on a closed database» al cerrar la app
+    page._on_progress(1, 0.5, "x")
+    page._refresh_all()

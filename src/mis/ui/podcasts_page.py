@@ -591,6 +591,9 @@ class PodcastsPage(QWidget):
 
         def finish(result, error):
             self._calls.remove(call)
+            if getattr(self, "_closed", False):
+                call.deleteLater()
+                return
             done(result, error)
             call.deleteLater()
 
@@ -863,6 +866,8 @@ class PodcastsPage(QWidget):
 
     # ------------------------------------------------------------------
     def _on_progress(self, eid: int, frac: float, msg: str) -> None:
+        if getattr(self, "_closed", False):
+            return
         self._progress[eid] = (frac, msg)
         it = self._items.get(eid)
         ep = self.lib.episode(eid) if it is not None else None
@@ -873,6 +878,8 @@ class PodcastsPage(QWidget):
             self.status.setText(f"{ep.title[:70]} · {msg}{pct}")
 
     def _on_changed(self, eid: int) -> None:
+        if getattr(self, "_closed", False):
+            return
         ep = self.lib.episode(eid)
         if ep and not ep.active:
             self._progress.pop(eid, None)
@@ -894,6 +901,8 @@ class PodcastsPage(QWidget):
                 self.run_search()
 
     def _refresh_all(self) -> None:
+        if getattr(self, "_closed", False):
+            return
         self._reload_channels()
 
     def _show_error(self, error: Exception) -> None:
@@ -911,6 +920,11 @@ class PodcastsPage(QWidget):
         self._search_timer.stop()
         self._closed = True
         self._net_cancel.cancel()
+        for sig in (self.queue.progress, self.queue.changed, self.queue.idle):
+            try:  # las señales pendientes del hilo ya no deben tocar la biblioteca cerrada
+                sig.disconnect()
+            except (RuntimeError, TypeError):
+                pass
         self.player.stop()
         self.queue.shutdown()
         for call in list(self._calls):
