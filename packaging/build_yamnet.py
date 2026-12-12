@@ -44,14 +44,29 @@ def main() -> int:
 
     model = hub.load(HUB)
 
-    @tf.function(input_signature=[tf.TensorSpec([None], tf.float32, name="waveform")])
-    def scores_fn(waveform):
-        scores, _emb, _spec = model(waveform)
-        return {"scores": tf.identity(scores, name="scores")}
+    class Wrapper(tf.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        @tf.function(input_signature=[tf.TensorSpec([None], tf.float32, name="waveform")])
+        def __call__(self, waveform):
+            scores, _emb, _spec = self.m(waveform)
+            return {"scores": scores}
+
+    wrapper = Wrapper(model)
+    scores_fn = wrapper.__call__
+    import subprocess
+    import tempfile
 
     onnx_path = out / "yamnet.onnx"
-    tf2onnx.convert.from_function(scores_fn, input_signature=scores_fn.input_signature, opset=args.opset,
-                                  output_path=str(onnx_path))
+    with tempfile.TemporaryDirectory() as tmp:
+        # Guardar como SavedModel y convertir con la línea de órdenes de tf2onnx, que congela
+        # los pesos dentro del grafo (con from_function quedaban como entradas)
+        tf.saved_model.save(wrapper, tmp, signatures={"serving_default": wrapper.__call__})
+        subprocess.run([sys.executable, "-m", "tf2onnx.convert", "--saved-model", tmp, "--signature_def",
+                        "serving_default", "--opset", str(args.opset), "--output", str(onnx_path)], check=True)
+    print("tf2onnx", tf2onnx.__version__)
     shutil.copy(model.class_map_path().numpy().decode("utf-8"), out / "yamnet_class_map.csv")
     (out / "LICENSE.txt").write_text(NOTICE.format(hub=HUB, opset=args.opset), encoding="utf-8")
 
