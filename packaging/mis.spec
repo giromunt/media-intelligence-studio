@@ -28,6 +28,9 @@ datas = [
 dicts = ROOT / "build" / "data" / "dictionaries"  # los descarga el paso de compilación
 if dicts.is_dir():
     datas.append((str(dicts), "dictionaries"))
+yamnet = ROOT / "build" / "data" / "yamnet"  # detector de risas (lo convierte la CI)
+if (yamnet / "yamnet.onnx").is_file():
+    datas.append((str(yamnet), "mis/assets/yamnet"))
 datas += collect_data_files("faster_whisper")  # modelo VAD (silero) en assets
 datas += collect_data_files("yt_dlp")
 datas += collect_data_files("certifi")

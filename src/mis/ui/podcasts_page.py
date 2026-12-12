@@ -12,17 +12,18 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSlider,
-                               QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QSplitter, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from mis.core.errors import MISError
 from mis.engines import fastwhisper
 from mis.i18n import tr
 from mis.podcasts import feeds, indexer
-from mis.podcasts.library import (DOWNLOADING, ERROR, INDEXED, NEW, QUEUED, TRANSCRIBING, EpisodeRow,
-                                  Library)
+from mis.podcasts.library import (DOWNLOADING, ERROR, INDEXED, NEW, QUEUED, SUMMARIZING, TRANSCRIBING,
+                                  EpisodeRow, Library)
+from mis.podcasts.summary import clock
 from mis.podcasts.queue import PodcastQueue
 
 log = logging.getLogger(__name__)
@@ -34,7 +35,9 @@ except ImportError:  # pragma: no cover
     HAS_AUDIO = False
 
 # Tiempo de transcripción por hora de audio en una CPU normal (orientativo, int8).
-SPEED = {"tiny": 0.1, "base": 0.2, "small": 0.45, "medium": 1.35, "large-v3": 3.0, "turbo": 1.2}
+SPEED = {"tiny": 0.1, "base": 0.2, "small": 0.35, "medium": 1.35, "large-v3": 3.0, "turbo": 1.2}
+SUMMARY_SPEED = 0.15  # resumen con Ollama (modelo de 4B en CPU), por hora de audio
+LAUGH_SPEED = 0.05  # detección de risas, por hora de audio
 ROLE_EP = Qt.ItemDataRole.UserRole
 ROLE_START = Qt.ItemDataRole.UserRole + 1
 
@@ -55,8 +58,68 @@ def date_text(ts: float) -> str:
 
 
 def status_text(ep: EpisodeRow) -> str:
+    if ep.status == INDEXED:
+        extras = ([tr("resumen")] if ep.has_summary else []) + ([tr("risas")] if ep.has_laughs else [])
+        return " · ".join([tr("Indexado")] + extras)
     return {NEW: "", QUEUED: tr("En cola"), DOWNLOADING: tr("Descargando"), TRANSCRIBING: tr("Transcribiendo"),
-            INDEXED: tr("Indexado"), ERROR: tr("Error")}.get(ep.status, ep.status)
+            SUMMARIZING: tr("Resumiendo"), ERROR: tr("Error")}.get(ep.status, ep.status)
+
+
+class LaughCurve(QWidget):
+    """Risas a lo largo del episodio (una barra por minuto). Clic para escuchar ese minuto."""
+    seek = Signal(float)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.curve: list[float] = []
+        self.moments: list[dict] = []
+        self.bin = 60.0
+        self.setMinimumHeight(54)
+        self.setMaximumHeight(70)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_data(self, data: dict | None) -> None:
+        self.curve = list((data or {}).get("curve") or [])
+        self.moments = list((data or {}).get("moments") or [])
+        self.bin = float((data or {}).get("bin") or 60.0)
+        self.setVisible(bool(self.curve))
+        self.update()
+
+    def _t(self, x: float) -> float:
+        return max(0.0, x / max(1, self.width()) * len(self.curve) * self.bin)
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if self.curve:
+            self.seek.emit(self._t(e.position().x()))
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        if self.curve:
+            self.setToolTip(tr("Escuchar desde {v}", v=clock(self._t(e.position().x()))))
+
+    def paintEvent(self, _e) -> None:  # noqa: N802
+        if not self.curve:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height() - 14
+        top = max(max(self.curve), 0.05)
+        bw = w / len(self.curve)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#c9cfe0"))
+        for i, v in enumerate(self.curve):
+            bh = max(1.0, v / top * (h - 2))
+            p.drawRect(int(i * bw), int(h - bh), max(1, int(bw) - 1), int(bh))
+        total = len(self.curve) * self.bin
+        p.setBrush(QColor("#e8590c"))
+        for m in self.moments:
+            x = m["start"] / total * w
+            p.drawEllipse(int(x) - 3, int(h) + 4, 7, 7)
+        p.setPen(QColor("#6b7280"))
+        p.drawText(0, int(h) + 13, "0:00")
+        end = clock(total)
+        p.drawText(w - p.fontMetrics().horizontalAdvance(end) - 2, int(h) + 13, end)
+        p.end()
 
 
 class _Call(QThread):
@@ -195,6 +258,8 @@ class PodcastsPage(QWidget):
 
         self._net_cancel = CancelToken()  # se cancela al cerrar para no esperar a la lectura de iVoox
         self._items: dict[int, QTreeWidgetItem] = {}
+        self._laughs_ok = False
+        self._detail_ep: int | None = None
         self._build()
         self._reload_channels()
         self._run(lambda: indexer.export_existing(self.lib, settings_provider()), lambda *_: None)
@@ -288,10 +353,32 @@ class PodcastsPage(QWidget):
         self.episodes.itemDoubleClicked.connect(self._episode_double)
         self.episodes.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.episodes.customContextMenuRequested.connect(self._episode_menu)
-        el.addWidget(self.episodes, 1)
+        self.episodes.currentItemChanged.connect(lambda cur, _prev: self.show_details(cur))
+        details = QWidget()
+        dl_ = QVBoxLayout(details)
+        dl_.setContentsMargins(0, 0, 0, 0)
+        self.curve = LaughCurve()
+        self.curve.setVisible(False)
+        self.curve.seek.connect(lambda t: self._play_current(t))
+        self.details = QTextBrowser()
+        self.details.setOpenLinks(False)
+        self.details.anchorClicked.connect(self._details_link)
+        self.details.setPlaceholderText(tr("Selecciona un episodio para ver quién participa, el resumen y los "
+                                           "momentos con más risas."))
+        dl_.addWidget(self.curve)
+        dl_.addWidget(self.details, 1)
+        vsplit = QSplitter(Qt.Orientation.Vertical)
+        vsplit.addWidget(self.episodes)
+        vsplit.addWidget(details)
+        vsplit.setSizes([420, 260])
+        el.addWidget(vsplit, 1)
         row = QHBoxLayout()
         latest = QPushButton(tr("Marcar los 5 más recientes"))
         latest.clicked.connect(lambda: self._check_latest(5))
+        missing = QPushButton(tr("Marcar los que les falta resumen o risas"))
+        missing.setToolTip(tr("Episodios ya indexados: se completan sin volver a transcribir. Para las risas "
+                              "se vuelve a descargar el audio un momento."))
+        missing.clicked.connect(self._check_missing)
         none = QPushButton(tr("Desmarcar todo"))
         none.clicked.connect(lambda: self._check_all(False))
         self.index_btn = QPushButton(tr("Indexar marcados"))
@@ -304,6 +391,7 @@ class PodcastsPage(QWidget):
         folder.setToolTip(tr("Cada episodio indexado se guarda también como TXT con su minuto"))
         folder.clicked.connect(self.open_transcripts_folder)
         row.addWidget(latest)
+        row.addWidget(missing)
         row.addWidget(none)
         row.addWidget(folder)
         row.addStretch(1)
@@ -367,6 +455,9 @@ class PodcastsPage(QWidget):
             self.run_search()
 
     def _fill_episodes(self) -> None:
+        from mis.engines import laughs
+
+        self._laughs_ok = laughs.available()
         pid = self._selected_podcast()
         self.episodes.blockSignals(True)
         self.episodes.clear()
@@ -383,8 +474,20 @@ class PodcastsPage(QWidget):
         self.episodes.blockSignals(False)
         self._update_estimate()
 
+    def _missing(self, ep: EpisodeRow) -> list[str]:
+        """Lo que se puede completar de un episodio ya indexado (sin repetir la transcripción)."""
+        if ep.status != INDEXED:
+            return []
+        settings = self.settings_provider()
+        out = []
+        if settings.podcast_laughs and self._laughs_ok and not ep.has_laughs:
+            out.append("laughs")
+        if settings.podcast_summaries and not ep.has_summary:
+            out.append("summary")
+        return out
+
     def _style_episode(self, it: QTreeWidgetItem, ep: EpisodeRow) -> None:
-        if ep.status in (NEW, ERROR):
+        if ep.status in (NEW, ERROR) or self._missing(ep):
             flags = it.flags() | Qt.ItemFlag.ItemIsUserCheckable
             it.setFlags(flags)
             if it.data(0, Qt.ItemDataRole.CheckStateRole) is None:
@@ -399,8 +502,14 @@ class PodcastsPage(QWidget):
                 text = tr("Transcribiendo {v} %", v=int(frac * 100))
             elif frac >= 0 and ep.status == DOWNLOADING:
                 text = tr("Descargando {v} %", v=int(frac * 100))
+            elif frac >= 0 and ep.status == SUMMARIZING:
+                text = tr("Resumiendo {v} %", v=int(frac * 100))
+        tip = ep.error or text
+        if ep.status == INDEXED and ep.summary_error and not ep.has_summary:
+            text += " · " + tr("sin resumen")
+            tip = tr("No se ha podido resumir: {v}", v=ep.summary_error)
         it.setText(3, text)
-        it.setToolTip(3, ep.error or text)
+        it.setToolTip(3, tip)
 
     def _checked(self) -> list[EpisodeRow]:
         out = []
@@ -412,12 +521,22 @@ class PodcastsPage(QWidget):
                     out.append(ep)
         return out
 
+    def _check_missing(self) -> None:
+        self.episodes.blockSignals(True)
+        for i in range(self.episodes.topLevelItemCount()):
+            it = self.episodes.topLevelItem(i)
+            ep = self.lib.episode(it.data(0, ROLE_EP))
+            if ep and it.data(0, Qt.ItemDataRole.CheckStateRole) is not None and self._missing(ep):
+                it.setCheckState(0, Qt.CheckState.Checked)
+        self.episodes.blockSignals(False)
+        self._update_estimate()
+
     def _check_latest(self, n: int) -> None:
         self.episodes.blockSignals(True)
         done = 0
         for i in range(self.episodes.topLevelItemCount()):
             it = self.episodes.topLevelItem(i)
-            if it.data(0, Qt.ItemDataRole.CheckStateRole) is None:
+            if it.data(0, Qt.ItemDataRole.CheckStateRole) is None or it.text(3).startswith(tr("Indexado")):
                 continue
             if done < n:
                 it.setCheckState(0, Qt.CheckState.Checked)
@@ -443,10 +562,24 @@ class PodcastsPage(QWidget):
             self.estimate.setText(tr("Marca los episodios que quieras poder buscar.") + tail)
             self.index_btn.setEnabled(False)
         else:
+            settings = self.settings_provider()
             hours = sum(e.duration for e in eps) / 3600
-            self.estimate.setText(tr("{v} episodio(s) · {v2} de audio · transcribirlos llevará unas {v3} en este "
-                                     "ordenador con el modelo «{v4}» (orientativo).", v=len(eps), v2=hours_text(hours),
-                                     v3=hours_text(hours * SPEED.get(model, 1.0)), v4=model) + tail)
+            cost = 0.0
+            for e in eps:
+                h = (e.duration or 3600) / 3600
+                todo = self._missing(e) if e.status == INDEXED else ["transcript", "laughs", "summary"]
+                if "transcript" in todo:
+                    cost += h * SPEED.get(model, 1.0)
+                if "laughs" in todo and settings.podcast_laughs and self._laughs_ok:
+                    cost += h * LAUGH_SPEED
+                if "summary" in todo and settings.podcast_summaries:
+                    cost += h * SUMMARY_SPEED
+            extras = [tr("risas")] if settings.podcast_laughs and self._laughs_ok else []
+            extras += [tr("resumen")] if settings.podcast_summaries else []
+            self.estimate.setText(tr("{v} episodio(s) · {v2} de audio · llevará unas {v3} en este ordenador "
+                                     "(Whisper «{v4}»{v5}, orientativo).", v=len(eps), v2=hours_text(hours),
+                                     v3=hours_text(cost), v4=model,
+                                     v5=(" + " + " + ".join(extras)) if extras else "") + tail)
             self.index_btn.setEnabled(True)
         self.stop_btn.setEnabled(bool(pending))
 
@@ -527,7 +660,7 @@ class PodcastsPage(QWidget):
             return
         settings = self.settings_provider()
         model = settings.podcast_model or "small"
-        if indexer.needs_model_download(settings):
+        if any(e.status != INDEXED for e in eps) and indexer.needs_model_download(settings):
             r = QMessageBox.question(
                 self, tr("Descargar el modelo de Whisper"),
                 tr("Para indexar podcasts se usa el modelo «{model}» de faster-whisper, que todavía no está en este "
@@ -590,7 +723,8 @@ class PodcastsPage(QWidget):
                 top.setFont(0, f)
                 groups[h.episode_id] = top
                 self.results.addTopLevelItem(top)
-            child = QTreeWidgetItem([hms(h.start), h.snippet.replace("[", "«").replace("]", "»")])
+            when = tr("Resumen") if h.start < 0 else hms(h.start)
+            child = QTreeWidgetItem([when, h.snippet.replace("[", "«").replace("]", "»")])
             child.setData(0, ROLE_EP, h.episode_id)
             child.setData(0, ROLE_START, h.start)
             child.setToolTip(1, child.text(1))
@@ -606,6 +740,13 @@ class PodcastsPage(QWidget):
 
     def _play_hit(self, item: QTreeWidgetItem, _col: int = 0) -> None:
         eid = item.data(0, ROLE_EP)
+        if float(item.data(0, ROLE_START) or 0) < 0:  # coincidencia en el resumen: mostrar la ficha
+            self.tabs.setCurrentIndex(1)
+            it = self._items.get(eid)
+            if it is not None:
+                self.episodes.setCurrentItem(it)
+                self.episodes.scrollToItem(it)
+            return
         ep = self.lib.episode(eid) if eid is not None else None
         if ep:
             self.player.open(ep, max(0.0, float(item.data(0, ROLE_START) or 0) - 3))
@@ -616,6 +757,61 @@ class PodcastsPage(QWidget):
             self.open_txt(ep)
         elif ep:
             self.player.open(ep, 0.0)
+
+    def show_details(self, item: QTreeWidgetItem | None) -> None:
+        ep = self.lib.episode(item.data(0, ROLE_EP)) if item is not None else None
+        self._detail_ep = ep.id if ep else None
+        if ep is None:
+            self.details.clear()
+            self.curve.set_data(None)
+            return
+        esc = __import__("html").escape
+        summ = self.lib.summary(ep.id)
+        laughs = self.lib.laughs(ep.id)
+        self.curve.set_data(laughs)
+        parts = [f"<h3>{esc(indexer.short_title(ep.title, ep.podcast_title))}</h3>"]
+        if summ:
+            people = ", ".join(esc(p["name"]) + (f" <i>({esc(p['role'])})</i>" if p.get("role") else "")
+                               for p in summ.get("participants", []))
+            if people:
+                parts.append(f"<p><b>{esc(tr('Participantes'))}:</b> {people}</p>")
+            if summ.get("short"):
+                parts.append(f"<p>{esc(summ['short'])}</p>")
+            if summ.get("long"):
+                parts.append(f"<h4>{esc(tr('Resumen extenso'))}</h4>")
+                parts += [f"<p>{esc(p)}</p>" for p in summ["long"].split("\n") if p.strip()]
+            if summ.get("topics"):
+                parts.append(f"<h4>{esc(tr('Temas'))}</h4><p>")
+                parts += [f"<a href='play:{t['start']}'>{clock(t['start'])}</a> {esc(t['title'])}<br>"
+                          for t in summ["topics"]]
+                parts.append("</p>")
+        elif ep.status == INDEXED:
+            msg = (tr("No se ha podido resumir: {v}", v=ep.summary_error) if ep.summary_error
+                   else tr("Todavía sin resumen. Márcalo y pulsa «Indexar marcados» para hacerlo."))
+            parts.append(f"<p><i>{esc(msg)}</i></p>")
+        else:
+            parts.append(f"<p><i>{esc(tr('El resumen y las risas aparecerán cuando el episodio esté indexado.'))}</i></p>")
+        if laughs and laughs.get("moments"):
+            chunks = self.lib.transcript(ep.id)
+            parts.append(f"<h4>{esc(tr('Momentos con más risas'))}</h4><p>")
+            for m in sorted(laughs["moments"], key=lambda m: -m["score"]):
+                ctx = next((t for a, b, t in chunks if a <= m["start"] <= b + 1), "")
+                ctx = ctx if len(ctx) <= 200 else ctx[:200].rsplit(" ", 1)[0] + "…"
+                parts.append(f"<a href='play:{max(0.0, m['start'] - 8)}'>{clock(m['start'])}</a> {esc(ctx)}<br>")
+            parts.append("</p>")
+        elif laughs is not None:
+            parts.append(f"<p><i>{esc(tr('No se han detectado risas claras en este episodio.'))}</i></p>")
+        self.details.setHtml("".join(parts))
+
+    def _details_link(self, url: QUrl) -> None:
+        text = url.toString()
+        if text.startswith("play:"):
+            self._play_current(float(text[5:]))
+
+    def _play_current(self, seconds: float) -> None:
+        ep = self.lib.episode(self._detail_ep) if self._detail_ep is not None else None
+        if ep:
+            self.player.open(ep, max(0.0, seconds))
 
     def _txt(self, ep: EpisodeRow) -> Path:
         pod = self.lib.podcast(ep.podcast_id)
@@ -690,6 +886,8 @@ class PodcastsPage(QWidget):
             self._style_episode(it, ep)
             self.episodes.blockSignals(False)
         self._update_estimate()
+        if ep and ep.id == self._detail_ep and not ep.active:
+            self.show_details(self._items.get(ep.id))
         if ep and ep.status == INDEXED:
             self._update_stats()
             if self.query.text().strip():

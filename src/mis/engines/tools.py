@@ -82,7 +82,7 @@ def console_python() -> str:
 
 
 WORKER_DIR = Path(__file__).with_name("worker")
-WORKER_SCRIPTS = {"whisper": "whisper_worker.py", "diarize": "diarize_worker.py"}
+WORKER_SCRIPTS = {"whisper": "whisper_worker.py", "diarize": "diarize_worker.py", "laughs": "laugh_worker.py"}
 
 
 def is_frozen() -> bool:

@@ -90,8 +90,36 @@ jobs:
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/openai/whisper/main/tests/jfk.flac" -OutFile "$env:RUNNER_TEMP\jfk.flac"
           python packaging/sync_check.py "$env:RUNNER_TEMP\jfk.flac" medium
 
+  yamnet:
+    name: Modelo de risas (YAMNet a ONNX)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recuperar el modelo convertido
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/data/yamnet
+          key: yamnet-onnx-v1-${{ hashFiles('packaging/build_yamnet.py') }}
+          enableCrossOsArchive: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Convertir y comprobar contra TensorFlow
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install "tensorflow-cpu==2.15.1" "tf-keras==2.15.1" "tensorflow-hub==0.16.1" "tf2onnx==1.16.1" "onnxruntime>=1.17" "numpy<2" "protobuf<4.21"
+          python packaging/build_yamnet.py --out build/data/yamnet
+      - name: Probar el detector de risas de la aplicación con el modelo
+        run: |
+          pip install "onnxruntime>=1.17" numpy
+          python packaging/laugh_check.py build/data/yamnet
+
   installer:
     name: Compilar el instalador
+    needs: yamnet
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -118,6 +146,13 @@ jobs:
         run: |
           $env:MIS_DATA_DIR = "$PWD\build\data"
           python -m mis.cli dictionaries
+      - name: Modelo de risas (YAMNet ONNX, de la tarea anterior)
+        uses: actions/cache/restore@v4
+        with:
+          path: build/data/yamnet
+          key: yamnet-onnx-v1-${{ hashFiles('packaging/build_yamnet.py') }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
       - name: Empaquetar (PyInstaller)
         run: pyinstaller packaging/mis.spec --noconfirm --clean
       - name: Autocomprobación del paquete

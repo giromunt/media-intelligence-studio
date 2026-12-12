@@ -312,6 +312,13 @@ class SettingsDialog(QDialog):
         self.podcast_keep = QCheckBox(tr("Conservar los mp3 de los podcasts tras indexarlos"))
         self.podcast_keep.setChecked(s.podcast_keep_audio)
         wf.addRow("", self.podcast_keep)
+        self.podcast_laughs = QCheckBox(tr("Detectar los momentos con más risas (en local, unos minutos por episodio)"))
+        self.podcast_laughs.setChecked(s.podcast_laughs)
+        wf.addRow("", self.podcast_laughs)
+        self.podcast_summaries = QCheckBox(tr("Resumir cada episodio con Ollama al terminar (quién participa, resumen "
+                                              "breve y extenso, temas)"))
+        self.podcast_summaries.setChecked(s.podcast_summaries)
+        wf.addRow("", self.podcast_summaries)
         from mis.podcasts.indexer import export_root
 
         default_export = export_root(type(s)()) if s.podcast_export_dir else export_root(s)
@@ -860,6 +867,8 @@ class SettingsDialog(QDialog):
         s.podcast_model = self.podcast_model.currentData() or "small"
         s.podcast_keep_audio = self.podcast_keep.isChecked()
         s.podcast_export_dir = self.podcast_export.text()
+        s.podcast_laughs = self.podcast_laughs.isChecked()
+        s.podcast_summaries = self.podcast_summaries.isChecked()
         s.whisper_model_dir = self.model_dir.text()
         s.whisper_allow_download = self.allow_dl.isChecked()
         s.whisper_threads = self.threads.value()

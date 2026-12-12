@@ -105,6 +105,7 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
 
     settings.workspace_dir = str(tmp_path / "ws")
     settings.podcast_export_dir = str(tmp_path / "Podcasts")
+    settings.podcast_summaries = False
     lib = Library(indexer.library_path(settings))
     pid, _ = lib.upsert_channel(feeds.parse_feed(FEED, "https://feeds.ivoox.com/f.xml"))
     ep = lib.episodes(pid)[0]

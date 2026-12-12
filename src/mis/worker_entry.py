@@ -40,7 +40,7 @@ def selftest() -> int:
     import importlib
     import os
 
-    mods = ["faster_whisper", "ctranslate2", "sentencepiece", "lxml.etree", "yaml", "ctranslate2.converters.opus_mt", "sherpa_onnx", "numpy", "docx", "yt_dlp", "spylls.hunspell",
+    mods = ["faster_whisper", "ctranslate2", "sentencepiece", "lxml.etree", "yaml", "ctranslate2.converters.opus_mt", "sherpa_onnx", "onnxruntime", "numpy", "docx", "yt_dlp", "spylls.hunspell",
             "PySide6.QtWidgets", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "mis.ui.main_window"]
     failed = []
     for m in mods:
@@ -55,6 +55,10 @@ def selftest() -> int:
             failed.append(f"falta el script {name}")
     if tools.find_deno() is None:
         failed.append("falta deno")
+    from mis.engines import laughs
+
+    if tools.is_frozen() and not laughs.available():
+        failed.append("falta el modelo de risas (YAMNet)")
     if not failed:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
@@ -87,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__)
         return 2
     cmd, rest = argv[0], argv[1:]
-    if cmd in ("whisper", "diarize"):
+    if cmd in ("whisper", "diarize", "laughs"):
         return _run_script(_worker_script(cmd), rest)
     if cmd == "yt-dlp":
         import yt_dlp

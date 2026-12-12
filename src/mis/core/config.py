@@ -42,6 +42,8 @@ class Settings:
     # --- Podcasts (v0.9) ---
     podcast_model: str = "small"  # modelo de Whisper para indexar (rápido en CPU)
     podcast_keep_audio: bool = False  # conservar el mp3 tras indexar (si no, se escucha en línea)
+    podcast_summaries: bool = True  # resumen con Ollama al terminar cada episodio (v0.10)
+    podcast_laughs: bool = True  # detectar risas con YAMNet antes de borrar el audio (v0.10)
     podcast_export_dir: str = ""  # vacío = Documentos\Media Intelligence Studio\Podcasts
 
     # --- Traducción (Ollama local) ---

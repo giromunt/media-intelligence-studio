@@ -234,3 +234,6 @@ __marimo__/
 *.pt
 *.partial.*
 .burn_tmp/
+
+# Modelo de risas (lo genera la CI o packaging/build_yamnet.py)
+src/mis/assets/yamnet/

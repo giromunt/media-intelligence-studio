@@ -1,4 +1,4 @@
-# Estado de implementación — v0.9
+# Estado de implementación — v0.10
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
@@ -63,6 +63,18 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Reproductor integrado, editor sincronizado, estilos avanzados | pendiente (0.2) |
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | **v0.4** (ver abajo) |
+
+## Novedades v0.10 (risas y resúmenes de podcasts)
+
+| Función | Estado | Notas |
+|---|---|---|
+| Detección de risas con YAMNet (Google, Apache 2.0) en ONNX Runtime | probado con dobles · CI convierte y compara con TensorFlow · validar en Windows | `engines/laughs.py`, `worker/laugh_worker.py`. El modelo se convierte en la CI (`packaging/build_yamnet.py`) y va dentro del instalador: no se descarga nada en el PC. Se analiza el mismo WAV de Whisper antes de borrar el audio |
+| Curva de risas por minuto y momentos con más risas (separados 90 s, sin la música) | probado | clic en la curva o en el minuto para escuchar |
+| Resumen con Ollama: participantes, resumen breve y extenso, temas con minuto | probado con dobles · validar con Ollama real | por bloques de 10 min y un paso final con el título y la descripción del RSS. Si Ollama falla el episodio sigue indexado y se puede completar después |
+| Completar episodios ya indexados (sin repetir Whisper) | probado | «Marcar los que les falta resumen o risas». Las risas vuelven a descargar el audio un momento |
+| Resúmenes en el buscador y en la cabecera del TXT | probado | |
+
+Pruebas: `tests/test_v010.py` (7). Suite completa en Linux: 237 superadas, 2 omitidas.
 
 ## Novedades v0.9 (módulo de podcasts)
 

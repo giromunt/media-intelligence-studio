@@ -19,7 +19,7 @@ from mis.core.cancel import CancelledError, CancelToken
 from mis.core.errors import MISError
 from mis.i18n import tr
 from mis.podcasts import indexer
-from mis.podcasts.library import ERROR, NEW, QUEUED, Library
+from mis.podcasts.library import ERROR, INDEXED, NEW, QUEUED, Library
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ class PodcastQueue(QObject):
             if self._current is not None and (ids is None or self._current in ids) and self._cancel:
                 self._cancel.cancel()
         for eid in removed:
-            self.lib.set_status(eid, NEW)
+            self._restore(eid)
             self.changed.emit(eid)
 
     @property
@@ -158,13 +158,24 @@ class PodcastQueue(QObject):
             log.info("Episodio %s indexado: %s fragmentos", eid, n)
         except CancelledError:
             # cancelado por el usuario o al cerrar: al cerrar se queda «en cola» para reanudarse
-            self.lib.set_status(eid, QUEUED if self._stopping else NEW)
+            if self._stopping:
+                self.lib.set_status(eid, QUEUED)
+            else:
+                self._restore(eid)
         except MISError as exc:
             log.warning("Episodio %s: %s %s", eid, exc.message, exc.detail[-2000:])
-            self.lib.set_status(eid, ERROR, (exc.message + (" " + exc.hint if exc.hint else "")).strip())
+            self._restore(eid, (exc.message + (" " + exc.hint if exc.hint else "")).strip())
         except Exception as exc:  # noqa: BLE001 - nunca dejar un episodio «en curso»
             log.error("Episodio %s: error inesperado\n%s", eid, traceback.format_exc())
-            self.lib.set_status(eid, ERROR, tr("Error inesperado: {v}", v=type(exc).__name__))
+            self._restore(eid, tr("Error inesperado: {v}", v=type(exc).__name__))
+
+    def _restore(self, eid: int, error: str = "") -> None:
+        """Tras cancelar o fallar: un episodio ya transcrito sigue indexado (solo faltaba completar algo)."""
+        ep = self.lib.episode(eid)
+        if ep is not None and self.lib.transcript(eid):
+            self.lib.set_status(eid, INDEXED, error)
+        else:
+            self.lib.set_status(eid, ERROR if error else NEW, error)
 
 
 __all__ = ["PodcastQueue"]

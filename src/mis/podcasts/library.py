@@ -20,9 +20,9 @@ from mis.podcasts.feeds import Channel
 CHUNK_SECONDS = 30.0
 
 # Estados de un episodio
-NEW, QUEUED, DOWNLOADING, TRANSCRIBING, INDEXED, ERROR = (
-    "new", "queued", "downloading", "transcribing", "indexed", "error")
-ACTIVE = (QUEUED, DOWNLOADING, TRANSCRIBING)
+NEW, QUEUED, DOWNLOADING, TRANSCRIBING, SUMMARIZING, INDEXED, ERROR = (
+    "new", "queued", "downloading", "transcribing", "summarizing", "indexed", "error")
+ACTIVE = (QUEUED, DOWNLOADING, TRANSCRIBING, SUMMARIZING)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS podcasts(
@@ -79,6 +79,10 @@ class EpisodeRow:
     model: str
     language: str
     podcast_title: str = ""
+    description: str = ""
+    has_summary: bool = False
+    has_laughs: bool = False
+    summary_error: str = ""
 
     @property
     def active(self) -> bool:
@@ -165,6 +169,12 @@ class Library:
         cols = {r["name"] for r in self.db.execute("PRAGMA table_info(podcasts)")}
         if "archive_done" not in cols:  # v0.9.2: episodios antiguos de iVoox fuera del RSS
             self.db.execute("ALTER TABLE podcasts ADD COLUMN archive_done INTEGER DEFAULT 0")
+        ecols = {r["name"] for r in self.db.execute("PRAGMA table_info(episodes)")}
+        for col in ("summary", "summary_error", "laughs"):  # v0.10: resúmenes y risas
+            if col not in ecols:
+                self.db.execute(f"ALTER TABLE episodes ADD COLUMN {col} TEXT DEFAULT ''")
+        self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS summary_fts USING fts5("
+                        "episode_id UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')")
         self.db.commit()
 
     def close(self) -> None:
@@ -227,6 +237,8 @@ class Library:
     def remove_podcast(self, pid: int) -> None:
         with self._lock, self.db:
             self.db.execute("DELETE FROM chunks WHERE episode_id IN (SELECT id FROM episodes WHERE podcast_id=?)", (pid,))
+            self.db.execute("DELETE FROM summary_fts WHERE episode_id IN (SELECT id FROM episodes WHERE podcast_id=?)",
+                            (pid,))
             self.db.execute("DELETE FROM episodes WHERE podcast_id=?", (pid,))
             self.db.execute("DELETE FROM podcasts WHERE id=?", (pid,))
 
@@ -235,7 +247,8 @@ class Library:
         return EpisodeRow(r["id"], r["podcast_id"], r["guid"], r["title"] or "", r["number"], r["published"] or 0,
                           r["duration"] or 0, r["audio_url"] or "", r["link"] or "", r["status"] or NEW,
                           r["error"] or "", r["local_audio"] or "", r["model"] or "", r["language"] or "",
-                          r["ptitle"] if "ptitle" in r.keys() else "")
+                          r["ptitle"] if "ptitle" in r.keys() else "", r["description"] or "",
+                          bool(r["summary"]), bool(r["laughs"]), r["summary_error"] or "")
 
     def episodes(self, pid: int | None = None) -> list[EpisodeRow]:
         sql = "SELECT e.*, p.title AS ptitle FROM episodes e JOIN podcasts p ON p.id=e.podcast_id"
@@ -267,9 +280,10 @@ class Library:
     def reset_interrupted(self) -> list[int]:
         """Al abrir: los episodios que estaban en marcha vuelven a la cola (en orden)."""
         with self._lock, self.db:
-            rows = self.db.execute("SELECT id FROM episodes WHERE status IN (?,?,?) ORDER BY published DESC",
+            rows = self.db.execute("SELECT id FROM episodes WHERE status IN (?,?,?,?) ORDER BY published DESC",
                                    ACTIVE).fetchall()
             self.db.execute("UPDATE episodes SET status=? WHERE status IN (?,?)", (QUEUED, DOWNLOADING, TRANSCRIBING))
+            self.db.execute("UPDATE episodes SET status=? WHERE status=?", (QUEUED, SUMMARIZING))
         return [r["id"] for r in rows]
 
     def store_transcript(self, eid: int, segments: list[dict], model: str, language: str) -> int:
@@ -281,6 +295,41 @@ class Library:
             self.db.execute("UPDATE episodes SET status=?, error='', model=?, language=?, indexed_at=? WHERE id=?",
                             (INDEXED, model, language, time.time(), eid))
         return len(chunks)
+
+    def set_summary(self, eid: int, data: dict, text: str) -> None:
+        import json
+
+        with self._lock, self.db:
+            self.db.execute("UPDATE episodes SET summary=?, summary_error='' WHERE id=?",
+                            (json.dumps(data, ensure_ascii=False), eid))
+            self.db.execute("DELETE FROM summary_fts WHERE episode_id=?", (eid,))
+            self.db.execute("INSERT INTO summary_fts(episode_id, text) VALUES (?, ?)", (eid, text))
+
+    def set_summary_error(self, eid: int, message: str) -> None:
+        with self._lock, self.db:
+            self.db.execute("UPDATE episodes SET summary_error=? WHERE id=?", (message[:500], eid))
+
+    def set_laughs(self, eid: int, data: dict) -> None:
+        import json
+
+        with self._lock, self.db:
+            self.db.execute("UPDATE episodes SET laughs=? WHERE id=?", (json.dumps(data), eid))
+
+    def summary(self, eid: int) -> dict | None:
+        return self._json_col(eid, "summary")
+
+    def laughs(self, eid: int) -> dict | None:
+        return self._json_col(eid, "laughs")
+
+    def _json_col(self, eid: int, col: str) -> dict | None:
+        import json
+
+        with self._lock:
+            r = self.db.execute(f"SELECT {col} FROM episodes WHERE id=?", (eid,)).fetchone()
+        try:
+            return json.loads(r[0]) if r and r[0] else None
+        except ValueError:
+            return None
 
     def transcript(self, eid: int) -> list[tuple[float, float, str]]:
         with self._lock:
@@ -307,17 +356,33 @@ class Library:
                 rows = self.db.execute(sql, args).fetchall()
             except sqlite3.OperationalError:
                 return []
-        return [Hit(r["episode_id"], r["ptitle"], r["etitle"], r["number"], r["published"] or 0, r["start"], r["end"],
+        hits = [Hit(r["episode_id"], r["ptitle"], r["etitle"], r["number"], r["published"] or 0, r["start"], r["end"],
                     r["snip"], r["audio_url"] or "", r["local_audio"] or "") for r in rows]
+        # Coincidencias en los resúmenes: un resultado por episodio con start = -1
+        sql = ("SELECT s.episode_id, snippet(summary_fts, 1, '[', ']', '…', 24) AS snip, e.title AS etitle,"
+               " e.number, e.published, e.audio_url, e.local_audio, p.title AS ptitle FROM summary_fts s"
+               " JOIN episodes e ON e.id=s.episode_id JOIN podcasts p ON p.id=e.podcast_id WHERE summary_fts MATCH ?")
+        args = [q]
+        if pid is not None:
+            sql += " AND e.podcast_id=?"
+            args.append(pid)
+        with self._lock:
+            try:
+                rows = self.db.execute(sql + " ORDER BY e.published DESC", args).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+        summ = [Hit(r["episode_id"], r["ptitle"], r["etitle"], r["number"], r["published"] or 0, -1.0, -1.0,
+                    r["snip"], r["audio_url"] or "", r["local_audio"] or "") for r in rows]
+        return sorted(summ + hits, key=lambda h: (-h.published, h.episode_id, h.start))
 
     def stats(self) -> dict:
         with self._lock:
             r = self.db.execute(
                 "SELECT COUNT(*) AS n, SUM(status='indexed') AS ix, SUM(CASE WHEN status='indexed' THEN duration ELSE 0 END) AS secs,"
-                " SUM(status IN ('queued','downloading','transcribing')) AS active FROM episodes").fetchone()
+                " SUM(status IN ('queued','downloading','transcribing','summarizing')) AS active FROM episodes").fetchone()
         return {"episodes": r["n"] or 0, "indexed": r["ix"] or 0, "hours": (r["secs"] or 0) / 3600,
                 "active": r["active"] or 0}
 
 
 __all__ = ["Library", "Podcast", "EpisodeRow", "Hit", "chunk_segments", "fts_query",
-           "NEW", "QUEUED", "DOWNLOADING", "TRANSCRIBING", "INDEXED", "ERROR", "ACTIVE"]
+           "NEW", "QUEUED", "DOWNLOADING", "TRANSCRIBING", "SUMMARIZING", "INDEXED", "ERROR", "ACTIVE"]

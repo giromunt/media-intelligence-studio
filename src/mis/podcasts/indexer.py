@@ -21,7 +21,11 @@ from mis.core.config import Settings
 from mis.core.paths import safe_filename
 from mis.engines import fastwhisper
 from mis.i18n import tr
-from mis.podcasts.library import DOWNLOADING, TRANSCRIBING, EpisodeRow, Library, Podcast, chunk_segments
+from mis.core.cancel import CancelledError
+from mis.core.errors import MISError
+from mis.podcasts import summary as summary_mod
+from mis.podcasts.library import (DOWNLOADING, INDEXED, SUMMARIZING, TRANSCRIBING, EpisodeRow, Library, Podcast,
+                                  chunk_segments)
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +115,7 @@ def _clock(seconds: float) -> str:
 
 
 def export_txt(settings: Settings, pod: Podcast | None, ep: EpisodeRow, segments: list[dict],
-               model: str = "", language: str = "") -> Path:
+               model: str = "", language: str = "", summary: dict | None = None, laughs: dict | None = None) -> Path:
     """Escribe la transcripción completa en párrafos de ~30 s con su minuto. Devuelve la ruta."""
     ptitle = pod.title if pod else ep.podcast_title
     path = txt_path(settings, ptitle, ep)
@@ -125,6 +129,7 @@ def export_txt(settings: Settings, pod: Podcast | None, ep: EpisodeRow, segments
     lines.append(tr("Transcripción automática con Whisper ({model}, {lang}). Puede contener errores.",
                     model=model or "?", lang=language or "?"))
     lines.append("")
+    lines += summary_lines(summary, laughs, segments)
     for start, _end, text in chunk_segments(segments):
         lines.append(f"[{_clock(start)}] {text}")
         lines.append("")
@@ -132,6 +137,39 @@ def export_txt(settings: Settings, pod: Podcast | None, ep: EpisodeRow, segments
     tmp.write_text("\n".join(lines), encoding="utf-8-sig", newline="\r\n")  # CRLF también en Windows
     os.replace(tmp, path)
     return path
+
+
+def text_at(segments: list[dict], t0: float, t1: float, limit: int = 220) -> str:
+    text = " ".join(str(s.get("text", "")).strip() for s in segments
+                    if float(s.get("end", 0)) >= t0 - 2 and float(s.get("start", 0)) <= t1 + 2)
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def summary_lines(summary: dict | None, laughs: dict | None, segments: list[dict]) -> list[str]:
+    out: list[str] = []
+    if summary:
+        people = ", ".join(p["name"] + (f" ({p['role']})" if p.get("role") else "") for p in summary.get("participants", []))
+        if people:
+            out += [tr("Participantes: {v}", v=people), ""]
+        if summary.get("short"):
+            out += [tr("RESUMEN"), summary["short"], ""]
+        if summary.get("long"):
+            out += [tr("RESUMEN EXTENSO"), summary["long"], ""]
+        if summary.get("topics"):
+            out.append(tr("TEMAS"))
+            out += [f"[{_clock(t['start'])}] {t['title']}" for t in summary["topics"]]
+            out.append("")
+        out.append(tr("(Resumen automático con {model} a partir de la transcripción.)", model=summary.get("model") or "IA local"))
+        out.append("")
+    if laughs and laughs.get("moments"):
+        out.append(tr("MOMENTOS CON MÁS RISAS"))
+        best = sorted(laughs["moments"], key=lambda m: -m["score"])
+        for m in best:
+            out.append(f"[{_clock(m['start'])}] {text_at(segments, m['start'], m['end'])}")
+        out.append("")
+    if out:
+        out += [tr("TRANSCRIPCIÓN"), ""]
+    return out
 
 
 def export_existing(lib: Library, settings: Settings, only_missing: bool = True) -> int:
@@ -150,7 +188,7 @@ def export_existing(lib: Library, settings: Settings, only_missing: bool = True)
         try:
             data = json.loads(tpath.read_text(encoding="utf-8"))
             export_txt(settings, pod, ep, data.get("segments", []), data.get("meta", {}).get("model", ""),
-                       data.get("language", ""))
+                       data.get("language", ""), summary=lib.summary(ep.id), laughs=lib.laughs(ep.id))
             done += 1
         except (OSError, ValueError) as exc:
             log.warning("No se ha podido crear el TXT del episodio %s: %s", ep.id, exc)
@@ -164,65 +202,124 @@ def needs_model_download(settings: Settings) -> bool:
         and not fastwhisper.model_ready(settings, model)
 
 
+def needs_laughs(settings: Settings, ep: EpisodeRow) -> bool:
+    from mis.engines import laughs
+
+    return bool(settings.podcast_laughs) and not ep.has_laughs and laughs.available()
+
+
+def needs_summary(settings: Settings, ep: EpisodeRow) -> bool:
+    return bool(settings.podcast_summaries) and not ep.has_summary
+
+
+def pending_steps(settings: Settings, ep: EpisodeRow) -> list[str]:
+    """Lo que falta de un episodio: ``transcript``, ``laughs`` y/o ``summary``."""
+    steps = []
+    if ep.status != INDEXED or not transcript_path(settings, ep).is_file():
+        steps.append("transcript")
+    if needs_laughs(settings, ep):
+        steps.append("laughs")
+    if needs_summary(settings, ep):
+        steps.append("summary")
+    return steps
+
+
 def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: str = "",
                   cancel: CancelToken | None = None, progress: Progress | None = None,
                   factory=None, vocabulary: str = "") -> int:
-    """Indexa ``ep`` y devuelve cuántos fragmentos se han guardado."""
+    """Completa lo que falte del episodio (transcripción, risas, resumen). Devuelve los fragmentos indexados.
+
+    Orden: descargar → WAV 16 kHz → Whisper → risas (mismo WAV) → borrar el audio →
+    indexar → resumen con Ollama. Un fallo del resumen no estropea el indexado.
+    """
     from mis.engines import ffmpeg as ff
+    from mis.engines import laughs as laugh_engine
     from mis.engines.transcriber import TranscriptionRequest, Transcriber
 
     model = settings.podcast_model or "small"
     tpath = transcript_path(settings, ep)
     pod = lib.podcast(ep.podcast_id)
-    if tpath.is_file():  # ya transcrito antes (p. ej. se borró de la biblioteca)
-        data = json.loads(tpath.read_text(encoding="utf-8"))
-        segs, mdl, lang = data.get("segments", []), data.get("meta", {}).get("model", model), data.get("language") or language
-        export_txt(settings, pod, ep, segs, mdl, lang)
-        return lib.store_transcript(ep.id, segs, mdl, lang)
+    want_laughs = needs_laughs(settings, ep)
+    payload = json.loads(tpath.read_text(encoding="utf-8")) if tpath.is_file() else None
 
-    audio = Path(ep.local_audio) if ep.local_audio and Path(ep.local_audio).is_file() else episode_audio_path(settings, ep)
-    if not audio.is_file():
-        lib.set_status(ep.id, DOWNLOADING)
-        dl.download(ep.audio_url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
-    lib.set_status(ep.id, DOWNLOADING, local_audio=str(audio))
+    if payload is None or want_laughs:
+        audio = Path(ep.local_audio) if ep.local_audio and Path(ep.local_audio).is_file() else episode_audio_path(settings, ep)
+        if not audio.is_file():
+            lib.set_status(ep.id, DOWNLOADING)
+            dl.download(ep.audio_url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
+        lib.set_status(ep.id, DOWNLOADING, local_audio=str(audio))
+        tools = factory.ffmpeg() if factory else ff.FFmpegTools.from_settings(settings)
+        duration = ep.duration
+        try:
+            duration = float(ff.probe(tools, audio).get("duration") or 0) or duration
+        except Exception:  # noqa: BLE001 - la duración del feed basta para el progreso
+            log.info("ffprobe no ha podido leer %s", audio)
+        tpath.parent.mkdir(parents=True, exist_ok=True)
+        wav = tpath.with_name(f"{ep.id}.wav")
+        lib.set_status(ep.id, TRANSCRIBING, local_audio=str(audio))
+        if progress:
+            progress(None, tr("Preparando el audio"))
+        ff.extract_audio(tools, audio, wav, duration, cancel=cancel, progress=progress)
+        try:
+            if payload is None:
+                if needs_model_download(settings):
+                    if progress:
+                        progress(None, tr("Descargando el modelo «{model}» de Whisper", model=model))
+                    fastwhisper.download(settings, model, cancel=cancel)
+                transcriber = factory.transcriber() if factory else Transcriber(settings)
+                req = TranscriptionRequest(audio=wav, output=tpath.with_suffix(".tmp.json"), model=model,
+                                           language=language or None, duration=duration,
+                                           partial=tpath.with_suffix(".partial.jsonl"),
+                                           vocabulary=vocabulary[:400])
+                doc = transcriber.transcribe(req, cancel=cancel, progress=progress)
+                payload = {"language": doc.language, "meta": {**doc.meta, "model": model},
+                           "segments": [seg.to_dict() for seg in doc.segments]}
+                tpath.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                req.output.unlink(missing_ok=True)
+                req.partial.unlink(missing_ok=True)
+            if want_laughs:
+                try:
+                    detector = factory.laughs if factory and hasattr(factory, "laughs") else laugh_engine.detect
+                    raw = detector(wav, tpath.with_name(f"{ep.id}.risas.json"), cancel=cancel, progress=progress)
+                    lib.set_laughs(ep.id, laugh_engine.analyze(raw))
+                    tpath.with_name(f"{ep.id}.risas.json").unlink(missing_ok=True)
+                except CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - sin risas el episodio sigue siendo útil
+                    log.warning("Risas del episodio %s: %s", ep.id, exc)
+        finally:
+            wav.unlink(missing_ok=True)
+        if not settings.podcast_keep_audio:
+            audio.unlink(missing_ok=True)
+            lib.set_status(ep.id, TRANSCRIBING, local_audio="")
 
-    tools = factory.ffmpeg() if factory else ff.FFmpegTools.from_settings(settings)
-    duration = ep.duration
-    try:
-        duration = float(ff.probe(tools, audio).get("duration") or 0) or duration
-    except Exception:  # noqa: BLE001 - la duración del feed basta para el progreso
-        log.info("ffprobe no ha podido leer %s", audio)
-    wav = tpath.with_name(f"{ep.id}.wav")
-    lib.set_status(ep.id, TRANSCRIBING, local_audio=str(audio))
-    if progress:
-        progress(None, tr("Preparando el audio"))
-    ff.extract_audio(tools, audio, wav, duration, cancel=cancel, progress=progress)
-    try:
-        if needs_model_download(settings):
-            if progress:
-                progress(None, tr("Descargando el modelo «{model}» de Whisper", model=model))
-            fastwhisper.download(settings, model, cancel=cancel)
-        transcriber = factory.transcriber() if factory else Transcriber(settings)
-        req = TranscriptionRequest(audio=wav, output=tpath.with_suffix(".tmp.json"), model=model,
-                                   language=language or None, duration=duration,
-                                   partial=tpath.with_suffix(".partial.jsonl"),
-                                   vocabulary=vocabulary[:400])
-        doc = transcriber.transcribe(req, cancel=cancel, progress=progress)
-    finally:
-        wav.unlink(missing_ok=True)
-    payload = {"language": doc.language, "meta": {**doc.meta, "model": model},
-               "segments": [s.to_dict() for s in doc.segments]}
-    tpath.parent.mkdir(parents=True, exist_ok=True)
-    tpath.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    req.output.unlink(missing_ok=True)
-    req.partial.unlink(missing_ok=True)
-    export_txt(settings, pod, ep, payload["segments"], model, doc.language or language)
-    n = lib.store_transcript(ep.id, payload["segments"], model, doc.language or language)
-    if not settings.podcast_keep_audio:
-        audio.unlink(missing_ok=True)
-        lib.set_status(ep.id, "indexed", local_audio="")
+    segs = payload.get("segments", [])
+    mdl = payload.get("meta", {}).get("model", model)
+    lang = payload.get("language") or language
+    n = lib.store_transcript(ep.id, segs, mdl, lang)  # ya se puede buscar
+    ep = lib.episode(ep.id) or ep
+    if needs_summary(settings, ep) and segs:
+        lib.set_status(ep.id, SUMMARIZING)
+        try:
+            llm = factory.llm() if factory and hasattr(factory, "llm") else summary_mod.local_llm(settings)
+            data = summary_mod.summarize(llm, pod.title if pod else ep.podcast_title, ep.title, ep.description,
+                                         segs, lang or (pod.language if pod else "") or "es", cancel=cancel,
+                                         progress=progress)
+            lib.set_summary(ep.id, data, summary_mod.summary_text(data))
+        except CancelledError:
+            raise
+        except MISError as exc:
+            lib.set_summary_error(ep.id, exc.message + (" " + exc.hint if exc.hint else ""))
+            log.warning("Resumen del episodio %s: %s %s", ep.id, exc.message, exc.detail[-500:])
+        except Exception as exc:  # noqa: BLE001
+            lib.set_summary_error(ep.id, tr("Error inesperado: {v}", v=type(exc).__name__))
+            log.warning("Resumen del episodio %s", ep.id, exc_info=True)
+        finally:
+            lib.set_status(ep.id, INDEXED)
+        ep = lib.episode(ep.id) or ep
+    export_txt(settings, pod, ep, segs, mdl, lang, summary=lib.summary(ep.id), laughs=lib.laughs(ep.id))
     return n
 
 
 __all__ = ["index_episode", "export_txt", "export_existing", "txt_path", "export_root", "short_title", "library_path", "podcasts_dir", "episode_audio_path", "transcript_path",
-           "needs_model_download"]
+           "needs_model_download", "pending_steps", "needs_laughs", "needs_summary"]
