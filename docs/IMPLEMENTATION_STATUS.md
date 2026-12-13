@@ -76,7 +76,9 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 
 **Primer episodio real (TDC 24, 2 h 19 min, 0.10.0, 13 dic 2026):** risas + resumen en ~18 min tras Whisper (66 min). Problemas: (1) ningún momento de risa (curva casi a cero). La calibración de la CI con risas reales de ESC-50 mostró que una risa por debajo de la voz da 0,02–0,13 por marco y la voz sola < 0,01, así que el umbral de 0,12 sobre la media era demasiado alto. Corregido en 0.10.1 (umbral 0,02 por marco y suma en ventana de 6 s, marcos guardados para reanalizar). (2) Resumen con 64 «participantes» (incluidos mencionados y marcas) y 70 temas genéricos. Corregido en 0.10.1 (solo quien habla, máx. 6, «mencionados» aparte, 5–12 temas concretos, autor del canal en el contexto). Los análisis antiguos se marcan para rehacer.
 
-Pruebas: `tests/test_v010.py` (11). Suite completa en Linux: 237 superadas, 2 omitidas.
+**Comprobación 0.10.1/0.10.2 en el PC (13 dic 2026, TDC 24):** risas rehechas en ~30 s (volviendo a descargar el mp3): 3 momentos (min 14:42, 17:01, 2:15:46), máximo por marco 0,245, curva visible en la ficha. Resumen v3 (gemma3:4b, ~14 min): participantes = solo el invitado del título (Noel Ceballos), 10 mencionados, 14 temas uno por bloque de 0 a 130 min, resumen breve y extenso que recorren todo el episodio. Sigue habiendo nombres mal oídos entre los mencionados (límite del modelo de 4B y de la transcripción). La cola se reanudó en el 23 desde el 41 % (transcripción parcial).
+
+Pruebas: `tests/test_v010.py` (13). Suite completa en Linux: 242 superadas, 2 omitidas. Suite completa en Linux: 237 superadas, 2 omitidas.
 
 ## Novedades v0.9 (módulo de podcasts)
 
