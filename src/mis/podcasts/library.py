@@ -19,7 +19,7 @@ from mis.podcasts.feeds import Channel
 
 CHUNK_SECONDS = 30.0
 LAUGHS_VERSION = '"yamnet-2"'  # análisis de risas anterior a la calibración: se rehace
-SUMMARY_VERSION = '"v": 2'  # resúmenes con las indicaciones anteriores: se rehacen
+SUMMARY_VERSION = '"v": 3'  # resúmenes con las indicaciones anteriores: se rehacen
 
 # Estados de un episodio
 NEW, QUEUED, DOWNLOADING, TRANSCRIBING, SUMMARIZING, INDEXED, ERROR = (

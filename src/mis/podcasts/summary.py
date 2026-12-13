@@ -19,7 +19,7 @@ from mis.i18n import tr
 
 log = logging.getLogger(__name__)
 
-SUMMARY_VERSION = 2  # 2: participantes solo quien habla, mencionados aparte, temas concretos (máx. 12)
+SUMMARY_VERSION = 3  # 3: invitados del título, participantes comprobados en la transcripción, un tema por bloque
 BLOCK_SECONDS = 600.0
 MAX_BLOCK_CHARS = 14000
 LANG_NAMES = {"es": "castellano", "ca": "catalán", "en": "inglés", "fr": "francés", "it": "italiano",
@@ -44,12 +44,8 @@ FINAL_SCHEMA = {
         "mencionados": {"type": "array", "items": {"type": "string"}},
         "resumen_breve": {"type": "string"},
         "resumen_extenso": {"type": "string"},
-        "temas": {"type": "array", "items": {
-            "type": "object",
-            "properties": {"minuto": {"type": "string"}, "tema": {"type": "string"}},
-            "required": ["minuto", "tema"]}},
     },
-    "required": ["participantes", "mencionados", "resumen_breve", "resumen_extenso", "temas"],
+    "required": ["participantes", "mencionados", "resumen_breve", "resumen_extenso"],
 }
 
 BLOCK_SYSTEM = (
@@ -70,9 +66,8 @@ FINAL_SYSTEM = (
     "- «mencionados»: como mucho 10 personas de las que más se habla (actores, directores, famosos).\n"
     "- «resumen_breve»: 2 o 3 frases concretas que digan de qué va el episodio (el tema del título y lo más "
     "destacado), sin frases genéricas como «exploran una variedad de temas».\n"
-    "- «resumen_extenso»: de 3 a 6 párrafos cortos, en el orden del episodio, con ejemplos concretos.\n"
-    "- «temas»: entre 5 y 12 temas concretos en orden, uno por línea de las notas como mucho, cada uno con el "
-    "«minuto» de la nota en que empieza (hh:mm:ss tal como aparece en las notas). Junta los repetidos."
+    "- «resumen_extenso»: de 3 a 6 párrafos cortos que recorran TODO el episodio en orden, del principio al "
+    "final, con ejemplos concretos."
 )
 
 
@@ -119,6 +114,7 @@ def summarize(llm, podcast_title: str, episode_title: str, description: str, seg
     if not parts:
         raise ValueError("transcripción vacía")
     notes: list[str] = []
+    topics: list[dict] = []  # un tema por bloque de 10 min: cubre todo el episodio
     for k, (start, text) in enumerate(parts):
         if cancel is not None and cancel.cancelled:
             raise CancelledError()
@@ -129,6 +125,9 @@ def summarize(llm, podcast_title: str, episode_title: str, description: str, seg
         except Exception as exc:  # noqa: BLE001 - un bloque fallido no tumba el resumen
             log.warning("Resumen del bloque %s: %s", k, exc)
             continue
+        first = next((str(t).strip() for t in r.get("temas") or [] if str(t).strip()), "")
+        if first and _norm(first) not in {_norm(t["title"]) for t in topics}:
+            topics.append({"start": start, "title": first[:120]})
         temas = ", ".join(str(t) for t in (r.get("temas") or [])[:3])
         nombres = ", ".join(str(t) for t in (r.get("nombres") or [])[:5])
         notes.append(f"[{clock(start)}] {str(r.get('resumen', '')).strip()} Temas: {temas}. Nombres: {nombres}.")
@@ -142,23 +141,9 @@ def summarize(llm, podcast_title: str, episode_title: str, description: str, seg
             f"Descripción oficial: {description[:1500]}\n\n"
             "Notas por bloques:\n" + "\n".join(notes))
     r = llm.chat_json(FINAL_SYSTEM.format(lang=lang), user, FINAL_SCHEMA)
-    starts = [p[0] for p in parts]
-    topics: list[dict] = []
-    seen_titles: set[str] = set()
-    for t in (r.get("temas") or [])[:12]:
-        sec = parse_clock(str(t.get("minuto", "")))
-        if sec is None:
-            continue
-        sec = min(starts, key=lambda s: abs(s - sec))  # al inicio de bloque real más cercano
-        title = str(t.get("tema", "")).strip()
-        if title and title.lower() not in seen_titles:
-            seen_titles.add(title.lower())
-            topics.append({"start": sec, "title": title})
-    topics.sort(key=lambda t: t["start"])
-    people = [{"name": str(p.get("nombre", "")).strip(), "role": str(p.get("papel", "")).strip().lower()}
-              for p in r.get("participantes") or [] if str(p.get("nombre", "")).strip()
-              and "mencion" not in str(p.get("papel", "")).lower()][:6]
-    mentioned = [str(m).strip() for m in (r.get("mencionados") or []) if str(m).strip()][:10]
+    people = merge_participants(r.get("participantes") or [], guests_from_title(episode_title), segments)
+    mentioned = [str(m).strip() for m in (r.get("mencionados") or []) if str(m).strip()
+                 and _norm(str(m)) not in {_norm(p["name"]) for p in people}][:10]
     return {"v": SUMMARY_VERSION, "participants": people, "mentioned": mentioned, "short": str(r.get("resumen_breve", "")).strip(),
             "long": str(r.get("resumen_extenso", "")).strip(), "topics": topics,
             "model": getattr(llm, "model", ""), "language": language}
@@ -173,6 +158,44 @@ def local_llm(settings: Settings):
     return llm
 
 
+def _norm(text: str) -> str:
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", text or "")
+    return re.sub(r"\s+", " ", "".join(c for c in text if not unicodedata.combining(c))).strip().lower()
+
+
+def guests_from_title(title: str) -> list[str]:
+    """Invitados que el propio título anuncia: «… , con Paco Fox y Javier Arriola»."""
+    m = re.search(r"\bcon\s+(.+)$", title or "")
+    if not m:
+        return []
+    out = []
+    for part in re.split(r",|\s+y\s+|\s+e\s+|\s+&\s+", m.group(1)):
+        name = part.strip(" .\"'«»")
+        if name and name[0].isupper() and len(name.split()) <= 4:
+            out.append(name)
+    return out
+
+
+def merge_participants(model_people: list[dict], guests: list[str], segments: list[dict]) -> list[dict]:
+    """Invitados del título (fiables) + los que propone el modelo si su nombre sale en la transcripción."""
+    text = _norm(" ".join(str(s.get("text", "")) for s in segments))
+    people = [{"name": g, "role": "invitado"} for g in guests]
+    known = {_norm(g) for g in guests}
+    for p in model_people:
+        name = str(p.get("nombre", "")).strip()
+        role = _norm(str(p.get("papel", "")))
+        if not name or "mencion" in role or _norm(name) in known:
+            continue
+        last = _norm(name).split()[-1]
+        if len(last) < 3 or text.count(last) < 3:  # nombre que apenas aparece: probablemente inventado o mal oído
+            continue
+        known.add(_norm(name))
+        people.append({"name": name, "role": role or "colaborador"})
+    return people[:6]
+
+
 def summary_text(s: dict) -> str:
     """Texto plano para el buscador y el TXT."""
     people = ", ".join(p["name"] + (f" ({p['role']})" if p.get("role") else "") for p in s.get("participants", []))
@@ -181,4 +204,4 @@ def summary_text(s: dict) -> str:
     return "\n".join(x for x in (people, mentioned, s.get("short", ""), s.get("long", ""), topics) if x)
 
 
-__all__ = ["summarize", "blocks", "local_llm", "summary_text", "clock", "parse_clock"]
+__all__ = ["guests_from_title", "merge_participants", "summarize", "blocks", "local_llm", "summary_text", "clock", "parse_clock"]

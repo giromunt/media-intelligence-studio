@@ -69,21 +69,28 @@ class FakeLLM:
                     "resumen_extenso": "Primero presentan.\nLuego el giallo.",
                     "temas": [{"minuto": "00:00:00", "tema": "Presentación"},
                               {"minuto": "00:11:00", "tema": "El giallo"}, {"minuto": "sin hora", "tema": "x"}]}
-        return {"resumen": "Se habla de cine.", "temas": ["cine"], "nombres": ["Angel Cobon"]}
+        minute = user.split("Minuto ")[1][:8]
+        return {"resumen": "Se habla de cine.", "temas": [f"Tema {minute}", "cine"], "nombres": ["Angel Cobon"]}
 
 
 def _segments(minutes=25):
-    return [{"start": m * 60.0, "end": m * 60.0 + 50, "text": f"minuto {m} hablamos de giallo"} for m in range(minutes)]
+    return [{"start": m * 60.0, "end": m * 60.0 + 50, "text": f"minuto {m} hablamos de giallo con Ángel Codón"}
+            for m in range(minutes)]
 
 
 def test_summarize_in_blocks_and_snaps_topics():
     llm = FakeLLM()
-    res = summary.summarize(llm, "TDC", "11 - Fantaterror", "con Paco Fox", _segments(), "es", author="angelcodon")
+    res = summary.summarize(llm, "TDC", "11 - Fantaterror italiano, con Paco Fox y Domingo Dark Vinyl", "",
+                            _segments(), "es", author="angelcodon")
     assert len(llm.calls) == 4  # 3 bloques de 10 min + resultado final
     assert "Minuto 00:10:00" in llm.calls[1] and "con Paco Fox" in llm.calls[-1] and "angelcodon" in llm.calls[-1]
-    assert [t["start"] for t in res["topics"]] == [0.0, 600.0]  # 11:00 → inicio de bloque real (10:00)
-    assert res["participants"] == [{"name": "Ángel Codón", "role": "presentador"},
-                                   {"name": "Paco Fox", "role": "invitado"}]  # sin «mencionados»
+    # un tema por bloque, con el minuto en que empieza el bloque: cubre todo el episodio
+    assert res["topics"] == [{"start": 0.0, "title": "Tema 00:00:00"}, {"start": 600.0, "title": "Tema 00:10:00"},
+                             {"start": 1200.0, "title": "Tema 00:20:00"}]
+    # invitados del título primero, el presentador solo si su nombre sale en la transcripción, sin «mencionados»
+    assert res["participants"] == [{"name": "Paco Fox", "role": "invitado"},
+                                   {"name": "Domingo Dark Vinyl", "role": "invitado"},
+                                   {"name": "Ángel Codón", "role": "presentador"}]
     assert res["mentioned"] == ["Dario Argento", "Mario Bava"]
     assert res["short"].startswith("Hablan") and res["model"] == "gemma3:4b"
     assert "Paco Fox (invitado)" in summary.summary_text(res)
@@ -153,13 +160,13 @@ def test_index_episode_with_laughs_and_summary(tmp_path, settings, monkeypatch):
     assert lib.summary(ep.id)["participants"][0]["name"] == "Ángel Codón"
     assert not list((tmp_path / "ws" / "podcasts").rglob("*.mp3")) and not list((tmp_path / "ws").rglob("*.wav"))
     txt = indexer.txt_path(settings, "Los Aristócratas", row).read_text(encoding="utf-8-sig")
-    for head in ("Participantes: Ángel Codón (presentador), Paco Fox (invitado)",
+    for head in ("Participantes: Ángel Codón (presentador)",
                  "Se habla de: Dario Argento, Mario Bava", "RESUMEN\n",
-                 "RESUMEN EXTENSO", "TEMAS\n[00:00:00] Presentación", "MOMENTOS CON MÁS RISAS\n[00:05:",
+                 "RESUMEN EXTENSO", "MOMENTOS CON MÁS RISAS\n[00:05:", "TEMAS\n[00:00:00] Tema 00:00:00",
                  "TRANSCRIPCIÓN"):
         assert head in txt, head
     # el resumen también se encuentra en el buscador
-    hits = lib.search("fox")
+    hits = lib.search("argento")
     assert hits and hits[0].start == -1 and hits[0].episode_id == ep.id
     lib.close()
 
@@ -245,14 +252,14 @@ def test_details_panel(qtbot, tmp_path, settings, monkeypatch):
     assert "resumen" in page.estimate.text()
     page.episodes.setCurrentItem(page._items[a.id])
     html = page.details.toPlainText()
-    assert "Paco Fox" in html and "El giallo" in html and "Momentos con más risas" in html
+    assert "Ángel Codón" in html and "Dario Argento" in html and "Tema 00:10:00" in html and "Momentos con más risas" in html
     assert not page.curve.isHidden() and len(page.curve.curve) == 25
     played = []
     page.player.open = lambda ep, t: played.append((ep.id, t))
     page.curve.seek.emit(305.0)
     page._details_link(__import__("PySide6.QtCore", fromlist=["QUrl"]).QUrl("play:600.0"))
     assert played == [(a.id, 305.0), (a.id, 600.0)]
-    page.query.setText("fox")
+    page.query.setText("argento")
     page.run_search()
     child = page.results.topLevelItem(0).child(0)
     assert child.text(0) == "Resumen"
@@ -291,3 +298,14 @@ def test_old_summary_is_redone(tmp_path, settings):
     lib.set_summary(ep.id, data, summary.summary_text(data))
     assert lib.episode(ep.id).has_summary
     lib.close()
+
+
+def test_guests_from_title_and_participant_check():
+    assert summary.guests_from_title("TDC Podcast - 9 - Stand up comedy, con Denny Horror, Vera Montessori y Juan Pérez") \
+        == ["Denny Horror", "Vera Montessori", "Juan Pérez"]
+    assert summary.guests_from_title("Los Aristócratas - 113 - Charla del maratón Vincent Finch") == []
+    segs = [{"text": "Ceballos dice que sí, Ceballos insiste y Ceballos ríe. Bogart sale una vez."}]
+    people = summary.merge_participants(
+        [{"nombre": "Noel Ceballos", "papel": "Presentador"}, {"nombre": "Frank Rivera", "papel": "invitado"},
+         {"nombre": "Humphry Bogart", "papel": "Mención"}], ["Noel Ceballos"], segs)
+    assert people == [{"name": "Noel Ceballos", "role": "invitado"}]  # «Mención» con acento también fuera
