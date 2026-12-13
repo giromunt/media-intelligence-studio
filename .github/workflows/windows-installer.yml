@@ -114,8 +114,9 @@ jobs:
           python packaging/build_yamnet.py --out build/data/yamnet
       - name: Probar el detector de risas de la aplicación con el modelo
         run: |
-          pip install "onnxruntime>=1.17" numpy
+          pip install "onnxruntime>=1.17" numpy soundfile
           python packaging/laugh_check.py build/data/yamnet
+          python packaging/laugh_calibrate.py build/data/yamnet || echo "calibración no disponible"
 
   installer:
     name: Compilar el instalador
