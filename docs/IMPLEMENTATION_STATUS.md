@@ -74,7 +74,9 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Completar episodios ya indexados (sin repetir Whisper) | probado | «Marcar los que les falta resumen o risas». Las risas vuelven a descargar el audio un momento |
 | Resúmenes en el buscador y en la cabecera del TXT | probado | |
 
-Pruebas: `tests/test_v010.py` (7). Suite completa en Linux: 237 superadas, 2 omitidas.
+**Primer episodio real (TDC 24, 2 h 19 min, 0.10.0, 13 dic 2026):** risas + resumen en ~18 min tras Whisper (66 min). Problemas: (1) ningún momento de risa (curva casi a cero). La calibración de la CI con risas reales de ESC-50 mostró que una risa por debajo de la voz da 0,02–0,13 por marco y la voz sola < 0,01, así que el umbral de 0,12 sobre la media era demasiado alto. Corregido en 0.10.1 (umbral 0,02 por marco y suma en ventana de 6 s, marcos guardados para reanalizar). (2) Resumen con 64 «participantes» (incluidos mencionados y marcas) y 70 temas genéricos. Corregido en 0.10.1 (solo quien habla, máx. 6, «mencionados» aparte, 5–12 temas concretos, autor del canal en el contexto). Los análisis antiguos se marcan para rehacer.
+
+Pruebas: `tests/test_v010.py` (11). Suite completa en Linux: 237 superadas, 2 omitidas.
 
 ## Novedades v0.9 (módulo de podcasts)
 

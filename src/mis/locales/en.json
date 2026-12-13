@@ -781,6 +781,8 @@
  "Se ha encontrado una copia anterior de la aplicación en:\n{label}\n\n¿Quieres seguir usando sus trabajos y ajustes? No se moverá ni borrará nada de esa carpeta.": "A previous copy of the application was found in:\n{label}\n\nDo you want to keep using its jobs and settings? Nothing in that folder will be moved or deleted.",
  "Se ha producido un error inesperado, pero la aplicación sigue funcionando.\n\nDetalle: {exc}\n\nEl registro completo está en:\n{v}": "An unexpected error has occurred, but the application keeps working.\n\nDetail: {exc}\n\nThe full log is in:\n{v}",
  "Se ha producido un error inesperado.": "An unexpected error has occurred.",
+ "Se habla de": "Talked about",
+ "Se habla de: {v}": "Talked about: {v}",
  "Se han encontrado copias anteriores. ¿Cuál quieres seguir usando?": "Previous copies have been found. Which one do you want to keep using?",
  "Se quitará «{v}» y su índice de búsqueda de la biblioteca. Las transcripciones guardadas se conservan y se reutilizan si vuelves a añadirlo.\n\nQuitar?": "\"{v}\" and its search index will be removed from the library. Saved transcripts are kept and reused if you add it again.\n\nRemove?",
  "Se rehacen a petición del usuario: ": "Redone at the user's request: ",

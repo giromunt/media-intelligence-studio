@@ -150,7 +150,11 @@ def summary_lines(summary: dict | None, laughs: dict | None, segments: list[dict
     if summary:
         people = ", ".join(p["name"] + (f" ({p['role']})" if p.get("role") else "") for p in summary.get("participants", []))
         if people:
-            out += [tr("Participantes: {v}", v=people), ""]
+            out += [tr("Participantes: {v}", v=people)]
+        if summary.get("mentioned"):
+            out.append(tr("Se habla de: {v}", v=", ".join(summary["mentioned"])))
+        if people or summary.get("mentioned"):
+            out.append("")
         if summary.get("short"):
             out += [tr("RESUMEN"), summary["short"], ""]
         if summary.get("long"):
@@ -304,7 +308,7 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
             llm = factory.llm() if factory and hasattr(factory, "llm") else summary_mod.local_llm(settings)
             data = summary_mod.summarize(llm, pod.title if pod else ep.podcast_title, ep.title, ep.description,
                                          segs, lang or (pod.language if pod else "") or "es", cancel=cancel,
-                                         progress=progress)
+                                         progress=progress, author=pod.author if pod else "")
             lib.set_summary(ep.id, data, summary_mod.summary_text(data))
         except CancelledError:
             raise

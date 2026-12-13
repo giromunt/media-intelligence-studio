@@ -33,6 +33,23 @@ def test_analyze_finds_peaks_and_ignores_music():
     assert len(res["curve"]) == 20 and res["curve"][5] > res["curve"][0]
     assert 0 < res["share"] < 0.05
     assert laughs.analyze({"hop": 0.48, "laugh": []})["moments"] == []
+    assert res["moments"][0]["score"] <= 1.0 and max(m["score"] for m in res["moments"]) == 1.0
+    # se puede reanalizar con los marcos guardados, sin volver a descargar el audio
+    again = laughs.reanalyze(res)
+    assert [m["start"] for m in again["moments"]] == starts
+
+
+def test_analyze_finds_laughter_under_speech():
+    """Calibración de la CI: risa bajo la voz = 0,02–0,13 por marco. La voz sola < 0,01."""
+    hop, n = 0.48, 4000
+    laugh = [0.006] * n  # voz
+    for t in (400, 1500):  # dos risas de 4 s por debajo de la voz, ~0,08
+        for i in range(int(t / hop), int((t + 4) / hop)):
+            laugh[i] = 0.08
+    res = laughs.analyze({"hop": hop, "laugh": laugh})
+    assert [round(m["start"] / 60) for m in res["moments"]] == [7, 25]
+    flat = laughs.analyze({"hop": hop, "laugh": [0.009] * n})
+    assert flat["moments"] == []  # solo voz: ningún momento
 
 
 class FakeLLM:
@@ -44,8 +61,10 @@ class FakeLLM:
     def chat_json(self, system, user, schema=None, temperature=0.2, images=None):
         self.calls.append(user)
         if "Notas por bloques" in user:
-            return {"participantes": [{"nombre": "Ángel Codón", "papel": "presentador"},
-                                      {"nombre": "Paco Fox", "papel": "invitado"}],
+            return {"participantes": [{"nombre": "Ángel Codón", "papel": "Presentador"},
+                                      {"nombre": "Paco Fox", "papel": "invitado"},
+                                      {"nombre": "Nokia", "papel": "Mencionado"}],
+                    "mencionados": ["Dario Argento", "Mario Bava"],
                     "resumen_breve": "Hablan de cine de terror italiano.",
                     "resumen_extenso": "Primero presentan.\nLuego el giallo.",
                     "temas": [{"minuto": "00:00:00", "tema": "Presentación"},
@@ -59,11 +78,13 @@ def _segments(minutes=25):
 
 def test_summarize_in_blocks_and_snaps_topics():
     llm = FakeLLM()
-    res = summary.summarize(llm, "TDC", "11 - Fantaterror", "con Paco Fox", _segments(), "es")
+    res = summary.summarize(llm, "TDC", "11 - Fantaterror", "con Paco Fox", _segments(), "es", author="angelcodon")
     assert len(llm.calls) == 4  # 3 bloques de 10 min + resultado final
-    assert "Minuto 00:10:00" in llm.calls[1] and "con Paco Fox" in llm.calls[-1]
+    assert "Minuto 00:10:00" in llm.calls[1] and "con Paco Fox" in llm.calls[-1] and "angelcodon" in llm.calls[-1]
     assert [t["start"] for t in res["topics"]] == [0.0, 600.0]  # 11:00 → inicio de bloque real (10:00)
-    assert res["participants"][1] == {"name": "Paco Fox", "role": "invitado"}
+    assert res["participants"] == [{"name": "Ángel Codón", "role": "presentador"},
+                                   {"name": "Paco Fox", "role": "invitado"}]  # sin «mencionados»
+    assert res["mentioned"] == ["Dario Argento", "Mario Bava"]
     assert res["short"].startswith("Hablan") and res["model"] == "gemma3:4b"
     assert "Paco Fox (invitado)" in summary.summary_text(res)
     assert summary.parse_clock("1:02:03") == 3723 and summary.parse_clock("12:30") == 750
@@ -132,7 +153,8 @@ def test_index_episode_with_laughs_and_summary(tmp_path, settings, monkeypatch):
     assert lib.summary(ep.id)["participants"][0]["name"] == "Ángel Codón"
     assert not list((tmp_path / "ws" / "podcasts").rglob("*.mp3")) and not list((tmp_path / "ws").rglob("*.wav"))
     txt = indexer.txt_path(settings, "Los Aristócratas", row).read_text(encoding="utf-8-sig")
-    for head in ("Participantes: Ángel Codón (presentador), Paco Fox (invitado)", "RESUMEN\n",
+    for head in ("Participantes: Ángel Codón (presentador), Paco Fox (invitado)",
+                 "Se habla de: Dario Argento, Mario Bava", "RESUMEN\n",
                  "RESUMEN EXTENSO", "TEMAS\n[00:00:00] Presentación", "MOMENTOS CON MÁS RISAS\n[00:05:",
                  "TRANSCRIPCIÓN"):
         assert head in txt, head
@@ -250,3 +272,22 @@ def test_late_signals_after_shutdown_are_ignored(qtbot, tmp_path, settings):
     page._on_changed(1)  # antes: «Cannot operate on a closed database» al cerrar la app
     page._on_progress(1, 0.5, "x")
     page._refresh_all()
+
+
+def test_old_laughs_analysis_is_redone(tmp_path, settings):
+    lib, ep = _setup(tmp_path, settings)
+    lib.set_laughs(ep.id, {"model": "yamnet-1", "curve": [0.0], "moments": []})  # versión sin calibrar
+    assert not lib.episode(ep.id).has_laughs
+    lib.set_laughs(ep.id, laughs.analyze(_laugh_data(300, bursts=((100, 5),), music=())))
+    assert lib.episode(ep.id).has_laughs
+    lib.close()
+
+
+def test_old_summary_is_redone(tmp_path, settings):
+    lib, ep = _setup(tmp_path, settings)
+    lib.set_summary(ep.id, {"participants": [], "short": "viejo"}, "viejo")  # sin versión: indicaciones antiguas
+    assert not lib.episode(ep.id).has_summary
+    data = summary.summarize(FakeLLM(), "TDC", "x", "", _segments(3))
+    lib.set_summary(ep.id, data, summary.summary_text(data))
+    assert lib.episode(ep.id).has_summary
+    lib.close()

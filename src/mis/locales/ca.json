@@ -781,6 +781,8 @@
  "Se ha encontrado una copia anterior de la aplicación en:\n{label}\n\n¿Quieres seguir usando sus trabajos y ajustes? No se moverá ni borrará nada de esa carpeta.": "S'ha trobat una còpia anterior de l'aplicació a:\n{label}\n\nVols continuar fent servir les seves feines i configuració? No es mourà ni s'esborrarà res d'aquella carpeta.",
  "Se ha producido un error inesperado, pero la aplicación sigue funcionando.\n\nDetalle: {exc}\n\nEl registro completo está en:\n{v}": "S'ha produït un error inesperat, però l'aplicació continua funcionant.\n\nDetall: {exc}\n\nEl registre complet és a:\n{v}",
  "Se ha producido un error inesperado.": "S'ha produït un error inesperat.",
+ "Se habla de": "Es parla de",
+ "Se habla de: {v}": "Es parla de: {v}",
  "Se han encontrado copias anteriores. ¿Cuál quieres seguir usando?": "S'han trobat còpies anteriors. Quina vols continuar fent servir?",
  "Se quitará «{v}» y su índice de búsqueda de la biblioteca. Las transcripciones guardadas se conservan y se reutilizan si vuelves a añadirlo.\n\nQuitar?": "Es traurà «{v}» i el seu índex de cerca de la biblioteca. Les transcripcions desades es conserven i es reutilitzen si el tornes a afegir.\n\nVols treure'l?",
  "Se rehacen a petición del usuario: ": "Es refan a petició de l'usuari: ",

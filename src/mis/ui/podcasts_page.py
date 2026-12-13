@@ -778,6 +778,8 @@ class PodcastsPage(QWidget):
                                for p in summ.get("participants", []))
             if people:
                 parts.append(f"<p><b>{esc(tr('Participantes'))}:</b> {people}</p>")
+            if summ.get("mentioned"):
+                parts.append(f"<p><b>{esc(tr('Se habla de'))}:</b> {esc(', '.join(summ['mentioned']))}</p>")
             if summ.get("short"):
                 parts.append(f"<p>{esc(summ['short'])}</p>")
             if summ.get("long"):

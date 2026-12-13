@@ -22,7 +22,7 @@ from mis.core.process import child_env, run_process
 from mis.engines import tools
 from mis.i18n import tr
 
-MODEL_VERSION = "yamnet-1"
+MODEL_VERSION = "yamnet-2"
 
 
 def model_dir() -> Path:
@@ -78,43 +78,66 @@ class Moment:
         return {"start": round(self.start, 2), "end": round(self.end, 2), "score": round(self.score, 3)}
 
 
+# Calibración (CI, packaging/laugh_calibrate.py, risas reales de ESC-50): la voz sola
+# nunca pasa de ~0,01, una risa sola da 0,15–0,9 y una risa por debajo de alguien que
+# habla, 0,02–0,13. Por eso cuenta todo lo que supera FLOOR y los momentos se ordenan
+# por la suma de risa en una ventana, no por la media (que se diluía con la voz).
+FLOOR = 0.02
+MIN_PEAK = 0.12  # suma mínima en la ventana para considerarlo un momento de risa
+
+
 def analyze(data: dict, top: int = 8, window_s: float = 6.0, min_gap_s: float = 90.0,
-            threshold: float = 0.12, bin_s: float = 60.0) -> dict:
+            bin_s: float = 60.0) -> dict:
     """Curva de risas por minuto y los ``top`` momentos con más risas (separados ``min_gap_s``)."""
     hop = float(data.get("hop") or 0.48)
     laugh = [float(x) for x in data.get("laugh") or []]
     music = [float(x) for x in data.get("music") or []] + [0.0] * len(laugh)
     # La música (sintonía, cortinillas) no cuenta como risa aunque el modelo dude
-    eff = [lv if not (music[i] > 0.6 and music[i] > lv) else 0.0 for i, lv in enumerate(laugh)]
+    laugh = [lv if not (music[i] > 0.5 and music[i] > lv) else 0.0 for i, lv in enumerate(laugh)]
+    eff = [max(0.0, lv - FLOOR) for lv in laugh]
     n = len(eff)
     per_bin = max(1, int(round(bin_s / hop)))
-    curve = [round(sum(eff[i:i + per_bin]) / len(eff[i:i + per_bin]), 3) for i in range(0, n, per_bin)]
+    curve = [round(sum(eff[i:i + per_bin]), 3) for i in range(0, n, per_bin)]
     w = max(1, int(round(window_s / hop)))
     sums = [0.0] * n
     acc = 0.0
-    for i in range(n):  # media móvil centrada en cada marco
+    for i in range(n):  # suma móvil de las últimas w ventanas
         acc += eff[i]
         if i >= w:
             acc -= eff[i - w]
-        sums[i] = acc / min(i + 1, w)
+        sums[i] = acc
     gap = int(round(min_gap_s / hop))
     taken: list[Moment] = []
     blocked = [False] * n
-    order = sorted(range(n), key=lambda i: -sums[i])
-    for i in order:
-        if len(taken) >= top or sums[i] < threshold:
+    for i in sorted(range(n), key=lambda i: -sums[i]):
+        if len(taken) >= top or sums[i] < MIN_PEAK:
             break
         if blocked[i]:
             continue
-        end_i = i
         start_i = max(0, i - w + 1)
-        taken.append(Moment(start_i * hop, end_i * hop + 0.96, sums[i]))
+        taken.append(Moment(start_i * hop, i * hop + 0.96, sums[i]))
         for j in range(max(0, i - gap), min(n, i + gap + 1)):
             blocked[j] = True
+    best = max((m.score for m in taken), default=1.0) or 1.0
+    for m in taken:  # intensidad relativa al momento más fuerte del episodio
+        m.score = m.score / best
     taken.sort(key=lambda m: m.start)
-    share = sum(1 for v in eff if v >= 0.3) / n if n else 0.0
-    return {"model": MODEL_VERSION, "bin": bin_s, "curve": curve, "moments": [m.to_dict() for m in taken],
-            "share": round(share, 4)}
+    share = sum(1 for v in laugh if v >= 0.05) / n if n else 0.0
+    # Marcos con algo de risa, en forma dispersa: permite reanalizar sin volver a descargar
+    sparse = [[i, round(v, 3)] for i, v in enumerate(laugh) if v >= 0.01]
+    return {"model": MODEL_VERSION, "bin": bin_s, "hop": hop, "frames": n, "curve": curve,
+            "moments": [m.to_dict() for m in taken], "share": round(share, 4), "sparse": sparse,
+            "max": round(max(laugh, default=0.0), 3)}
 
 
-__all__ = ["available", "detect", "analyze", "model_dir", "Moment", "MODEL_VERSION"]
+def reanalyze(stored: dict) -> dict:
+    """Vuelve a calcular la curva y los momentos con los marcos guardados (``sparse``)."""
+    n = int(stored.get("frames") or 0)
+    laugh = [0.0] * n
+    for i, v in stored.get("sparse") or []:
+        if 0 <= i < n:
+            laugh[i] = float(v)
+    return analyze({"hop": stored.get("hop", 0.48), "laugh": laugh})
+
+
+__all__ = ["available", "detect", "analyze", "reanalyze", "FLOOR", "model_dir", "Moment", "MODEL_VERSION"]

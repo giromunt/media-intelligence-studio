@@ -18,6 +18,8 @@ from pathlib import Path
 from mis.podcasts.feeds import Channel
 
 CHUNK_SECONDS = 30.0
+LAUGHS_VERSION = '"yamnet-2"'  # análisis de risas anterior a la calibración: se rehace
+SUMMARY_VERSION = '"v": 2'  # resúmenes con las indicaciones anteriores: se rehacen
 
 # Estados de un episodio
 NEW, QUEUED, DOWNLOADING, TRANSCRIBING, SUMMARIZING, INDEXED, ERROR = (
@@ -248,7 +250,7 @@ class Library:
                           r["duration"] or 0, r["audio_url"] or "", r["link"] or "", r["status"] or NEW,
                           r["error"] or "", r["local_audio"] or "", r["model"] or "", r["language"] or "",
                           r["ptitle"] if "ptitle" in r.keys() else "", r["description"] or "",
-                          bool(r["summary"]), bool(r["laughs"]), r["summary_error"] or "")
+                          SUMMARY_VERSION in (r["summary"] or ""), LAUGHS_VERSION in (r["laughs"] or ""), r["summary_error"] or "")
 
     def episodes(self, pid: int | None = None) -> list[EpisodeRow]:
         sql = "SELECT e.*, p.title AS ptitle FROM episodes e JOIN podcasts p ON p.id=e.podcast_id"
