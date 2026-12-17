@@ -13,6 +13,7 @@ import logging
 import re
 from typing import Callable
 
+from mis.core import pause
 from mis.core.cancel import CancelledError, CancelToken
 from mis.core.config import Settings
 from mis.i18n import tr
@@ -116,6 +117,7 @@ def summarize(llm, podcast_title: str, episode_title: str, description: str, seg
     notes: list[str] = []
     topics: list[dict] = []  # un tema por bloque de 10 min: cubre todo el episodio
     for k, (start, text) in enumerate(parts):
+        pause.wait_if_paused(cancel)  # en pausa, el resumen espera entre bloques
         if cancel is not None and cancel.cancelled:
             raise CancelledError()
         if progress:

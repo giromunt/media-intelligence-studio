@@ -238,6 +238,13 @@ class MainWindow(QMainWindow):
         new.clicked.connect(self.new_for_module)
         lay.addWidget(new)
         lay.addSpacing(10)
+        # Pausa global: congela lo que se está procesando (vídeos y podcasts) para usar el PC
+        self.pause_btn = QPushButton(tr("Pausar"))
+        self.pause_btn.setToolTip(tr("Congela la transcripción en curso para usar el PC. Al reanudar sigue "
+                                     "exactamente donde estaba."))
+        self.pause_btn.clicked.connect(self.toggle_pause)
+        self.pause_btn.setVisible(False)
+        lay.addWidget(self.pause_btn)
         self.diag_btn = QPushButton(tr("Comprobando…"))
         self.diag_btn.setToolTip(tr("Estado de FFmpeg, yt-dlp, Whisper y Ollama"))
         self.diag_btn.clicked.connect(self.show_diagnostics)
@@ -331,6 +338,7 @@ class MainWindow(QMainWindow):
 
             self.podcasts = PodcastsPage(lambda: self.settings, other_busy=self.queue.busy)
             self.podcasts.counts_changed.connect(self._update_home)
+            self.podcasts.notify.connect(lambda m: self.status_label.setText(tr("Podcasts · {v}", v=m)))
             self.pages.addWidget(self.podcasts)
         return self.podcasts
 
@@ -744,6 +752,29 @@ class MainWindow(QMainWindow):
     def _tick(self) -> None:
         if self.queue.current and self.current_id() == self.queue.current:
             self.view._tick()
+        self._update_pause_btn()
+
+    def _busy_anywhere(self) -> bool:
+        return self.queue.busy() or (self.podcasts is not None and self.podcasts.busy())
+
+    def _update_pause_btn(self) -> None:
+        from mis.core import pause
+
+        paused = pause.is_paused()
+        self.pause_btn.setVisible(paused or self._busy_anywhere())
+        self.pause_btn.setText(tr("Reanudar") if paused else tr("Pausar"))
+        self.pause_btn.setProperty("kind", "primary" if paused else "")
+        self.pause_btn.style().unpolish(self.pause_btn)
+        self.pause_btn.style().polish(self.pause_btn)
+
+    def toggle_pause(self) -> None:
+        from mis.core import pause
+
+        paused = pause.toggle()
+        self.status_label.setText(
+            tr("En pausa: lo que se estaba procesando está congelado y no usa CPU. Pulsa «Reanudar» para seguir.")
+            if paused else tr("Reanudado."))
+        self._update_pause_btn()
 
     # ------------------------------------------------------------------
     # Arrastrar y soltar
@@ -800,6 +831,9 @@ class MainWindow(QMainWindow):
                 return
         self.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode()
         self._save_settings()
+        from mis.core import pause
+
+        pause.resume()  # los procesos congelados deben poder terminar
         self.queue.shutdown()
         if self.podcasts is not None:
             self.podcasts.shutdown()

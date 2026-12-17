@@ -44,6 +44,8 @@ class Settings:
     podcast_keep_audio: bool = False  # conservar el mp3 tras indexar (si no, se escucha en línea)
     podcast_summaries: bool = True  # resumen con Ollama al terminar cada episodio (v0.10)
     podcast_laughs: bool = True  # detectar risas con YAMNet antes de borrar el audio (v0.10)
+    podcast_check_on_start: bool = True  # al abrir, buscar episodios nuevos y actualizar escuchas (v0.11)
+    podcast_auto_index_new: bool = False  # poner en cola los episodios nuevos que encuentre (v0.11)
     podcast_export_dir: str = ""  # vacío = Documentos\Media Intelligence Studio\Podcasts
 
     # --- Traducción (Ollama local) ---

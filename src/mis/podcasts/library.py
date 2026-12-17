@@ -85,6 +85,9 @@ class EpisodeRow:
     has_summary: bool = False
     has_laughs: bool = False
     summary_error: str = ""
+    likes: int | None = None
+    listens: int | None = None
+    comments: int | None = None
 
     @property
     def active(self) -> bool:
@@ -175,6 +178,9 @@ class Library:
         for col in ("summary", "summary_error", "laughs"):  # v0.10: resúmenes y risas
             if col not in ecols:
                 self.db.execute(f"ALTER TABLE episodes ADD COLUMN {col} TEXT DEFAULT ''")
+        for col in ("likes", "comments", "listens"):  # v0.11: cifras de iVoox
+            if col not in ecols:
+                self.db.execute(f"ALTER TABLE episodes ADD COLUMN {col} INTEGER")
         self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS summary_fts USING fts5("
                         "episode_id UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')")
         self.db.commit()
@@ -200,6 +206,7 @@ class Library:
                     " VALUES (?,?,?,?,?,?,?,?,?)",
                     (ch.feed_url, source_url, ch.title, ch.author, ch.language, ch.image, ch.link, now, now)).lastrowid
             new = 0
+            new_ids: list[int] = []
             for e in ch.episodes:
                 cur = self.db.execute(
                     "INSERT OR IGNORE INTO episodes(podcast_id, guid, title, number, published, duration, audio_url,"
@@ -207,12 +214,39 @@ class Library:
                     (pid, e.guid, e.title, e.number, e.published, e.duration, e.audio_url, e.link, e.description, now))
                 if cur.rowcount:
                     new += 1
+                    new_ids.append(cur.lastrowid)
                 else:  # el enlace del audio puede cambiar (iVoox firma las URL)
                     self.db.execute(
                         "UPDATE episodes SET title=?, audio_url=?, duration=CASE WHEN ?>0 THEN ? ELSE duration END"
                         " WHERE podcast_id=? AND guid=?",
                         (e.title, e.audio_url, e.duration, e.duration, pid, e.guid))
+        if getattr(ch, "stats", None):
+            self.set_stats(pid, ch.stats)
+        self.last_new_ids = new_ids  # para indexar automáticamente los episodios nuevos
         return pid, new
+
+    def set_stats(self, pid: int, stats: dict) -> int:
+        """Guarda «me gusta», comentarios y escuchas de iVoox (id de iVoox → tupla). Devuelve cuántos."""
+        if not stats:
+            return 0
+        import re as _re
+
+        with self._lock, self.db:
+            rows = self.db.execute("SELECT id, guid, audio_url, link FROM episodes WHERE podcast_id=?", (pid,)).fetchall()
+            n = 0
+            for r in rows:
+                iid = None
+                for text in (r["guid"], r["audio_url"], r["link"]):
+                    m = _re.search(r"ivoox\.com/(\d+)$", text or "") or _re.search(r"_(?:mf|rf|md)_(\d+)_", text or "")
+                    if m:
+                        iid = m.group(1)
+                        break
+                if iid in stats:
+                    likes, comments, listens = stats[iid]
+                    self.db.execute("UPDATE episodes SET likes=?, comments=?, listens=? WHERE id=?",
+                                    (likes, comments, listens, r["id"]))
+                    n += 1
+        return n
 
     def podcasts(self) -> list[Podcast]:
         with self._lock:
@@ -250,7 +284,8 @@ class Library:
                           r["duration"] or 0, r["audio_url"] or "", r["link"] or "", r["status"] or NEW,
                           r["error"] or "", r["local_audio"] or "", r["model"] or "", r["language"] or "",
                           r["ptitle"] if "ptitle" in r.keys() else "", r["description"] or "",
-                          SUMMARY_VERSION in (r["summary"] or ""), LAUGHS_VERSION in (r["laughs"] or ""), r["summary_error"] or "")
+                          SUMMARY_VERSION in (r["summary"] or ""), LAUGHS_VERSION in (r["laughs"] or ""), r["summary_error"] or "",
+                          r["likes"], r["listens"], r["comments"])
 
     def episodes(self, pid: int | None = None) -> list[EpisodeRow]:
         sql = "SELECT e.*, p.title AS ptitle FROM episodes e JOIN podcasts p ON p.id=e.podcast_id"

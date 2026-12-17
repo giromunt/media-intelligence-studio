@@ -1,4 +1,4 @@
-# Estado de implementación — v0.10
+# Estado de implementación — v0.11
 
 Estados: **probado** (ejecutado con éxito en el entorno de desarrollo), **parcial**, **pendiente**, **bloqueado**, **validar en Windows** (implementado y probado en Linux, falta comprobarlo en el equipo real).
 
@@ -63,6 +63,16 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Reproductor integrado, editor sincronizado, estilos avanzados | pendiente (0.2) |
 | Cola persistente entre sesiones | parcial: los trabajos persisten y se reanudan manualmente |
 | Capturas, análisis visual, informes DOCX/PDF | **v0.4** (ver abajo) |
+
+## Novedades v0.11
+
+| Función | Estado | Notas |
+|---|---|---|
+| Pausa global («Pausar / Reanudar» en la barra superior) | probado en Linux (SIGSTOP) · validar en Windows | `core/pause.py`. Congela los procesos hijo en marcha con su árbol (Windows: NtSuspendProcess, descendientes por Toolhelp32 y hora de creación) y las colas no empiezan nada nuevo. Descargas y resúmenes esperan en el siguiente punto seguro |
+| Al abrir, buscar episodios nuevos y actualizar cifras | probado (offscreen) | 6 s después de abrir, en segundo plano. Opción para ponerlos en cola automáticamente (desactivada por defecto) |
+| Escuchas, «me gusta» y comentarios de iVoox | probado con HTML real de iVoox (dic. 2026) | se leen de las páginas del canal (cifras redondeadas como en la web: 8,7k). Columnas ordenables. Si la web cambia, el RSS sigue funcionando |
+
+Pruebas: `tests/test_v011.py` (6). Suite completa en Linux: 249 superadas, 2 omitidas.
 
 ## Novedades v0.10 (risas y resúmenes de podcasts)
 

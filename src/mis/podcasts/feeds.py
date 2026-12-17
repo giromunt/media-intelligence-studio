@@ -55,6 +55,7 @@ class Channel:
     image: str = ""
     link: str = ""
     episodes: list[Episode] = field(default_factory=list)
+    stats: dict = field(default_factory=dict)  # id de iVoox → (me gusta, comentarios, escuchas)
 
 
 def http_fetch(url: str, timeout: float = 30) -> tuple[str, bytes]:
@@ -283,34 +284,74 @@ def dt_parse(text: str) -> float:
 
 
 def load_channel_full(url: str, fetch: Fetch = http_fetch, known: list[str] | None = None,
-                      archive: bool = True, progress=None, cancel=None, delay: float = 0.25) -> tuple[Channel, bool]:
-    """RSS + (si iVoox lo ha llenado) episodios antiguos de las páginas del canal.
+                      archive: bool = True, progress=None, cancel=None, delay: float = 0.25,
+                      stats: bool = True) -> tuple[Channel, bool]:
+    """RSS + escuchas y «me gusta» de iVoox + (si iVoox lo ha llenado) episodios antiguos.
 
     Devuelve ``(canal, archivo_revisado)``. ``known`` son textos de episodios ya guardados
-    (guid, audio o enlace) para no volver a leer sus páginas.
+    (guid, audio o enlace) para no volver a leer sus páginas. Las cifras quedan en
+    ``canal.stats`` (id de iVoox → (me gusta, comentarios, escuchas)). Si las páginas del
+    canal no se pueden leer, el RSS sigue valiendo.
     """
     ch = load_channel(url, fetch)
-    if not (archive and needs_archive(ch)):
+    want_archive = archive and needs_archive(ch)
+    listing: list[dict] | None = None
+    if ivoox_program_id(ch) and (stats or want_archive):
+        try:
+            listing = ivoox_listing(ch, fetch, progress, cancel, delay)
+            ch.stats = {it["id"]: (it["likes"], it["comments"], it["listens"]) for it in listing}
+        except MISError:
+            listing = None
+    if not want_archive:
         return ch, False
     ids = {i for i in (ivoox_episode_id(e) for e in ch.episodes) if i}
     for text in known or []:
         m = re.search(r"ivoox\.com/(\d+)(?:\s|$)", text) or re.search(r"_(?:mf|rf|md)_(\d+)_", text)
         if m:
             ids.add(m.group(1))
-    ch.episodes.extend(ivoox_archive(ch, ids, fetch, progress=progress, cancel=cancel, delay=delay))
+    ch.episodes.extend(ivoox_archive(ch, ids, fetch, progress=progress, cancel=cancel, delay=delay,
+                                     listing=listing))
     return ch, not (cancel is not None and cancel.cancelled)
 
 
-def ivoox_archive(ch: Channel, known_ids: set[str], fetch: Fetch = http_fetch, progress=None,
-                  cancel=None, delay: float = 0.25, max_pages: int = 300) -> list[Episode]:
-    """Episodios públicos del canal en iVoox que no están en ``known_ids`` (del más nuevo al más antiguo)."""
+_STAT = re.compile(r'<div class="(?:[^"]*\s)?stat"[^>]*>.*?<span class="text-gray"[^>]*>\s*([^<]+?)\s*</span>', re.S)
+
+
+def parse_count(text: str | None) -> int | None:
+    """«158» → 158, «8.7k» → 8700, «15,8k» → 15800, «1.2M» → 1200000."""
+    t = (text or "").strip().lower().replace(" ", "")
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)([km]?)", t)
+    if not m:
+        return None
+    num = float(m.group(1).replace(",", "."))
+    if not m.group(2) and re.fullmatch(r"\d{1,3}([.,]\d{3})+", t):  # «1.234» = mil doscientos
+        num = float(re.sub(r"[.,]", "", t))
+    return int(round(num * {"": 1, "k": 1000, "m": 1_000_000}[m.group(2)]))
+
+
+def parse_listing(html_text: str) -> list[dict]:
+    """Episodios de una página de canal de iVoox con sus «me gusta», comentarios y escuchas."""
+    heads = list(_LIST_ITEM.finditer(html_text))
+    out = []
+    for k, m in enumerate(heads):
+        block = html_text[m.end(): heads[k + 1].start() if k + 1 < len(heads) else len(html_text)]
+        values = [parse_count(v) for v in _STAT.findall(block)]
+        likes, comments, listens = (values + [None, None, None])[:3]
+        out.append({"id": m.group(2), "link": "https://www.ivoox.com" + m.group(1),
+                    "title": html.unescape(m.group(3)), "likes": likes, "comments": comments, "listens": listens})
+    return out
+
+
+def ivoox_listing(ch: Channel, fetch: Fetch = http_fetch, progress=None, cancel=None, delay: float = 0.25,
+                  max_pages: int = 300) -> list[dict]:
+    """Todas las páginas del canal en iVoox (20 episodios por página), del más nuevo al más antiguo."""
     import time as _time
 
     pid = ivoox_program_id(ch)
     if not pid:
         return []
     base = ch.link if re.search(r"_sq_f\d+_1\.html", ch.link or "") else f"https://www.ivoox.com/podcast_sq_f{pid}_1.html"
-    found: list[tuple[str, str, str]] = []  # (id, enlace, título)
+    items: list[dict] = []
     seen: set[str] = set()
     for n in range(1, max_pages + 1):
         if cancel is not None and cancel.cancelled:
@@ -322,17 +363,27 @@ def ivoox_archive(ch: Channel, known_ids: set[str], fetch: Fetch = http_fetch, p
             if n == 1:
                 raise
             break  # la página siguiente ya no existe
-        items = _LIST_ITEM.findall(data.decode("utf-8", "replace"))
-        fresh = [(i, href, html.unescape(t)) for href, i, t in items if i not in seen]
+        fresh = [it for it in parse_listing(data.decode("utf-8", "replace")) if it["id"] not in seen]
         if not fresh:
             break
-        for i, href, title in fresh:
-            seen.add(i)
-            if i not in known_ids:
-                found.append((i, "https://www.ivoox.com" + href, title))
+        for it in fresh:
+            seen.add(it["id"])
+            items.append(it)
         if progress:
-            progress(tr("Buscando episodios antiguos en iVoox: página {v}", v=n))
+            progress(tr("Leyendo el canal en iVoox: página {v}", v=n))
         _time.sleep(delay)
+    return items
+
+
+def ivoox_archive(ch: Channel, known_ids: set[str], fetch: Fetch = http_fetch, progress=None,
+                  cancel=None, delay: float = 0.25, max_pages: int = 300,
+                  listing: list[dict] | None = None) -> list[Episode]:
+    """Episodios públicos del canal en iVoox que no están en ``known_ids`` (del más nuevo al más antiguo)."""
+    import time as _time
+
+    if listing is None:
+        listing = ivoox_listing(ch, fetch, progress, cancel, delay, max_pages)
+    found = [(it["id"], it["link"], it["title"]) for it in listing if it["id"] not in known_ids]
     episodes: list[Episode] = []
     for k, (i, link, title) in enumerate(found, 1):
         if cancel is not None and cancel.cancelled:
@@ -358,6 +409,6 @@ def ivoox_archive(ch: Channel, known_ids: set[str], fetch: Fetch = http_fetch, p
     return episodes
 
 
-__all__ = ["load_channel_full", "ivoox_archive", "needs_archive", "ivoox_episode_id", "ivoox_program_id", "IVOOX_FEED_CAP",
+__all__ = ["parse_count", "parse_listing", "ivoox_listing", "load_channel_full", "ivoox_archive", "needs_archive", "ivoox_episode_id", "ivoox_program_id", "IVOOX_FEED_CAP",
            "Channel", "Episode", "resolve_feed", "parse_feed", "load_channel", "ivoox_feed_url",
            "parse_duration", "parse_date", "plain_text"]

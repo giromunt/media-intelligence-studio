@@ -15,6 +15,7 @@ import traceback
 
 from PySide6.QtCore import QObject, QThread, Signal
 
+from mis.core import pause
 from mis.core.cancel import CancelledError, CancelToken
 from mis.core.errors import MISError
 from mis.i18n import tr
@@ -29,6 +30,17 @@ def vocabulary(pod, ep) -> str:
     parts = [pod.title, pod.author] if pod else []
     parts.append(ep.title)
     return ", ".join(p for p in parts if p)
+
+
+class _StopFlag:
+    """Para que la espera de la pausa termine al cerrar la aplicación."""
+
+    def __init__(self, q: "PodcastQueue") -> None:
+        self.q = q
+
+    @property
+    def cancelled(self) -> bool:
+        return self.q._stopping
 
 
 class _Thread(QThread):
@@ -116,6 +128,7 @@ class PodcastQueue(QObject):
                     self._cond.wait()
                 if self._stopping:
                     return
+            pause.wait_if_paused(_StopFlag(self))
             waited = False
             while self.other_busy() and not self._stopping:
                 if not waited:

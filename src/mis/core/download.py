@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from mis.core import net
+from mis.core import net, pause
 from mis.core.cancel import CancelToken
 from mis.core.config import replace_with_retry
 from mis.core.errors import CancelledError, MISError
@@ -34,6 +34,7 @@ def download(url: str, dest: Path, sha256: str | None = None, cancel: CancelToke
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
             while True:
+                pause.wait_if_paused(cancel)
                 if cancel is not None and cancel.cancelled:
                     raise CancelledError()
                 chunk = resp.read(1 << 16)

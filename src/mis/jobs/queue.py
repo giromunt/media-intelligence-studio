@@ -154,9 +154,11 @@ class JobQueue(QObject):
 
     # --- Hilo de trabajo -------------------------------------------------
     def _next(self) -> str | None:
+        from mis.core import pause
+
         with self._cond:
-            while not self._pending and not self._stopping:
-                self._cond.wait()
+            while (not self._pending or pause.is_paused()) and not self._stopping:
+                self._cond.wait(0.5)  # en pausa no se empieza el siguiente trabajo
             if self._stopping:
                 return None
             self._current = self._pending.popleft()

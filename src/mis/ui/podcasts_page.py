@@ -40,6 +40,29 @@ SUMMARY_SPEED = 0.15  # resumen con Ollama (modelo de 4B en CPU), por hora de au
 LAUGH_SPEED = 0.05  # detección de risas, por hora de audio
 ROLE_EP = Qt.ItemDataRole.UserRole
 ROLE_START = Qt.ItemDataRole.UserRole + 1
+ROLE_SORT = Qt.ItemDataRole.UserRole + 5
+
+
+def count_text(n: int | None) -> str:
+    """Cifras de iVoox como en la web: 158 · 8,7k · 1,2M."""
+    if n is None:
+        return ""
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M".replace(".", ",")
+    if n >= 1000:
+        return f"{n / 1000:.1f}k".replace(".", ",").replace(",0k", "k")
+    return str(n)
+
+
+class _EpisodeItem(QTreeWidgetItem):
+    """Fecha, duración, escuchas y «me gusta» se ordenan por su valor, no por el texto."""
+
+    def __lt__(self, other) -> bool:  # noqa: D401
+        col = self.treeWidget().sortColumn() if self.treeWidget() else 0
+        a, b = self.data(col, ROLE_SORT), other.data(col, ROLE_SORT)
+        if a is not None and b is not None:
+            return a < b
+        return self.text(col).lower() < other.text(col).lower()
 
 
 def hms(seconds: float) -> str:
@@ -242,6 +265,7 @@ class AudioBar(QFrame):
 
 class PodcastsPage(QWidget):
     counts_changed = Signal()
+    notify = Signal(str)  # avisos para la barra de estado de la ventana
 
     def __init__(self, settings_provider, other_busy=lambda: False, parent=None) -> None:
         super().__init__(parent)
@@ -263,6 +287,9 @@ class PodcastsPage(QWidget):
         self._build()
         self._reload_channels()
         self._run(lambda: indexer.export_existing(self.lib, settings_provider()), lambda *_: None)
+        if settings.podcast_check_on_start and self.lib.podcasts():
+            # Al abrir: episodios nuevos y cifras de iVoox, en segundo plano y sin prisa
+            QTimer.singleShot(6000, lambda: self.refresh_channels(startup=True))
         resumed = self.lib.reset_interrupted()
         if resumed:
             self.queue.enqueue(resumed)
@@ -342,10 +369,15 @@ class PodcastsPage(QWidget):
         el = QVBoxLayout(eps)
         self.episodes = QTreeWidget()
         self.episodes.setRootIsDecorated(False)
-        self.episodes.setHeaderLabels([tr("Episodio"), tr("Fecha"), tr("Duración"), tr("Estado")])
+        self.episodes.setHeaderLabels([tr("Episodio"), tr("Fecha"), tr("Duración"), tr("Estado"), tr("Escuchas"),
+                                       tr("Me gusta")])
+        self.episodes.headerItem().setToolTip(4, tr("Escuchas en iVoox (se actualizan al abrir y con «Buscar episodios nuevos»)"))
+        self.episodes.headerItem().setToolTip(5, tr("«Me gusta» en iVoox"))
+        self.episodes.setSortingEnabled(True)
+        self.episodes.sortByColumn(1, Qt.SortOrder.DescendingOrder)
         self.episodes.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.episodes.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col, w in ((1, 90), (2, 80), (3, 190)):
+        for col, w in ((1, 90), (2, 80), (3, 190), (4, 80), (5, 75)):
             self.episodes.header().setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
             self.episodes.setColumnWidth(col, w)
         self.episodes.header().setStretchLastSection(False)
@@ -460,17 +492,24 @@ class PodcastsPage(QWidget):
         self._laughs_ok = laughs.available()
         pid = self._selected_podcast()
         self.episodes.blockSignals(True)
+        self.episodes.setSortingEnabled(False)
         self.episodes.clear()
         self._items.clear()
         for ep in self.lib.episodes(pid):
             short = indexer.short_title(ep.title, ep.podcast_title)
             title = short if pid is not None else f"{ep.podcast_title} · {short}"
-            it = QTreeWidgetItem([title, date_text(ep.published), hms(ep.duration) if ep.duration else "", ""])
+            it = _EpisodeItem([title, date_text(ep.published), hms(ep.duration) if ep.duration else "", "",
+                               count_text(ep.listens), count_text(ep.likes)])
             it.setData(0, ROLE_EP, ep.id)
+            for col, val in ((1, ep.published), (2, ep.duration), (4, ep.listens), (5, ep.likes)):
+                it.setData(col, ROLE_SORT, -1 if val is None else val)
+            for col in (2, 4, 5):
+                it.setTextAlignment(col, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             it.setToolTip(0, ep.title)
             self._items[ep.id] = it
             self._style_episode(it, ep)
             self.episodes.addTopLevelItem(it)
+        self.episodes.setSortingEnabled(True)
         self.episodes.blockSignals(False)
         self._update_estimate()
 
@@ -534,8 +573,9 @@ class PodcastsPage(QWidget):
     def _check_latest(self, n: int) -> None:
         self.episodes.blockSignals(True)
         done = 0
-        for i in range(self.episodes.topLevelItemCount()):
-            it = self.episodes.topLevelItem(i)
+        items = [self.episodes.topLevelItem(i) for i in range(self.episodes.topLevelItemCount())]
+        items.sort(key=lambda it: -(it.data(1, ROLE_SORT) or 0))  # los más recientes, aunque se ordene por escuchas
+        for it in items:
             if it.data(0, Qt.ItemDataRole.CheckStateRole) is None or it.text(3).startswith(tr("Indexado")):
                 continue
             if done < n:
@@ -623,15 +663,16 @@ class PodcastsPage(QWidget):
         self._run(lambda prog: feeds.load_channel_full(url, progress=prog, cancel=self._net_cancel), done,
                   with_progress=True)
 
-    def refresh_channels(self) -> None:
+    def refresh_channels(self, startup: bool = False) -> None:
+        """Lee de nuevo los canales: episodios nuevos y cifras de iVoox (escuchas, «me gusta»)."""
         pods = self.lib.podcasts()
-        if not pods:
+        if not pods or not self.refresh_btn.isEnabled() or getattr(self, "_closed", False):
             return
         self.refresh_btn.setEnabled(False)
         self.status.setText(tr("Buscando episodios nuevos…"))
 
         def work(prog):
-            found, errors = 0, []
+            found, errors, per_channel, new_ids = 0, [], [], []
             for p in pods:
                 try:
                     ch, archived = feeds.load_channel_full(p.feed_url, known=self.lib.guids(p.feed_url),
@@ -641,18 +682,31 @@ class PodcastsPage(QWidget):
                     if archived:
                         self.lib.mark_archive_done(pid)
                     found += new
+                    if new:
+                        per_channel.append(f"{p.title}: {new}")
+                        new_ids += list(self.lib.last_new_ids)
                 except MISError as exc:
                     errors.append(f"{p.title}: {exc.message}")
-            return found, errors
+            return found, errors, per_channel, new_ids
 
         def done(result, error):
             self.refresh_btn.setEnabled(True)
             if error is not None:
                 self._show_error(error)
                 return
-            found, errors = result
-            msg = tr("{v} episodio(s) nuevo(s).", v=found) if found else tr("No hay episodios nuevos.")
+            found, errors, per_channel, new_ids = result
+            settings = self.settings_provider()
+            if found:
+                msg = tr("Episodios nuevos · {v}", v=" · ".join(per_channel))
+                if settings.podcast_auto_index_new and new_ids:
+                    eps = [e for e in (self.lib.episode(i) for i in new_ids) if e]
+                    self.queue.enqueue([e.id for e in sorted(eps, key=lambda e: -e.published)])
+                    msg += " " + tr("Puestos en cola para indexar.")
+            else:
+                msg = tr("No hay episodios nuevos.") + " " + tr("Escuchas y «me gusta» actualizados.")
             self.status.setText(msg + (" " + " · ".join(errors) if errors else ""))
+            if startup and found:
+                self.notify.emit(msg)
             self._reload_channels()
 
         self._run(work, done, with_progress=True)

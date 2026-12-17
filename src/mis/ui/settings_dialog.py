@@ -319,6 +319,12 @@ class SettingsDialog(QDialog):
                                               "breve y extenso, temas)"))
         self.podcast_summaries.setChecked(s.podcast_summaries)
         wf.addRow("", self.podcast_summaries)
+        self.podcast_check = QCheckBox(tr("Al abrir, buscar episodios nuevos y actualizar escuchas y «me gusta»"))
+        self.podcast_check.setChecked(s.podcast_check_on_start)
+        wf.addRow("", self.podcast_check)
+        self.podcast_auto = QCheckBox(tr("Poner en cola automáticamente los episodios nuevos que encuentre"))
+        self.podcast_auto.setChecked(s.podcast_auto_index_new)
+        wf.addRow("", self.podcast_auto)
         from mis.podcasts.indexer import export_root
 
         default_export = export_root(type(s)()) if s.podcast_export_dir else export_root(s)
@@ -869,6 +875,8 @@ class SettingsDialog(QDialog):
         s.podcast_export_dir = self.podcast_export.text()
         s.podcast_laughs = self.podcast_laughs.isChecked()
         s.podcast_summaries = self.podcast_summaries.isChecked()
+        s.podcast_check_on_start = self.podcast_check.isChecked()
+        s.podcast_auto_index_new = self.podcast_auto.isChecked()
         s.whisper_model_dir = self.model_dir.text()
         s.whisper_allow_download = self.allow_dl.isChecked()
         s.whisper_threads = self.threads.value()

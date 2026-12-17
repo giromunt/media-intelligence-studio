@@ -86,6 +86,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
 
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                os.killpg(os.getpgid(proc.pid), signal.SIGCONT)  # si estaba en pausa, que reciba la señal
             except ProcessLookupError:
                 return
             try:
@@ -139,6 +140,9 @@ def run_process(
             detail=str(exc),
         ) from exc
 
+    from mis.core import pause
+
+    pause.register(proc)  # «Pausar» congela este proceso con sus hijos
     out_tail: collections.deque[str] = collections.deque(maxlen=tail)
     err_tail: collections.deque[str] = collections.deque(maxlen=tail)
 
@@ -180,6 +184,7 @@ def run_process(
                 except subprocess.TimeoutExpired:  # pragma: no cover
                     proc.kill()
                 break
+    pause.unregister(proc)
     for t in threads:
         t.join(timeout=5)
     if cancelled:

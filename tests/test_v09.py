@@ -278,7 +278,7 @@ def test_ivoox_archive_adds_episodes_beyond_feed_cap():
     assert len(ch.episodes) == 250 and not any("_rf_" in c for c in calls)
     fetch, calls = _ivoox_fake(total_feed=40)
     ch, archived = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0)
-    assert len(ch.episodes) == 40 and not archived and len(calls) == 1
+    assert len(ch.episodes) == 40 and not archived and not any("_rf_" in c for c in calls)
 
 
 def test_library_archive_flag(tmp_path):
