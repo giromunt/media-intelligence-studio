@@ -309,3 +309,47 @@ def test_guests_from_title_and_participant_check():
         [{"nombre": "Noel Ceballos", "papel": "Presentador"}, {"nombre": "Frank Rivera", "papel": "invitado"},
          {"nombre": "Humphry Bogart", "papel": "Mención"}], ["Noel Ceballos"], segs)
     assert people == [{"name": "Noel Ceballos", "role": "invitado"}]  # «Mención» con acento también fuera
+
+
+def test_job_view_header_fixed_and_files_menu(qtbot, tmp_path, settings, monkeypatch):
+    """Con un editor alto, los botones y el acceso a los archivos generados siguen a la vista."""
+    from mis.jobs.model import JobOptions, OutputFile, SourceKind
+    from mis.jobs.store import JobStore
+    from mis.ui import job_view as jv
+    from mis.ui.main_window import MainWindow
+
+    settings.workspace_dir = str(tmp_path / "ws")
+    store = JobStore(settings.resolved_workspace())
+    job = store.create(SourceKind.URL, "https://example.com/v", JobOptions(), title="Podcast")
+    w = MainWindow(settings, store=store, run_diagnostics=False)
+    qtbot.addWidget(w)
+    w.resize(1400, 760)
+    w.show()
+    w.view.set_job(job)
+    assert not w.view.files_btn.isEnabled()  # sin resultados todavía
+    # el reproductor se queda sin medio mientras no hay descarga
+    assert w.view.editor.player.message.text()
+    # termina la descarga y se generan dos documentos
+    media = job.dir / "source" / "audio.m4a"
+    media.parent.mkdir(parents=True, exist_ok=True)
+    media.write_bytes(b"x")
+    job.media_path = "source/audio.m4a"
+    (job.outputs_dir).mkdir(parents=True, exist_ok=True)
+    for name, label in (("a.transcripcion.docx", "Transcripción (Word)"), ("a.resumen.docx", "Resumen (Word)")):
+        (job.outputs_dir / name).write_bytes(b"d")
+        job.outputs.append(OutputFile("docx", f"outputs/{name}", "es", "doc-summary", label))
+    loaded = []
+    monkeypatch.setattr(w.view.editor.player, "load", lambda p: loaded.append(p))
+    w.view.set_job(job)
+    assert loaded and loaded[-1].name == "audio.m4a"  # mismo trabajo: se recarga al aparecer el audio
+    assert w.view.files_btn.isEnabled() and "(2)" in w.view.files_btn.text()
+    opened = []
+    monkeypatch.setattr(jv, "open_path", lambda p: opened.append(p))
+    w.view._fill_files_menu()
+    acts = [a for a in w.view.files_menu.actions() if a.text()]
+    assert [a.text() for a in acts] == ["Transcripción (Word)", "Resumen (Word)", "Abrir carpeta"]
+    acts[1].trigger()
+    assert opened[-1].name == "a.resumen.docx"
+    # la cabecera no está dentro del área que se desplaza
+    assert not w.view.detail_scroll.isAncestorOf(w.view.files_btn)
+    assert w.view.detail_scroll.isAncestorOf(w.view.tabs)

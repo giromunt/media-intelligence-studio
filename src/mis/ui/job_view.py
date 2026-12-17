@@ -218,6 +218,14 @@ class JobView(QWidget):
             act.triggered.connect(lambda _=False, st=stage: self.job and self.redo_requested.emit(self.job.id, st))
         self.redo_btn.setMenu(menu)
         self.redo_btn.setToolTip(tr("Repite una etapa aunque ya esté hecha (el resto se reutiliza)"))
+        self.files_btn = QToolButton()
+        self.files_btn.setText(tr("Archivos generados"))
+        self.files_btn.setToolTip(tr("Abre directamente uno de los archivos de resultados"))
+        self.files_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.files_btn.setStyleSheet(self.redo_btn.styleSheet())
+        self.files_menu = QMenu(self.files_btn)
+        self.files_menu.aboutToShow.connect(self._fill_files_menu)
+        self.files_btn.setMenu(self.files_menu)
         self.folder_btn = QPushButton(tr("Abrir carpeta"))
         self.folder_btn.clicked.connect(lambda: self.job and open_path(self.job.outputs_dir))
         self.remove_btn = QPushButton(tr("Quitar de la lista"))
@@ -225,12 +233,19 @@ class JobView(QWidget):
         self.remove_btn.clicked.connect(lambda: self.job and self.remove_requested.emit(self.job.id))
         self.remove_btn.setToolTip(tr("Mueve el trabajo a la papelera del espacio de trabajo (recuperable)"))
         hl.addSpacing(4)
-        hl.addWidget(flow_row(self.run_btn, self.cancel_btn, self.options_btn, self.redo_btn, self.folder_btn,
-                              self.remove_btn))
+        hl.addWidget(flow_row(self.run_btn, self.cancel_btn, self.options_btn, self.redo_btn, self.files_btn,
+                              self.folder_btn, self.remove_btn))
         hl.addSpacing(6)
         self.stages = StageStrip()
         hl.addWidget(self.stages)
-        dl.addWidget(header)
+        # La cabecera (título, botones y etapas) queda fija: solo se desplaza lo de debajo.
+        # Antes iba dentro del área desplazable y, con el editor alto, los botones y la
+        # pestaña de archivos quedaban fuera de la vista.
+        outer = QWidget()
+        ol = QVBoxLayout(outer)
+        ol.setContentsMargins(0, 0, 0, 0)
+        ol.setSpacing(0)
+        ol.addWidget(header)
 
         # Actividad: progreso + vista previa en directo + error
         activity = QWidget()
@@ -324,10 +339,11 @@ class JobView(QWidget):
         scroll.setWidget(iw)
         self.tabs.addTab(scroll, tr("Detalles"))
         dl.addWidget(self.tabs, 1)
-        detail.setMinimumHeight(560)  # por debajo, el panel se desplaza en lugar de comprimirse
+        detail.setMinimumHeight(420)  # por debajo, el panel se desplaza en lugar de comprimirse
         self.detail_scroll = scrollable(detail)
         self.detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.stack.addWidget(self.detail_scroll)
+        ol.addWidget(self.detail_scroll, 1)
+        self.stack.addWidget(outer)
 
     # ------------------------------------------------------------------
     # Adaptación al tamaño
@@ -467,6 +483,9 @@ class JobView(QWidget):
         }.get(status, tr("Procesar")))
         self.run_btn.setToolTip(tr("Las etapas ya completadas se reutilizan; solo se repite lo necesario."))
         self.folder_btn.setEnabled(bool(job.dir and job.outputs_dir.exists()))
+        n_out = len(job.outputs)
+        self.files_btn.setEnabled(n_out > 0)
+        self.files_btn.setText(tr("Archivos generados ({v})", v=n_out) if n_out else tr("Archivos generados"))
         busy = active or running
         # Barra y vista previa solo mientras hay actividad: el amarillo indica «ahora».
         self._busy = busy
@@ -603,6 +622,24 @@ class JobView(QWidget):
             if not exists:
                 item.setForeground(Qt.GlobalColor.gray)
             self.files.addItem(item)
+
+    def _fill_files_menu(self) -> None:
+        menu = self.files_menu
+        menu.clear()
+        job = self.job
+        outs = [o for o in (job.outputs if job else []) if job.path(o.path).exists()]
+        for o in outs:
+            p = job.path(o.path)
+            act = menu.addAction(o.label)
+            act.setToolTip(str(p))
+            act.triggered.connect(lambda _=False, path=p: open_path(path))
+        if not outs:
+            act = menu.addAction(tr("Todavía no hay resultados."))
+            act.setEnabled(False)
+        menu.addSeparator()
+        folder = menu.addAction(tr("Abrir carpeta"))
+        folder.setEnabled(bool(job and job.dir and job.outputs_dir.exists()))
+        folder.triggered.connect(lambda: self.job and open_path(self.job.outputs_dir))
 
     def _open_item(self, item: QListWidgetItem) -> None:
         p = item.data(Qt.ItemDataRole.UserRole)

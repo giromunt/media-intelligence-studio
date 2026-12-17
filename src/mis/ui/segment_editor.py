@@ -395,8 +395,12 @@ class SegmentEditor(QWidget):
         if same and not force and self.has_unsaved():
             self.job = job
             return
-        if not same:
-            self.player.load(playable_media(job))
+        media = playable_media(job)
+        # También al terminar la descarga del mismo trabajo: antes el reproductor se quedaba
+        # con «no tiene vídeo» porque solo se cargaba al cambiar de trabajo.
+        if not same or media != getattr(self, "_media", None):
+            self.player.load(media)
+        self._media = media
         self.job = job
         self._load_marks()
         self._loading = True
