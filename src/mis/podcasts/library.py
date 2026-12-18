@@ -88,6 +88,15 @@ class EpisodeRow:
     likes: int | None = None
     listens: int | None = None
     comments: int | None = None
+    size: int | None = None
+    keep_audio: bool = False
+
+    @property
+    def size_estimate(self) -> tuple[int, bool]:
+        """(bytes, exacto). Sin tamaño en el RSS se estima a 128 kbps, lo habitual en iVoox."""
+        if self.size:
+            return int(self.size), True
+        return int(self.duration * 16000), False
 
     @property
     def active(self) -> bool:
@@ -178,7 +187,7 @@ class Library:
         for col in ("summary", "summary_error", "laughs"):  # v0.10: resúmenes y risas
             if col not in ecols:
                 self.db.execute(f"ALTER TABLE episodes ADD COLUMN {col} TEXT DEFAULT ''")
-        for col in ("likes", "comments", "listens"):  # v0.11: cifras de iVoox
+        for col in ("likes", "comments", "listens", "size", "keep_audio"):  # v0.11: iVoox, tamaño, conservar mp3
             if col not in ecols:
                 self.db.execute(f"ALTER TABLE episodes ADD COLUMN {col} INTEGER")
         self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS summary_fts USING fts5("
@@ -210,16 +219,18 @@ class Library:
             for e in ch.episodes:
                 cur = self.db.execute(
                     "INSERT OR IGNORE INTO episodes(podcast_id, guid, title, number, published, duration, audio_url,"
-                    " link, description, found_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (pid, e.guid, e.title, e.number, e.published, e.duration, e.audio_url, e.link, e.description, now))
+                    " link, description, found_at, size) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (pid, e.guid, e.title, e.number, e.published, e.duration, e.audio_url, e.link, e.description, now,
+                     getattr(e, "size", 0) or None))
                 if cur.rowcount:
                     new += 1
                     new_ids.append(cur.lastrowid)
                 else:  # el enlace del audio puede cambiar (iVoox firma las URL)
                     self.db.execute(
-                        "UPDATE episodes SET title=?, audio_url=?, duration=CASE WHEN ?>0 THEN ? ELSE duration END"
-                        " WHERE podcast_id=? AND guid=?",
-                        (e.title, e.audio_url, e.duration, e.duration, pid, e.guid))
+                        "UPDATE episodes SET title=?, audio_url=?, duration=CASE WHEN ?>0 THEN ? ELSE duration END,"
+                        " size=CASE WHEN ?>0 THEN ? ELSE size END WHERE podcast_id=? AND guid=?",
+                        (e.title, e.audio_url, e.duration, e.duration, getattr(e, "size", 0), getattr(e, "size", 0),
+                         pid, e.guid))
         if getattr(ch, "stats", None):
             self.set_stats(pid, ch.stats)
         self.last_new_ids = new_ids  # para indexar automáticamente los episodios nuevos
@@ -285,7 +296,7 @@ class Library:
                           r["error"] or "", r["local_audio"] or "", r["model"] or "", r["language"] or "",
                           r["ptitle"] if "ptitle" in r.keys() else "", r["description"] or "",
                           SUMMARY_VERSION in (r["summary"] or ""), LAUGHS_VERSION in (r["laughs"] or ""), r["summary_error"] or "",
-                          r["likes"], r["listens"], r["comments"])
+                          r["likes"], r["listens"], r["comments"], r["size"], bool(r["keep_audio"]))
 
     def episodes(self, pid: int | None = None) -> list[EpisodeRow]:
         sql = "SELECT e.*, p.title AS ptitle FROM episodes e JOIN podcasts p ON p.id=e.podcast_id"
@@ -341,6 +352,14 @@ class Library:
                             (json.dumps(data, ensure_ascii=False), eid))
             self.db.execute("DELETE FROM summary_fts WHERE episode_id=?", (eid,))
             self.db.execute("INSERT INTO summary_fts(episode_id, text) VALUES (?, ?)", (eid, text))
+
+    def set_keep_audio(self, eid: int, keep: bool) -> None:
+        with self._lock, self.db:
+            self.db.execute("UPDATE episodes SET keep_audio=? WHERE id=?", (1 if keep else 0, eid))
+
+    def set_size(self, eid: int, size: int) -> None:
+        with self._lock, self.db:
+            self.db.execute("UPDATE episodes SET size=? WHERE id=?", (size, eid))
 
     def set_summary_error(self, eid: int, message: str) -> None:
         with self._lock, self.db:

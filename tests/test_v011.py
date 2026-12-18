@@ -191,3 +191,97 @@ def test_page_columns_startup_check_and_pause_button(qtbot, tmp_path, settings, 
         w.toggle_pause()
     assert not pause.is_paused()
     monkeypatch.setattr(page, "busy", lambda: False)  # al cerrar no debe preguntar
+
+
+def test_size_from_feed_and_estimate(tmp_path):
+    from test_v09 import FEED
+
+    feed = FEED.replace(b'type="audio/mpeg" length="1"', b'type="audio/mpeg" length="130135859"')
+    ch = feeds.parse_feed(feed, "https://feeds.ivoox.com/f.xml")
+    assert ch.episodes[0].size == 130135859 and ch.episodes[1].size == 0  # «1» o sin length: desconocido
+    lib = Library(tmp_path / "b.sqlite")
+    pid, _ = lib.upsert_channel(ch)
+    a, b = lib.episodes(pid)
+    assert a.size_estimate == (130135859, True)
+    assert b.size_estimate == (int(12345 * 16000), False)  # 128 kbps a partir de la duración
+    from mis.ui.podcasts_page import size_text
+
+    assert size_text(130135859) == "130 MB" and size_text(197520000, False) == "~198 MB"
+    assert size_text(2_500_000_000) == "2,5 GB" and size_text(0) == ""
+    lib.close()
+
+
+def test_keep_mp3_per_episode(tmp_path, settings, monkeypatch):
+    from test_v010 import _factory, _setup
+
+    from mis.podcasts import indexer
+
+    lib, ep = _setup(tmp_path, settings)
+    settings.podcast_summaries = settings.podcast_laughs = False
+    calls: list[str] = []
+    f = _factory(monkeypatch, calls)
+    lib.set_keep_audio(ep.id, True)
+    indexer.index_episode(lib, settings, lib.episode(ep.id), "es", factory=f)
+    row = lib.episode(ep.id)
+    kept = tmp_path / "Podcasts" / "Los Aristócratas" / "Audio" / "121. 10 años de aristocracia.mp3"
+    assert kept.is_file() and row.local_audio == str(kept) and row.size == 3  # tamaño real del archivo
+    # otro episodio ya indexado sin mp3: «Conservar» lo descarga a la misma carpeta
+    other = lib.episodes(ep.podcast_id)[1]
+    settings.podcast_keep_audio = False
+    indexer.index_episode(lib, settings, other, "es", factory=f)
+    assert lib.episode(other.id).local_audio == ""
+    path = indexer.download_audio(lib, settings, lib.episode(other.id))
+    assert path.parent == kept.parent and path.name.startswith("120. Otro") and lib.episode(other.id).keep_audio
+    lib.close()
+
+
+def test_page_size_column_and_keep_action(qtbot, tmp_path, settings, monkeypatch):
+    from test_v09 import FEED
+
+    from mis.podcasts import indexer
+    from mis.ui.podcasts_page import PodcastsPage
+
+    settings.workspace_dir = str(tmp_path / "ws")
+    settings.podcast_export_dir = str(tmp_path / "Podcasts")
+    settings.podcast_check_on_start = False
+    page = PodcastsPage(lambda: settings)
+    qtbot.addWidget(page)
+    feed = FEED.replace(b'type="audio/mpeg" length="1"', b'type="audio/mpeg" length="130135859"')
+    pid, _ = page.lib.upsert_channel(feeds.parse_feed(feed, "https://feeds.ivoox.com/f.xml"))
+    a, b = page.lib.episodes(pid)
+    page.lib.store_transcript(a.id, [{"start": 0, "end": 2, "text": "hola"}], "small", "es")
+    page._reload_channels(select=pid)
+    assert page.episodes.headerItem().text(6) == "Tamaño"
+    assert page._items[a.id].text(6) == "130 MB" and page._items[b.id].text(6).startswith("~")
+    page._items[b.id].setCheckState(0, pp_checked())
+    assert "descarga" in page.estimate.text()
+    fake = tmp_path / "Podcasts" / "x.mp3"
+
+    def fake_download(lib, settings_, ep, cancel=None, progress=None):
+        fake.parent.mkdir(parents=True, exist_ok=True)
+        fake.write_bytes(b"mp3")
+        lib.set_status(ep.id, ep.status, ep.error, local_audio=str(fake))
+        lib.set_keep_audio(ep.id, True)
+        return fake
+
+    monkeypatch.setattr(indexer, "download_audio", fake_download)
+    page.set_keep_audio(page.lib.episode(a.id), True)  # indexado: se descarga ahora
+    qtbot.waitUntil(lambda: "mp3" in page._items[a.id].text(3), timeout=5000)
+    page.set_keep_audio(page.lib.episode(b.id), True)  # sin indexar: se conservará al indexarlo
+    assert "conservará el mp3" in page._items[b.id].text(3)
+    monkeypatch.setattr("mis.ui.podcasts_page.QMessageBox.question", lambda *a, **k: pp_yes())
+    page.delete_mp3(page.lib.episode(a.id))
+    assert not fake.exists() and "mp3" not in page._items[a.id].text(3)
+    page.shutdown()
+
+
+def pp_checked():
+    from PySide6.QtCore import Qt
+
+    return Qt.CheckState.Checked
+
+
+def pp_yes():
+    from PySide6.QtWidgets import QMessageBox
+
+    return QMessageBox.StandardButton.Yes

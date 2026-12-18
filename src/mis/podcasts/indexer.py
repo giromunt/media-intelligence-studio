@@ -52,9 +52,37 @@ def audio_suffix(url: str) -> str:
     return ".mp3"
 
 
+def keeps_audio(settings: Settings, ep: EpisodeRow) -> bool:
+    return bool(settings.podcast_keep_audio or ep.keep_audio)
+
+
+def kept_audio_path(settings: Settings, podcast_title: str, ep: EpisodeRow) -> Path:
+    """mp3 que se conserva: junto a las transcripciones, fácil de encontrar."""
+    folder = export_root(settings) / readable_name(podcast_title, 80, "Podcast") / "Audio"
+    return folder / f"{readable_name(short_title(ep.title, podcast_title))}{audio_suffix(ep.audio_url)}"
+
+
 def episode_audio_path(settings: Settings, ep: EpisodeRow) -> Path:
+    if keeps_audio(settings, ep):
+        return kept_audio_path(settings, ep.podcast_title, ep)
     name = safe_filename(ep.title, max_len=70, fallback="episodio")
     return episode_dir(settings, ep) / "audio" / f"{ep.id} {name}{audio_suffix(ep.audio_url)}"
+
+
+def download_audio(lib: Library, settings: Settings, ep: EpisodeRow, cancel=None, progress=None) -> Path:
+    """Descarga (o recupera) el mp3 de un episodio para conservarlo."""
+    dest = kept_audio_path(settings, ep.podcast_title, ep)
+    if ep.local_audio and Path(ep.local_audio).is_file() and Path(ep.local_audio) != dest:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+
+        shutil.move(ep.local_audio, dest)
+    elif not dest.is_file():
+        dl.download(ep.audio_url, dest, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
+    lib.set_status(ep.id, ep.status, ep.error, local_audio=str(dest))
+    lib.set_keep_audio(ep.id, True)
+    lib.set_size(ep.id, dest.stat().st_size)
+    return dest
 
 
 def transcript_path(settings: Settings, ep: EpisodeRow) -> Path:
@@ -293,7 +321,9 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
                     log.warning("Risas del episodio %s: %s", ep.id, exc)
         finally:
             wav.unlink(missing_ok=True)
-        if not settings.podcast_keep_audio:
+        if audio.is_file():
+            lib.set_size(ep.id, audio.stat().st_size)  # tamaño real
+        if not keeps_audio(settings, ep):
             audio.unlink(missing_ok=True)
             lib.set_status(ep.id, TRANSCRIBING, local_audio="")
 
@@ -325,5 +355,5 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
     return n
 
 
-__all__ = ["index_episode", "export_txt", "export_existing", "txt_path", "export_root", "short_title", "library_path", "podcasts_dir", "episode_audio_path", "transcript_path",
+__all__ = ["download_audio", "kept_audio_path", "keeps_audio", "index_episode", "export_txt", "export_existing", "txt_path", "export_root", "short_title", "library_path", "podcasts_dir", "episode_audio_path", "transcript_path",
            "needs_model_download", "pending_steps", "needs_laughs", "needs_summary"]

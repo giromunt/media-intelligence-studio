@@ -54,6 +54,14 @@ def count_text(n: int | None) -> str:
     return str(n)
 
 
+def size_text(n: int | None, exact: bool = True) -> str:
+    if not n:
+        return ""
+    mb = n / 1_000_000
+    text = f"{mb / 1000:.1f} GB".replace(".", ",") if mb >= 1000 else f"{mb:.0f} MB"
+    return text if exact else "~" + text
+
+
 class _EpisodeItem(QTreeWidgetItem):
     """Fecha, duración, escuchas y «me gusta» se ordenan por su valor, no por el texto."""
 
@@ -370,14 +378,15 @@ class PodcastsPage(QWidget):
         self.episodes = QTreeWidget()
         self.episodes.setRootIsDecorated(False)
         self.episodes.setHeaderLabels([tr("Episodio"), tr("Fecha"), tr("Duración"), tr("Estado"), tr("Escuchas"),
-                                       tr("Me gusta")])
+                                       tr("Me gusta"), tr("Tamaño")])
+        self.episodes.headerItem().setToolTip(6, tr("Tamaño del mp3 según el RSS. Con «~», estimado por la duración"))
         self.episodes.headerItem().setToolTip(4, tr("Escuchas en iVoox (se actualizan al abrir y con «Buscar episodios nuevos»)"))
         self.episodes.headerItem().setToolTip(5, tr("«Me gusta» en iVoox"))
         self.episodes.setSortingEnabled(True)
         self.episodes.sortByColumn(1, Qt.SortOrder.DescendingOrder)
         self.episodes.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.episodes.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col, w in ((1, 90), (2, 80), (3, 190), (4, 80), (5, 75)):
+        for col, w in ((1, 90), (2, 80), (3, 190), (4, 80), (5, 75), (6, 80)):
             self.episodes.header().setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
             self.episodes.setColumnWidth(col, w)
         self.episodes.header().setStretchLastSection(False)
@@ -498,12 +507,13 @@ class PodcastsPage(QWidget):
         for ep in self.lib.episodes(pid):
             short = indexer.short_title(ep.title, ep.podcast_title)
             title = short if pid is not None else f"{ep.podcast_title} · {short}"
+            size, exact = ep.size_estimate
             it = _EpisodeItem([title, date_text(ep.published), hms(ep.duration) if ep.duration else "", "",
-                               count_text(ep.listens), count_text(ep.likes)])
+                               count_text(ep.listens), count_text(ep.likes), size_text(size, exact)])
             it.setData(0, ROLE_EP, ep.id)
-            for col, val in ((1, ep.published), (2, ep.duration), (4, ep.listens), (5, ep.likes)):
+            for col, val in ((1, ep.published), (2, ep.duration), (4, ep.listens), (5, ep.likes), (6, size)):
                 it.setData(col, ROLE_SORT, -1 if val is None else val)
-            for col in (2, 4, 5):
+            for col in (2, 4, 5, 6):
                 it.setTextAlignment(col, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             it.setToolTip(0, ep.title)
             self._items[ep.id] = it
@@ -543,6 +553,10 @@ class PodcastsPage(QWidget):
                 text = tr("Descargando {v} %", v=int(frac * 100))
             elif frac >= 0 and ep.status == SUMMARIZING:
                 text = tr("Resumiendo {v} %", v=int(frac * 100))
+        if ep.local_audio and not ep.active and Path(ep.local_audio).is_file():
+            text = (text + " · mp3") if text else "mp3"
+        elif ep.keep_audio and ep.status != INDEXED and not ep.active:
+            text = (text + " · " if text else "") + tr("conservará el mp3")
         tip = ep.error or text
         if ep.status == INDEXED and ep.summary_error and not ep.has_summary:
             text += " · " + tr("sin resumen")
@@ -616,10 +630,14 @@ class PodcastsPage(QWidget):
                     cost += h * SUMMARY_SPEED
             extras = [tr("risas")] if settings.podcast_laughs and self._laughs_ok else []
             extras += [tr("resumen")] if settings.podcast_summaries else []
+            need_dl = [e for e in eps if e.status != INDEXED or "laughs" in self._missing(e)]
+            total = sum(e.size_estimate[0] for e in need_dl)
+            exact = all(e.size_estimate[1] for e in need_dl)
+            dl_text = (" · " + tr("descarga {v}", v=size_text(total, exact))) if total else ""
             self.estimate.setText(tr("{v} episodio(s) · {v2} de audio · llevará unas {v3} en este ordenador "
                                      "(Whisper «{v4}»{v5}, orientativo).", v=len(eps), v2=hours_text(hours),
                                      v3=hours_text(cost), v4=model,
-                                     v5=(" + " + " + ".join(extras)) if extras else "") + tail)
+                                     v5=(" + " + " + ".join(extras)) if extras else "") + dl_text + tail)
             self.index_btn.setEnabled(True)
         self.stop_btn.setEnabled(bool(pending))
 
@@ -909,9 +927,27 @@ class PodcastsPage(QWidget):
         web = menu.addAction(tr("Abrir la página del episodio"))
         web.setEnabled(bool(ep.link))
         menu.addSeparator()
+        has_mp3 = bool(ep.local_audio and Path(ep.local_audio).is_file())
+        size, exact = ep.size_estimate
+        keep = menu.addAction(tr("Conservar el mp3 ({v})", v=size_text(size, exact)) if size else tr("Conservar el mp3"))
+        keep.setCheckable(True)
+        keep.setChecked(ep.keep_audio or has_mp3)
+        keep.setEnabled(not ep.active)
+        keep.setToolTip(tr("Se guarda junto a las transcripciones, en la carpeta «Audio» del podcast"))
+        show_mp3 = menu.addAction(tr("Mostrar el mp3 en la carpeta"))
+        show_mp3.setEnabled(has_mp3)
+        del_mp3 = menu.addAction(tr("Borrar el mp3 para liberar espacio"))
+        del_mp3.setEnabled(has_mp3 and not ep.active)
+        menu.addSeparator()
         folder = menu.addAction(tr("Abrir la carpeta de transcripciones"))
         act = menu.exec(self.episodes.viewport().mapToGlobal(pos))
-        if act is txt:
+        if act is keep:
+            self.set_keep_audio(ep, keep.isChecked())
+        elif act is show_mp3:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(ep.local_audio).parent)))
+        elif act is del_mp3:
+            self.delete_mp3(ep)
+        elif act is txt:
             self.open_txt(ep)
         elif act is play:
             self.player.open(ep, 0.0)
@@ -919,6 +955,52 @@ class PodcastsPage(QWidget):
             QDesktopServices.openUrl(QUrl(ep.link))
         elif act is folder:
             self.open_transcripts_folder()
+
+    def set_keep_audio(self, ep: EpisodeRow, keep: bool) -> None:
+        """Marcar para conservar el mp3. Si el episodio ya está indexado, se descarga ahora."""
+        self.lib.set_keep_audio(ep.id, keep)
+        if not keep or ep.status != INDEXED or (ep.local_audio and Path(ep.local_audio).is_file()):
+            if keep:
+                self.status.setText(tr("Se conservará el mp3 de «{v}» al indexarlo.", v=ep.title[:80]))
+            self._refresh_item(ep.id)
+            return
+        self.status.setText(tr("Descargando el mp3 de «{v}»…", v=ep.title[:80]))
+
+        def done(path, error):
+            if error is not None:
+                self.lib.set_keep_audio(ep.id, False)
+                self._show_error(error)
+            else:
+                self.status.setText(tr("mp3 guardado en {v}", v=str(path)))
+            self._refresh_item(ep.id)
+
+        self._run(lambda prog: indexer.download_audio(
+            self.lib, self.settings_provider(), self.lib.episode(ep.id), cancel=self._net_cancel,
+            progress=lambda f, m: prog(tr("Descargando el mp3: {v} %", v=int((f or 0) * 100)))), done,
+            with_progress=True)
+
+    def delete_mp3(self, ep: EpisodeRow) -> None:
+        path = Path(ep.local_audio)
+        r = QMessageBox.question(self, tr("Borrar el mp3"),
+                                 tr("Se borrará {v}. La transcripción, el resumen y las risas se conservan, y "
+                                    "el episodio se podrá seguir escuchando en línea.\n\nBorrar?", v=path.name))
+        if r != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            self.status.setText(tr("No se ha podido borrar: {v}", v=str(exc)))
+            return
+        self.lib.set_keep_audio(ep.id, False)
+        self.lib.set_status(ep.id, ep.status, ep.error, local_audio="")
+        self._refresh_item(ep.id)
+
+    def _refresh_item(self, eid: int) -> None:
+        it, ep = self._items.get(eid), self.lib.episode(eid)
+        if it is not None and ep is not None:
+            self.episodes.blockSignals(True)
+            self._style_episode(it, ep)
+            self.episodes.blockSignals(False)
 
     # ------------------------------------------------------------------
     def _on_progress(self, eid: int, frac: float, msg: str) -> None:

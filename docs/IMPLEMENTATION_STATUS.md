@@ -72,7 +72,11 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 | Al abrir, buscar episodios nuevos y actualizar cifras | probado (offscreen) | 6 s después de abrir, en segundo plano. Opción para ponerlos en cola automáticamente (desactivada por defecto) |
 | Escuchas, «me gusta» y comentarios de iVoox | probado con HTML real de iVoox (dic. 2026) | se leen de las páginas del canal (cifras redondeadas como en la web: 8,7k). Columnas ordenables. Si la web cambia, el RSS sigue funcionando |
 
-Pruebas: `tests/test_v011.py` (6). Suite completa en Linux: 249 superadas, 2 omitidas.
+| Tamaño del mp3 (columna) y conservar el mp3 por episodio (0.11.1) | probado (offscreen) | tamaño del `enclosure length` del RSS, o estimado a 128 kbps («~») para los episodios sacados de la web. Menú contextual: conservar (si ya está indexado se descarga ahora), mostrar en la carpeta y borrar. Se guarda en `Documentos\\Media Intelligence Studio\\Podcasts\\<podcast>\\Audio` |
+
+**Comprobado en el PC (0.11.0, 17 dic 2026):** al abrir encontró 1 episodio nuevo en TDC y 1 en Triángulo Inofensivo, columnas de escuchas y «me gusta» con orden numérico (TDC 256: 51,5k escuchas). La pausa congeló la transcripción (CPU total 27 %). No se llegó a comprobar «Reanudar» en el PC porque el usuario tomó el ratón.
+
+Pruebas: `tests/test_v011.py` (9). Suite completa en Linux: 249 superadas, 2 omitidas.
 
 ## Novedades v0.10 (risas y resúmenes de podcasts)
 

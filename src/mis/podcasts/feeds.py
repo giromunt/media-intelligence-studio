@@ -44,6 +44,7 @@ class Episode:
     link: str = ""
     description: str = ""
     number: int | None = None
+    size: int = 0  # bytes del mp3 según el RSS (0 = desconocido)
 
 
 @dataclass
@@ -204,8 +205,15 @@ def parse_feed(data: bytes, feed_url: str) -> Channel:
             link=_text(item, "link"),
             description=plain_text(_text(item, "description") or _text(item, f"{ITUNES}summary")),
             number=int(number) if number.isdigit() else None,
+            size=_size(enc.get("length", "")),
         ))
     return channel
+
+
+def _size(text: str) -> int:
+    """Tamaño del ``enclosure``. Algunos RSS ponen 0 o 1: se tratan como desconocidos."""
+    t = (text or "").strip()
+    return int(t) if t.isdigit() and int(t) > 100_000 else 0
 
 
 def load_channel(url: str, fetch: Fetch = http_fetch) -> Channel:
