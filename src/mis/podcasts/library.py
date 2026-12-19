@@ -90,6 +90,13 @@ class EpisodeRow:
     comments: int | None = None
     size: int | None = None
     keep_audio: bool = False
+    transcript_end: float = 0.0  # segundo final de lo transcrito (0 si no hay)
+
+    @property
+    def incomplete(self) -> bool:
+        """Indexado, pero la transcripción acaba mucho antes que el audio (p. ej. mp3 cortado)."""
+        return (self.status == INDEXED and self.duration > 120 and self.transcript_end > 0
+                and self.transcript_end < 0.9 * self.duration)
 
     @property
     def size_estimate(self) -> tuple[int, bool]:
@@ -296,10 +303,12 @@ class Library:
                           r["error"] or "", r["local_audio"] or "", r["model"] or "", r["language"] or "",
                           r["ptitle"] if "ptitle" in r.keys() else "", r["description"] or "",
                           SUMMARY_VERSION in (r["summary"] or ""), LAUGHS_VERSION in (r["laughs"] or ""), r["summary_error"] or "",
-                          r["likes"], r["listens"], r["comments"], r["size"], bool(r["keep_audio"]))
+                          r["likes"], r["listens"], r["comments"], r["size"], bool(r["keep_audio"]),
+                          float(r["tend"] or 0) if "tend" in r.keys() else 0.0)
 
     def episodes(self, pid: int | None = None) -> list[EpisodeRow]:
-        sql = "SELECT e.*, p.title AS ptitle FROM episodes e JOIN podcasts p ON p.id=e.podcast_id"
+        sql = ("SELECT e.*, p.title AS ptitle, (SELECT MAX(end) FROM chunks c WHERE c.episode_id=e.id) AS tend"
+               " FROM episodes e JOIN podcasts p ON p.id=e.podcast_id")
         args: tuple = ()
         if pid is not None:
             sql += " WHERE e.podcast_id=?"
@@ -310,8 +319,9 @@ class Library:
 
     def episode(self, eid: int) -> EpisodeRow | None:
         with self._lock:
-            r = self.db.execute("SELECT e.*, p.title AS ptitle FROM episodes e JOIN podcasts p ON p.id=e.podcast_id"
-                                " WHERE e.id=?", (eid,)).fetchone()
+            r = self.db.execute("SELECT e.*, p.title AS ptitle, (SELECT MAX(end) FROM chunks c WHERE c.episode_id=e.id)"
+                                " AS tend FROM episodes e JOIN podcasts p ON p.id=e.podcast_id WHERE e.id=?",
+                                (eid,)).fetchone()
         return self._episode(r) if r else None
 
     def set_status(self, eid: int, status: str, error: str = "", **fields) -> None:
@@ -352,6 +362,14 @@ class Library:
                             (json.dumps(data, ensure_ascii=False), eid))
             self.db.execute("DELETE FROM summary_fts WHERE episode_id=?", (eid,))
             self.db.execute("INSERT INTO summary_fts(episode_id, text) VALUES (?, ?)", (eid, text))
+
+    def reset_episode(self, eid: int) -> None:
+        """Sin transcripción, resumen ni risas: listo para volver a indexar."""
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM chunks WHERE episode_id=?", (eid,))
+            self.db.execute("DELETE FROM summary_fts WHERE episode_id=?", (eid,))
+            self.db.execute("UPDATE episodes SET status=?, error='', summary='', summary_error='', laughs='',"
+                            " indexed_at=NULL WHERE id=?", (NEW, eid))
 
     def set_keep_audio(self, eid: int, keep: bool) -> None:
         with self._lock, self.db:

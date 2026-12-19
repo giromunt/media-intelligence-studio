@@ -234,6 +234,32 @@ def needs_model_download(settings: Settings) -> bool:
         and not fastwhisper.model_ready(settings, model)
 
 
+def is_short(have: float, expected: float, ratio: float = 0.9) -> bool:
+    """El audio (o la transcripción) dura bastante menos de lo que dice el RSS."""
+    return bool(have and expected and expected > 120 and have < ratio * expected)
+
+
+def forget_transcript(lib: Library, settings: Settings, ep: EpisodeRow) -> None:
+    """Para volver a transcribir: borra la transcripción guardada (y lo que depende de ella)."""
+    tpath = transcript_path(settings, ep)
+    for p in (tpath, tpath.with_suffix(".partial.jsonl"), tpath.with_suffix(".tmp.json")):
+        p.unlink(missing_ok=True)
+    if ep.local_audio and not keeps_audio(settings, ep):
+        Path(ep.local_audio).unlink(missing_ok=True)  # podía ser el mp3 cortado
+    elif ep.local_audio and is_short(_audio_seconds(settings, Path(ep.local_audio)), ep.duration):
+        Path(ep.local_audio).unlink(missing_ok=True)
+    lib.reset_episode(ep.id)
+
+
+def _audio_seconds(settings: Settings, path: Path) -> float:
+    try:
+        from mis.engines import ffmpeg as ff
+
+        return float(ff.probe(ff.FFmpegTools.from_settings(settings), path).get("duration") or 0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 def needs_laughs(settings: Settings, ep: EpisodeRow) -> bool:
     from mis.engines import laughs
 
@@ -281,11 +307,28 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
             dl.download(ep.audio_url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
         lib.set_status(ep.id, DOWNLOADING, local_audio=str(audio))
         tools = factory.ffmpeg() if factory else ff.FFmpegTools.from_settings(settings)
-        duration = ep.duration
-        try:
-            duration = float(ff.probe(tools, audio).get("duration") or 0) or duration
-        except Exception:  # noqa: BLE001 - la duración del feed basta para el progreso
-            log.info("ffprobe no ha podido leer %s", audio)
+
+        def probed() -> float:
+            try:
+                return float(ff.probe(tools, audio).get("duration") or 0)
+            except Exception:  # noqa: BLE001 - la duración del feed basta para el progreso
+                log.info("ffprobe no ha podido leer %s", audio)
+                return 0.0
+
+        duration = probed()
+        if is_short(duration, ep.duration):
+            # mp3 a medias (descarga cortada en otro intento): se baja de nuevo una vez
+            log.warning("Audio incompleto del episodio %s: %.0f s de %.0f s. Se vuelve a descargar.",
+                        ep.id, duration, ep.duration)
+            audio.unlink(missing_ok=True)
+            dl.download(ep.audio_url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
+            duration = probed()
+            if is_short(duration, ep.duration):
+                audio.unlink(missing_ok=True)
+                raise MISError(tr("El audio descargado está incompleto ({v} de {v2}).", v=_clock(duration),
+                                  v2=_clock(ep.duration)),
+                               hint=tr("iVoox ha cortado la descarga. Vuelve a intentarlo más tarde."))
+        duration = duration or ep.duration
         tpath.parent.mkdir(parents=True, exist_ok=True)
         wav = tpath.with_name(f"{ep.id}.wav")
         lib.set_status(ep.id, TRANSCRIBING, local_audio=str(audio))
@@ -355,5 +398,5 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
     return n
 
 
-__all__ = ["download_audio", "kept_audio_path", "keeps_audio", "index_episode", "export_txt", "export_existing", "txt_path", "export_root", "short_title", "library_path", "podcasts_dir", "episode_audio_path", "transcript_path",
+__all__ = ["forget_transcript", "is_short", "download_audio", "kept_audio_path", "keeps_audio", "index_episode", "export_txt", "export_existing", "txt_path", "export_root", "short_title", "library_path", "podcasts_dir", "episode_audio_path", "transcript_path",
            "needs_model_download", "pending_steps", "needs_laughs", "needs_summary"]

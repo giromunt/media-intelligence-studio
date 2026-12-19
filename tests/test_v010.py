@@ -116,7 +116,7 @@ def _factory(monkeypatch, calls):
         return dest
 
     monkeypatch.setattr(indexer.dl, "download", fake_download)
-    monkeypatch.setattr(ff, "probe", lambda t, p: {"duration": 1500.0})
+    monkeypatch.setattr(ff, "probe", lambda t, p: {"duration": 1e6})  # audio completo
     monkeypatch.setattr(ff, "extract_audio",
                         lambda t, a, w, d, **kw: w.parent.mkdir(parents=True, exist_ok=True) or w.write_bytes(b"w") or w)
     monkeypatch.setattr(indexer, "needs_model_download", lambda s: False)
@@ -238,6 +238,8 @@ def test_details_panel(qtbot, tmp_path, settings, monkeypatch):
     page.resize(1200, 800)
     page.show()
     pid, _ = page.lib.upsert_channel(feeds.parse_feed(FEED, "https://feeds.ivoox.com/f.xml"))
+    with page.lib._lock, page.lib.db:  # que la duración del RSS cuadre con las transcripciones de prueba
+        page.lib.db.execute("UPDATE episodes SET duration=150")
     a, b = page.lib.episodes(pid)
     page.lib.store_transcript(a.id, _segments(), "small", "es")
     data = summary.summarize(FakeLLM(), "Los Aristócratas", a.title, "", _segments())

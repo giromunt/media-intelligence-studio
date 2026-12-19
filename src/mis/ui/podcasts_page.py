@@ -527,6 +527,8 @@ class PodcastsPage(QWidget):
         """Lo que se puede completar de un episodio ya indexado (sin repetir la transcripción)."""
         if ep.status != INDEXED:
             return []
+        if ep.incomplete:
+            return ["transcript", "laughs", "summary"]  # se rehace entera
         settings = self.settings_provider()
         out = []
         if settings.podcast_laughs and self._laughs_ok and not ep.has_laughs:
@@ -558,7 +560,11 @@ class PodcastsPage(QWidget):
         elif ep.keep_audio and ep.status != INDEXED and not ep.active:
             text = (text + " · " if text else "") + tr("conservará el mp3")
         tip = ep.error or text
-        if ep.status == INDEXED and ep.summary_error and not ep.has_summary:
+        if ep.incomplete:
+            text = tr("Incompleta ({v} de {v2} min)", v=int(ep.transcript_end // 60), v2=int(ep.duration // 60))
+            tip = tr("La transcripción se para antes de tiempo (el mp3 se descargó cortado). Márcala y pulsa "
+                     "«Indexar marcados» para hacerla de nuevo.")
+        elif ep.status == INDEXED and ep.summary_error and not ep.has_summary:
             text += " · " + tr("sin resumen")
             tip = tr("No se ha podido resumir: {v}", v=ep.summary_error)
         it.setText(3, text)
@@ -744,6 +750,9 @@ class PodcastsPage(QWidget):
                    model=model, host=fastwhisper.SOURCE_HOST, mb=fastwhisper.DOWNLOAD_MB.get(model, 500)))
             if r != QMessageBox.StandardButton.Yes:
                 return
+        for e in eps:
+            if e.incomplete:  # se vuelve a hacer desde cero (descarga incluida)
+                indexer.forget_transcript(self.lib, settings, e)
         ids = [e.id for e in sorted(eps, key=lambda e: -e.published)]
         added = self.queue.enqueue(ids)
         keep = tr("Los mp3 se borran tras indexar (se escuchan en línea).") if not settings.podcast_keep_audio else ""
@@ -923,6 +932,8 @@ class PodcastsPage(QWidget):
         menu = QMenu(self)
         txt = menu.addAction(tr("Abrir la transcripción (TXT)"))
         txt.setEnabled(ep.status == INDEXED)
+        redo = menu.addAction(tr("Volver a transcribir…"))
+        redo.setEnabled(ep.status in (INDEXED, ERROR) and not ep.active)
         play = menu.addAction(tr("Escuchar el episodio"))
         web = menu.addAction(tr("Abrir la página del episodio"))
         web.setEnabled(bool(ep.link))
@@ -941,7 +952,9 @@ class PodcastsPage(QWidget):
         menu.addSeparator()
         folder = menu.addAction(tr("Abrir la carpeta de transcripciones"))
         act = menu.exec(self.episodes.viewport().mapToGlobal(pos))
-        if act is keep:
+        if act is redo:
+            self.retranscribe(ep)
+        elif act is keep:
             self.set_keep_audio(ep, keep.isChecked())
         elif act is show_mp3:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(ep.local_audio).parent)))
@@ -978,6 +991,24 @@ class PodcastsPage(QWidget):
             self.lib, self.settings_provider(), self.lib.episode(ep.id), cancel=self._net_cancel,
             progress=lambda f, m: prog(tr("Descargando el mp3: {v} %", v=int((f or 0) * 100)))), done,
             with_progress=True)
+
+    def retranscribe(self, ep: EpisodeRow, ask: bool = True) -> None:
+        """Rehacer un episodio desde cero: descarga, Whisper, risas y resumen."""
+        if ask:
+            h = (ep.duration or 3600) / 3600
+            model = self.settings_provider().podcast_model or "small"
+            r = QMessageBox.question(
+                self, tr("Volver a transcribir"),
+                tr("Se borrarán la transcripción, el resumen y las risas de «{v}» y se hará todo de nuevo "
+                   "(unas {v2} en este ordenador).\n\nContinuar?", v=ep.title[:80],
+                   v2=hours_text(h * (SPEED.get(model, 1.0) + SUMMARY_SPEED + LAUGH_SPEED))))
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        indexer.forget_transcript(self.lib, self.settings_provider(), ep)
+        self.queue.enqueue([ep.id])
+        self.status.setText(tr("«{v}» en cola para transcribirlo de nuevo.", v=ep.title[:80]))
+        self._refresh_item(ep.id)
+        self._update_stats()
 
     def delete_mp3(self, ep: EpisodeRow) -> None:
         path = Path(ep.local_audio)

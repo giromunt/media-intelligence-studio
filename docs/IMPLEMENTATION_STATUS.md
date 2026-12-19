@@ -76,7 +76,9 @@ Entorno de desarrollo usado para las pruebas (v0.1–v0.3: 4–5 nov 2026; v0.4 
 
 **Comprobado en el PC (0.11.0, 17 dic 2026):** al abrir encontró 1 episodio nuevo en TDC y 1 en Triángulo Inofensivo, columnas de escuchas y «me gusta» con orden numérico (TDC 256: 51,5k escuchas). La pausa congeló la transcripción (CPU total 27 %). No se llegó a comprobar «Reanudar» en el PC porque el usuario tomó el ratón.
 
-Pruebas: `tests/test_v011.py` (9). Suite completa en Linux: 249 superadas, 2 omitidas.
+| Descargas cortadas, transcripciones incompletas y «Volver a transcribir» (0.11.2) | probado (dobles) · validar en el PC | Caso real: TDC 191 (3 h 22 min) quedó indexado con 12 min porque iVoox cortó la descarga sin error y el archivo corto se aceptó (FFmpeg extrajo el audio en 1 s). Ahora la descarga comprueba los bytes y reanuda con `Range` (4 intentos), el indexador compara la duración real con la del RSS y vuelve a descargar, los episodios con transcripción < 90 % de la duración salen como «Incompleta» y se pueden marcar para rehacer, y hay «Volver a transcribir…» en el menú del episodio |
+
+Pruebas: `tests/test_v011.py` (9), `tests/test_v012.py` (5). Suite completa en Linux: 257 superadas, 2 omitidas. Suite completa en Linux: 249 superadas, 2 omitidas.
 
 ## Novedades v0.10 (risas y resúmenes de podcasts)
 

@@ -249,7 +249,7 @@ def test_page_size_column_and_keep_action(qtbot, tmp_path, settings, monkeypatch
     feed = FEED.replace(b'type="audio/mpeg" length="1"', b'type="audio/mpeg" length="130135859"')
     pid, _ = page.lib.upsert_channel(feeds.parse_feed(feed, "https://feeds.ivoox.com/f.xml"))
     a, b = page.lib.episodes(pid)
-    page.lib.store_transcript(a.id, [{"start": 0, "end": 2, "text": "hola"}], "small", "es")
+    page.lib.store_transcript(a.id, [{"start": 0, "end": 8100, "text": "hola"}], "small", "es")  # completa
     page._reload_channels(select=pid)
     assert page.episodes.headerItem().text(6) == "Tamaño"
     assert page._items[a.id].text(6) == "130 MB" and page._items[b.id].text(6).startswith("~")

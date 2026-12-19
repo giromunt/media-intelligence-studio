@@ -118,7 +118,7 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
         return dest
 
     monkeypatch.setattr(indexer.dl, "download", fake_download)
-    monkeypatch.setattr(ff, "probe", lambda t, p: {"duration": 100.0})
+    monkeypatch.setattr(ff, "probe", lambda t, p: {"duration": 1e6})
     monkeypatch.setattr(ff, "extract_audio", lambda t, a, w, d, **kw: w.parent.mkdir(parents=True, exist_ok=True) or w.write_bytes(b"wav") or w)
     monkeypatch.setattr(indexer, "needs_model_download", lambda s: False)
     seen = {}
