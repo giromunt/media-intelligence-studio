@@ -634,6 +634,7 @@
  "No se ha podido consultar GitHub.": "GitHub could not be reached.",
  "No se ha podido consultar el modelo {label}.": "The {label} model could not be queried.",
  "No se ha podido consultar la última versión de yt-dlp.": "The latest yt-dlp version could not be checked.",
+ "No se ha podido descargar el audio del episodio.": "The episode audio could not be downloaded.",
  "No se ha podido descargar el modelo ({name__}).": "The model could not be downloaded ({name__}).",
  "No se ha podido descargar el modelo «{model}».": "The model «{model}» could not be downloaded.",
  "No se ha podido descargar la actualización.": "The update could not be downloaded.",

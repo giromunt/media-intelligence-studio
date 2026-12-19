@@ -634,6 +634,7 @@
  "No se ha podido consultar GitHub.": "No s'ha pogut consultar GitHub.",
  "No se ha podido consultar el modelo {label}.": "No s'ha pogut consultar el model {label}.",
  "No se ha podido consultar la última versión de yt-dlp.": "No s'ha pogut consultar l'última versió de yt-dlp.",
+ "No se ha podido descargar el audio del episodio.": "No s'ha pogut baixar l'àudio de l'episodi.",
  "No se ha podido descargar el modelo ({name__}).": "No s'ha pogut baixar el model ({name__}).",
  "No se ha podido descargar el modelo «{model}».": "No s'ha pogut baixar el model «{model}».",
  "No se ha podido descargar la actualización.": "No s'ha pogut baixar l'actualització.",

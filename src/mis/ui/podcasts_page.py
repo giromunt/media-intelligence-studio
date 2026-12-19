@@ -222,7 +222,9 @@ class AudioBar(QFrame):
             self.title.setText(tr("El reproductor no está disponible en esta instalación de Qt"))
             return
         local = ep.local_audio and Path(ep.local_audio).is_file()
-        url = QUrl.fromLocalFile(ep.local_audio) if local else QUrl(ep.audio_url)
+        # En línea, el enlace de escucha de iVoox (el del RSS pasa por un servidor de anuncios
+        # que a veces corta el audio: «Demuxing failed» a mitad de episodio)
+        url = QUrl.fromLocalFile(ep.local_audio) if local else QUrl(indexer.audio_urls(ep)[0])
         where = "" if local else tr(" · en línea")
         label = f"{ep.podcast_title} · {ep.title}"
         self.title.setText(label + where)

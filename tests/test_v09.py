@@ -138,7 +138,7 @@ def test_index_episode_reuses_transcript_and_deletes_audio(tmp_path, settings, m
 
     assert indexer.index_episode(lib, settings, ep, "es", factory=Factory(),
                                  vocabulary="Los Aristócratas, Víctor Olid") == 1
-    assert seen == {"language": "es", "model": "small"} and downloaded == [ep.audio_url]
+    assert seen == {"language": "es", "model": "small"} and downloaded == [indexer.audio_urls(ep)[0]]
     row = lib.episode(ep.id)
     assert row.status == INDEXED and row.local_audio == ""  # el mp3 se borra por defecto
     assert not indexer.episode_audio_path(settings, ep).exists()

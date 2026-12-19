@@ -123,3 +123,14 @@ def test_incomplete_transcript_detected_and_redone(qtbot, tmp_path, settings, mo
     assert queued == [ep.id] and row.status == NEW and row.transcript_end == 0 and not row.has_laughs
     assert not tpath.exists() and page.lib.search("principio") == []
     page.shutdown()
+
+
+def test_ivoox_listen_url_first():
+    from mis.podcasts.library import EpisodeRow
+
+    ep = EpisodeRow(1, 1, "https://www.ivoox.com/119391066", "191", None, 0, 12121, 
+                    "https://www.ivoox.com/tdc-191_mf_119391066_feed_1.mp3?d=1", "", NEW, "", "", "", "")
+    assert indexer.audio_urls(ep) == ["https://www.ivoox.com/listen_mn_119391066_1.mp3",
+                                      "https://www.ivoox.com/tdc-191_mf_119391066_feed_1.mp3?d=1"]
+    other = EpisodeRow(2, 1, "g", "x", None, 0, 60, "https://cdn.example.com/a.mp3", "", NEW, "", "", "", "")
+    assert indexer.audio_urls(other) == ["https://cdn.example.com/a.mp3"]

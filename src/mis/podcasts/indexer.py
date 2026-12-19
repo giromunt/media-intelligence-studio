@@ -23,6 +23,7 @@ from mis.engines import fastwhisper
 from mis.i18n import tr
 from mis.core.cancel import CancelledError
 from mis.core.errors import MISError
+from mis.podcasts import feeds
 from mis.podcasts import summary as summary_mod
 from mis.podcasts.library import (DOWNLOADING, INDEXED, SUMMARIZING, TRANSCRIBING, EpisodeRow, Library, Podcast,
                                   chunk_segments)
@@ -78,7 +79,16 @@ def download_audio(lib: Library, settings: Settings, ep: EpisodeRow, cancel=None
 
         shutil.move(ep.local_audio, dest)
     elif not dest.is_file():
-        dl.download(ep.audio_url, dest, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
+        last: MISError | None = None
+        for url in audio_urls(ep):
+            try:
+                dl.download(url, dest, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120,
+                            headers={"User-Agent": feeds.USER_AGENT})
+                break
+            except MISError as exc:
+                last = exc
+        if not dest.is_file():
+            raise last or MISError(tr("No se ha podido descargar el audio del episodio."))
     lib.set_status(ep.id, ep.status, ep.error, local_audio=str(dest))
     lib.set_keep_audio(ep.id, True)
     lib.set_size(ep.id, dest.stat().st_size)
@@ -234,6 +244,17 @@ def needs_model_download(settings: Settings) -> bool:
         and not fastwhisper.model_ready(settings, model)
 
 
+def audio_urls(ep: EpisodeRow) -> list[str]:
+    """Direcciones del mp3 por orden de preferencia (iVoox: la de escucha de la web primero)."""
+    urls = []
+    iid = feeds.ivoox_episode_id(feeds.Episode(ep.guid, "", 0, 0, ep.audio_url, ep.link))
+    if iid and "ivoox." in (ep.audio_url + ep.link + ep.guid).lower():
+        urls.append(f"https://www.ivoox.com/listen_mn_{iid}_1.mp3")
+    if ep.audio_url and ep.audio_url not in urls:
+        urls.append(ep.audio_url)
+    return urls
+
+
 def is_short(have: float, expected: float, ratio: float = 0.9) -> bool:
     """El audio (o la transcripción) dura bastante menos de lo que dice el RSS."""
     return bool(have and expected and expected > 120 and have < ratio * expected)
@@ -302,10 +323,6 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
 
     if payload is None or want_laughs:
         audio = Path(ep.local_audio) if ep.local_audio and Path(ep.local_audio).is_file() else episode_audio_path(settings, ep)
-        if not audio.is_file():
-            lib.set_status(ep.id, DOWNLOADING)
-            dl.download(ep.audio_url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
-        lib.set_status(ep.id, DOWNLOADING, local_audio=str(audio))
         tools = factory.ffmpeg() if factory else ff.FFmpegTools.from_settings(settings)
 
         def probed() -> float:
@@ -315,19 +332,33 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
                 log.info("ffprobe no ha podido leer %s", audio)
                 return 0.0
 
-        duration = probed()
-        if is_short(duration, ep.duration):
-            # mp3 a medias (descarga cortada en otro intento): se baja de nuevo una vez
-            log.warning("Audio incompleto del episodio %s: %.0f s de %.0f s. Se vuelve a descargar.",
-                        ep.id, duration, ep.duration)
-            audio.unlink(missing_ok=True)
-            dl.download(ep.audio_url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120)
-            duration = probed()
-            if is_short(duration, ep.duration):
+        duration = probed() if audio.is_file() else 0.0
+        if not audio.is_file() or is_short(duration, ep.duration):
+            if audio.is_file():  # mp3 a medias de otro intento
+                log.warning("Audio incompleto del episodio %s: %.0f s de %.0f s.", ep.id, duration, ep.duration)
                 audio.unlink(missing_ok=True)
+            lib.set_status(ep.id, DOWNLOADING)
+            # El enlace del RSS de iVoox pasa por un servidor de anuncios que, en algunos
+            # episodios, entrega solo los primeros ~12 min. El de escucha de la web da el mp3
+            # entero: se prueba primero y, si algo falla, el siguiente.
+            for k, url in enumerate(audio_urls(ep)):
+                try:
+                    dl.download(url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120,
+                                headers={"User-Agent": feeds.USER_AGENT})
+                except MISError as exc:
+                    log.warning("Episodio %s: %s falla (%s)", ep.id, url, exc.message)
+                    continue
+                duration = probed()
+                if not is_short(duration, ep.duration):
+                    break
+                log.warning("Episodio %s: %s da %.0f s de %.0f s", ep.id, url, duration, ep.duration)
+                audio.unlink(missing_ok=True)
+            if not audio.is_file():
                 raise MISError(tr("El audio descargado está incompleto ({v} de {v2}).", v=_clock(duration),
-                                  v2=_clock(ep.duration)),
+                                  v2=_clock(ep.duration)) if duration else
+                               tr("No se ha podido descargar el audio del episodio."),
                                hint=tr("iVoox ha cortado la descarga. Vuelve a intentarlo más tarde."))
+        lib.set_status(ep.id, DOWNLOADING, local_audio=str(audio))
         duration = duration or ep.duration
         tpath.parent.mkdir(parents=True, exist_ok=True)
         wav = tpath.with_name(f"{ep.id}.wav")
