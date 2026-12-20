@@ -222,9 +222,10 @@ def load_channel(url: str, fetch: Fetch = http_fetch) -> Channel:
 
 
 # --- Archivo de iVoox: episodios que ya no caben en el RSS ---------------------------
-# El RSS público de iVoox solo lleva los 250 episodios más recientes. Los anteriores
-# siguen publicados en las páginas del canal (20 por página) y su audio público está en
-# la misma dirección que usa el RSS (``…_mf_<id>_feed_1.mp3``).
+# El RSS público de iVoox solo lleva los episodios más recientes: 250 en unos canales,
+# 100 o menos en otros (Coffee Break: 100 de 896). Los anteriores siguen publicados en
+# las páginas del canal (20 por página) y su audio público está en la misma dirección
+# que usa el RSS (``…_mf_<id>_feed_1.mp3``).
 IVOOX_FEED_CAP = 250
 _LIST_ITEM = re.compile(r'<h3[^>]*>\s*<a href="(/[^"]*?_rf_(\d+)_1\.html)"[^>]*>\s*([^<]+?)\s*</a>', re.S)
 _PUBDATE = re.compile(r'data-prm-pubdate="([^"]+)"')
@@ -249,8 +250,55 @@ def ivoox_episode_id(e: Episode) -> str | None:
 
 
 def needs_archive(ch: Channel) -> bool:
-    """El RSS de iVoox está lleno: puede haber episodios más antiguos fuera."""
-    return ivoox_program_id(ch) is not None and len(ch.episodes) >= IVOOX_FEED_CAP
+    """Canal con archivo fuera del RSS: iVoox (sus páginas) o RTVE (RSS por páginas).
+
+    El tope del RSS de iVoox cambia de un canal a otro, así que no se puede saber por el
+    número de episodios: se compara siempre con las páginas del canal.
+    """
+    return ivoox_program_id(ch) is not None or rtve_program_id(ch) is not None
+
+
+# --- RTVE: el RSS de la API solo da 20 audios, pero admite páginas -------------------
+_RTVE_FEED = re.compile(r"rtve\.es/api/programas/(\d+)/audios\.rss", re.I)
+RTVE_PAGE_SIZE = 60
+
+
+def rtve_program_id(ch: Channel) -> str | None:
+    m = _RTVE_FEED.search(ch.feed_url or "")
+    return m.group(1) if m else None
+
+
+def rtve_archive(ch: Channel, fetch: Fetch = http_fetch, progress=None, cancel=None, delay: float = 0.25,
+                 max_pages: int = 200) -> list[Episode]:
+    """Audios de RTVE que no están en el RSS de 20: ``audios.rss?page=N&size=60``."""
+    import time as _time
+
+    pid = rtve_program_id(ch)
+    if not pid:
+        return []
+    seen = {e.guid for e in ch.episodes}
+    out: list[Episode] = []
+    for n in range(1, max_pages + 1):
+        if cancel is not None and cancel.cancelled:
+            break
+        url = f"https://www.rtve.es/api/programas/{pid}/audios.rss?page={n}&size={RTVE_PAGE_SIZE}"
+        try:
+            _final, data = fetch(url)
+            page = parse_feed(data, ch.feed_url).episodes
+        except MISError:
+            if n == 1:
+                raise
+            break
+        fresh = [e for e in page if e.guid not in seen]
+        for e in fresh:
+            seen.add(e.guid)
+            out.append(e)
+        if progress:
+            progress(tr("Leyendo el archivo del programa: página {v}", v=n))
+        if len(page) < RTVE_PAGE_SIZE or (page and not fresh and n > 1):
+            break
+        _time.sleep(delay)
+    return out
 
 
 def _iso_duration(text: str) -> float:
@@ -294,7 +342,11 @@ def dt_parse(text: str) -> float:
 def load_channel_full(url: str, fetch: Fetch = http_fetch, known: list[str] | None = None,
                       archive: bool = True, progress=None, cancel=None, delay: float = 0.25,
                       stats: bool = True) -> tuple[Channel, bool]:
-    """RSS + escuchas y «me gusta» de iVoox + (si iVoox lo ha llenado) episodios antiguos.
+    """RSS + escuchas y «me gusta» de iVoox + los episodios antiguos que el RSS no trae.
+
+    iVoox: se compara con las páginas del canal y se añade lo que falta (cada vez, porque
+    esas páginas se leen igualmente para las cifras). RTVE: se lee el RSS por páginas
+    solo si ``archive``.
 
     Devuelve ``(canal, archivo_revisado)``. ``known`` son textos de episodios ya guardados
     (guid, audio o enlace) para no volver a leer sus páginas. Las cifras quedan en
@@ -302,16 +354,25 @@ def load_channel_full(url: str, fetch: Fetch = http_fetch, known: list[str] | No
     canal no se pueden leer, el RSS sigue valiendo.
     """
     ch = load_channel(url, fetch)
-    want_archive = archive and needs_archive(ch)
+    if rtve_program_id(ch):
+        if not archive:
+            return ch, False
+        try:
+            ch.episodes.extend(rtve_archive(ch, fetch, progress, cancel, delay))
+        except MISError:
+            return ch, False  # sin archivo: el RSS sigue valiendo
+        return ch, not (cancel is not None and cancel.cancelled)
     listing: list[dict] | None = None
-    if ivoox_program_id(ch) and (stats or want_archive):
+    if ivoox_program_id(ch) and (stats or archive):
         try:
             listing = ivoox_listing(ch, fetch, progress, cancel, delay)
             ch.stats = {it["id"]: (it["likes"], it["comments"], it["listens"]) for it in listing}
         except MISError:
             listing = None
-    if not want_archive:
+    if listing is None:
         return ch, False
+    # Lo que está en las páginas del canal y no en el RSS ni en la biblioteca. Si ya
+    # está todo, no se lee ninguna página más.
     ids = {i for i in (ivoox_episode_id(e) for e in ch.episodes) if i}
     for text in known or []:
         m = re.search(r"ivoox\.com/(\d+)(?:\s|$)", text) or re.search(r"_(?:mf|rf|md)_(\d+)_", text)
@@ -417,6 +478,6 @@ def ivoox_archive(ch: Channel, known_ids: set[str], fetch: Fetch = http_fetch, p
     return episodes
 
 
-__all__ = ["parse_count", "parse_listing", "ivoox_listing", "load_channel_full", "ivoox_archive", "needs_archive", "ivoox_episode_id", "ivoox_program_id", "IVOOX_FEED_CAP",
+__all__ = ["parse_count", "parse_listing", "ivoox_listing", "load_channel_full", "ivoox_archive", "needs_archive", "rtve_archive", "rtve_program_id", "ivoox_episode_id", "ivoox_program_id", "IVOOX_FEED_CAP",
            "Channel", "Episode", "resolve_feed", "parse_feed", "load_channel", "ivoox_feed_url",
            "parse_duration", "parse_date", "plain_text"]

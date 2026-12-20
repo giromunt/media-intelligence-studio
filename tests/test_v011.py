@@ -56,7 +56,7 @@ def test_stats_saved_by_ivoox_id(tmp_path):
         raise feeds.MISError("404")
 
     ch, archived = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0)
-    assert not archived and ch.stats["9170546"] == (158, 27, 8700)
+    assert archived and len(ch.episodes) == 2 and ch.stats["9170546"] == (158, 27, 8700)
     lib = Library(tmp_path / "b.sqlite")
     pid, new = lib.upsert_channel(ch)
     eps = {e.title: e for e in lib.episodes(pid)}

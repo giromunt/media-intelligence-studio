@@ -270,15 +270,16 @@ def test_ivoox_archive_adds_episodes_beyond_feed_cap():
     assert old[-1].audio_url == "https://www.ivoox.com/episodio_mf_1001_feed_1.mp3" and old[-1].published > 0
     # solo se leen las páginas de los episodios que faltan
     assert sum("_rf_" in c for c in calls) == 3
-    # si ya están en la biblioteca no se vuelven a leer, y con menos de 250 no se busca nada
+    # si ya están en la biblioteca no se vuelven a leer
     fetch, calls = _ivoox_fake()
     ch, _ = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0,
                                     known=["https://www.ivoox.com/1001 x y", "a https://www.ivoox.com/ep-2_mf_1002_feed_1.mp3 b",
                                            "https://www.ivoox.com/1003"])
     assert len(ch.episodes) == 250 and not any("_rf_" in c for c in calls)
+    # el tope del RSS cambia por canal (Coffee Break: 100): con 40 también se completa
     fetch, calls = _ivoox_fake(total_feed=40)
     ch, archived = feeds.load_channel_full("https://feeds.ivoox.com/feed_fg_f1153358_filtro_1.xml", fetch, delay=0)
-    assert len(ch.episodes) == 40 and not archived and not any("_rf_" in c for c in calls)
+    assert len(ch.episodes) == 43 and archived and sum("_rf_" in c for c in calls) == 3
 
 
 def test_library_archive_flag(tmp_path):

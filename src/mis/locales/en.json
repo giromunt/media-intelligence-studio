@@ -1101,5 +1101,6 @@
  "Árabe": "Arabic",
  "Último fragmento transcrito": "Last transcribed fragment",
  "✓ Modelo rápido «{model}» descargado. Con el motor «Automático» se usa siempre.": "✓ Fast model «{model}» downloaded. It is always used with the «Automatic» engine.",
- "✓ Modelos descargados.": "✓ Models downloaded."
+ "✓ Modelos descargados.": "✓ Models downloaded.",
+ "Leyendo el archivo del programa: página {v}": "Reading the programme archive: page {v}"
 }

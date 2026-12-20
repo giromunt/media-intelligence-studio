@@ -1101,5 +1101,6 @@
  "Árabe": "Àrab",
  "Último fragmento transcrito": "Últim fragment transcrit",
  "✓ Modelo rápido «{model}» descargado. Con el motor «Automático» se usa siempre.": "✓ Model ràpid «{model}» baixat. Amb el motor «Automàtic» es fa servir sempre.",
- "✓ Modelos descargados.": "✓ Models baixats."
+ "✓ Modelos descargados.": "✓ Models baixats.",
+ "Leyendo el archivo del programa: página {v}": "Llegint l'arxiu del programa: pàgina {v}"
 }
