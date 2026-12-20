@@ -33,7 +33,7 @@ jobs:
       - name: Pruebas
         run: |
           $env:Path = "C:\ProgramData\chocolatey\bin;" + $env:Path
-          python -m pytest -q -p no:cacheprovider
+          python -m pytest -q -p no:cacheprovider --timeout=240 --timeout-method=thread -o faulthandler_timeout=230
 
   translation-sample:
     name: Muestra de traducción (Aina y OPUS-MT)
