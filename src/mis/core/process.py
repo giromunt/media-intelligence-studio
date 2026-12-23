@@ -79,12 +79,15 @@ def kill_tree(proc: subprocess.Popen) -> None:
             # taskkill /T se lleva también los hijos, pero puede fallar sin avisar (proceso
             # recién creado, por ejemplo). Si sigue vivo, TerminateProcess directo: si no,
             # quien lee su salida se queda esperando para siempre.
-            subprocess.run(
+            res = subprocess.run(
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                 capture_output=True,
                 timeout=15,
                 **popen_kwargs(),
             )
+            if res is not None and getattr(res, "returncode", 0):
+                log.warning("taskkill %s → %s: %s", proc.pid, res.returncode,
+                            (res.stdout or b"").decode("cp850", "replace").strip()[-300:])
             try:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
@@ -105,6 +108,25 @@ def kill_tree(proc: subprocess.Popen) -> None:
     except Exception:  # pragma: no cover - mejor esfuerzo
         log.exception("No se pudo terminar el proceso %s", proc.pid)
         proc.kill()
+
+
+def read_rest(stream, timeout: float = 5.0) -> bytes:
+    """Lo que quede en una tubería de un proceso ya terminado, sin esperar para siempre.
+
+    Si el proceso era un lanzador (los «shims» de Chocolatey o Scoop arrancan el ffmpeg
+    real como hijo) y el hijo sigue vivo con la tubería abierta, ``read()`` no acabaría
+    nunca. Se lee en un hilo aparte y, pasado ``timeout``, se abandona.
+    """
+    if stream is None:
+        return b""
+    out: list[bytes] = []
+    t = threading.Thread(target=lambda: out.append(stream.read()), daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        log.warning("La salida del proceso sigue abierta tras cerrarlo; se deja de leer")
+        return b""
+    return out[0] if out else b""
 
 
 def run_process(

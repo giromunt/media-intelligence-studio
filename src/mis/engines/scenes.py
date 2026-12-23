@@ -29,7 +29,7 @@ import numpy as np
 from mis.core.cancel import CancelToken
 from mis.core.config import atomic_write_text, read_text_with_retry
 from mis.core.errors import CancelledError, MISError
-from mis.core.process import child_env, kill_tree, popen_kwargs, run_quick
+from mis.core.process import child_env, kill_tree, popen_kwargs, read_rest, run_quick
 from mis.engines.ffmpeg import FFmpegTools
 
 log = logging.getLogger(__name__)
@@ -112,8 +112,11 @@ def sample_frames(
     finally:
         if proc.poll() is None:
             kill_tree(proc)
-        err = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
-        proc.wait()
+        err = read_rest(proc.stderr).decode("utf-8", "replace")
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            log.warning("ffmpeg no termina tras cancelar: %s", proc.pid)
         if i == 0 and proc.returncode not in (0, None) and not (cancel and cancel.cancelled):
             raise MISError(tr("No se ha podido leer la imagen del vídeo."), detail=err[-3000:])
 

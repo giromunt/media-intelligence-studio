@@ -119,3 +119,24 @@ def test_kill_tree_falls_back_when_taskkill_does_nothing(monkeypatch):
     monkeypatch.setattr(process.subprocess, "run", lambda *a, **k: None)  # taskkill «falla» sin avisar
     process.kill_tree(proc)
     assert proc.poll() is not None
+
+
+def test_read_rest_does_not_hang_on_inherited_pipe():
+    """Lanzador que deja un hijo vivo con la tubería abierta (shim de Chocolatey)."""
+    import subprocess
+    import sys
+    import time
+
+    from mis.core.process import read_rest
+
+    code = ("import subprocess, sys; "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)']); "
+            "sys.stdout.write('hola'); sys.stdout.flush()")
+    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    proc.wait(timeout=20)
+    t0 = time.monotonic()
+    assert read_rest(proc.stdout, timeout=1.0) == b""  # el nieto sigue con la tubería abierta
+    assert time.monotonic() - t0 < 5
+    proc2 = subprocess.Popen([sys.executable, "-c", "print('fin')"], stdout=subprocess.PIPE)
+    proc2.wait(timeout=20)
+    assert read_rest(proc2.stdout).strip() == b"fin"
