@@ -93,6 +93,10 @@ def kill_tree(proc: subprocess.Popen) -> None:
             except subprocess.TimeoutExpired:
                 log.warning("taskkill no ha cerrado %s; se termina directamente", proc.pid)
                 proc.kill()
+                try:
+                    proc.wait(timeout=5)  # TerminateProcess no es instantáneo
+                except subprocess.TimeoutExpired:
+                    log.warning("El proceso %s no termina", proc.pid)
         else:
             import signal
 
