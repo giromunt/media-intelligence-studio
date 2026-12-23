@@ -291,6 +291,7 @@ class PodcastsPage(QWidget):
         from mis.core.cancel import CancelToken
 
         self._net_cancel = CancelToken()  # se cancela al cerrar para no esperar a la lectura de iVoox
+        self._dl_cancel: CancelToken | None = None  # descarga de mp3 en marcha (solo descargar)
         self._items: dict[int, QTreeWidgetItem] = {}
         self._laughs_ok = False
         self._detail_ep: int | None = None
@@ -429,7 +430,11 @@ class PodcastsPage(QWidget):
         self.index_btn.clicked.connect(self.index_checked)
         self.stop_btn = QPushButton(tr("Detener"))
         self.stop_btn.setToolTip(tr("Quita los episodios de la cola y detiene el que se está procesando"))
-        self.stop_btn.clicked.connect(lambda: self.queue.cancel(None))
+        self.stop_btn.clicked.connect(self.stop_all)
+        self.dl_btn = QPushButton(tr("Solo descargar el mp3"))
+        self.dl_btn.setToolTip(tr("Descarga los mp3 de los episodios marcados en la carpeta de audio, sin transcribirlos. "
+                                  "Si después los indexas, se aprovecha el mp3 descargado."))
+        self.dl_btn.clicked.connect(lambda: self.download_episodes(self._checked()))
         folder = QPushButton(tr("Abrir la carpeta de transcripciones"))
         folder.setToolTip(tr("Cada episodio indexado se guarda también como TXT con su minuto"))
         folder.clicked.connect(self.open_transcripts_folder)
@@ -439,6 +444,7 @@ class PodcastsPage(QWidget):
         row.addWidget(folder)
         row.addStretch(1)
         row.addWidget(self.stop_btn)
+        row.addWidget(self.dl_btn)
         row.addWidget(self.index_btn)
         el.addLayout(row)
         self.estimate = QLabel("")
@@ -623,6 +629,7 @@ class PodcastsPage(QWidget):
         if not eps:
             self.estimate.setText(tr("Marca los episodios que quieras poder buscar.") + tail)
             self.index_btn.setEnabled(False)
+            self.dl_btn.setEnabled(False)
         else:
             settings = self.settings_provider()
             hours = sum(e.duration for e in eps) / 3600
@@ -647,7 +654,8 @@ class PodcastsPage(QWidget):
                                      v3=hours_text(cost), v4=model,
                                      v5=(" + " + " + ".join(extras)) if extras else "") + dl_text + tail)
             self.index_btn.setEnabled(True)
-        self.stop_btn.setEnabled(bool(pending))
+            self.dl_btn.setEnabled(self._dl_cancel is None)
+        self.stop_btn.setEnabled(bool(pending) or self._dl_cancel is not None)
 
     # ------------------------------------------------------------------
     def _run(self, fn, done, with_progress: bool = False) -> None:
@@ -940,6 +948,17 @@ class PodcastsPage(QWidget):
         web = menu.addAction(tr("Abrir la página del episodio"))
         web.setEnabled(bool(ep.link))
         menu.addSeparator()
+        sel = [e for e in (self.lib.episode(i.data(0, ROLE_EP)) for i in self.episodes.selectedItems()) if e]
+        if ep.id not in {e.id for e in sel}:
+            sel = [ep]
+        to_get = [e for e in sel if not indexer.has_local_audio(e) and not e.active]
+        get_size = sum(e.size_estimate[0] for e in to_get)
+        get_text = (tr("Descargar el mp3 sin transcribir ({v})", v=size_text(get_size, all(e.size_estimate[1] for e in to_get)))
+                    if len(to_get) <= 1 else
+                    tr("Descargar {v} mp3 sin transcribir ({v2})", v=len(to_get),
+                       v2=size_text(get_size, all(e.size_estimate[1] for e in to_get))))
+        get = menu.addAction(get_text if get_size else tr("Descargar el mp3 sin transcribir"))
+        get.setEnabled(bool(to_get) and self._dl_cancel is None)
         has_mp3 = bool(ep.local_audio and Path(ep.local_audio).is_file())
         size, exact = ep.size_estimate
         keep = menu.addAction(tr("Conservar el mp3 ({v})", v=size_text(size, exact)) if size else tr("Conservar el mp3"))
@@ -954,7 +973,9 @@ class PodcastsPage(QWidget):
         menu.addSeparator()
         folder = menu.addAction(tr("Abrir la carpeta de transcripciones"))
         act = menu.exec(self.episodes.viewport().mapToGlobal(pos))
-        if act is redo:
+        if act is get:
+            self.download_episodes(to_get, ask=len(to_get) > 1)
+        elif act is redo:
             self.retranscribe(ep)
         elif act is keep:
             self.set_keep_audio(ep, keep.isChecked())
@@ -993,6 +1014,79 @@ class PodcastsPage(QWidget):
             self.lib, self.settings_provider(), self.lib.episode(ep.id), cancel=self._net_cancel,
             progress=lambda f, m: prog(tr("Descargando el mp3: {v} %", v=int((f or 0) * 100)))), done,
             with_progress=True)
+
+    def stop_all(self) -> None:
+        self.queue.cancel(None)
+        if self._dl_cancel is not None:
+            self._dl_cancel.cancel()
+
+    def download_episodes(self, eps: list[EpisodeRow], ask: bool = True) -> None:
+        """Solo descargar: los mp3 a la carpeta de audio, uno detrás de otro, sin transcribir."""
+        eps = [e for e in eps if not indexer.has_local_audio(e) and not e.active]
+        if not eps:
+            self.status.setText(tr("Los episodios marcados ya tienen el mp3 descargado."))
+            return
+        if self._dl_cancel is not None:
+            return
+        settings = self.settings_provider()
+        size = sum(e.size_estimate[0] for e in eps)
+        exact = all(e.size_estimate[1] for e in eps)
+        folder = indexer.audio_root(settings, eps[0].podcast_title).parent
+        if ask:
+            r = QMessageBox.question(
+                self, tr("Solo descargar el mp3"),
+                tr("Se descargarán {v} mp3 ({v2}) de la web del podcast a:\n{v3}\n\nNo se transcriben. Continuar?",
+                   v=len(eps), v2=size_text(size, exact) if size else tr("tamaño desconocido"), v3=str(folder)))
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        from mis.core.cancel import CancelToken
+        from mis.core.errors import CancelledError
+
+        token = CancelToken()
+        self._dl_cancel = token
+        self._update_estimate()
+        ids = [e.id for e in sorted(eps, key=lambda e: -e.published)]
+
+        def work(prog):
+            got, errors = 0, []
+            for k, eid in enumerate(ids, 1):
+                if token.cancelled or self._net_cancel.cancelled:
+                    break
+                e = self.lib.episode(eid)
+                if e is None or indexer.has_local_audio(e):
+                    continue
+                label = e.title[:70]
+                prog(tr("Descargando {v} de {v2}: «{v3}»", v=k, v2=len(ids), v3=label))
+                try:
+                    indexer.download_audio(
+                        self.lib, settings, e, cancel=token,
+                        progress=lambda f, m, k=k, label=label: prog(
+                            tr("Descargando {v} de {v2}: «{v3}» · {v4} %", v=k, v2=len(ids), v3=label,
+                               v4=int((f or 0) * 100))))
+                    got += 1
+                except CancelledError:
+                    break
+                except MISError as exc:
+                    errors.append(f"{label}: {exc.message}")
+            return got, errors
+
+        def done(result, error):
+            self._dl_cancel = None
+            if error is not None:
+                self._show_error(error)
+            else:
+                got, errors = result
+                msg = tr("{v} mp3 descargado(s) en {v2}", v=got, v2=str(folder))
+                if token.cancelled:
+                    msg = tr("Descarga detenida.") + " " + msg
+                if errors:
+                    msg += " · " + tr("Con errores: {v}", v=" · ".join(errors[:3]))
+                    log.warning("Descarga de mp3: %s", errors)
+                self.status.setText(msg)
+            self._fill_episodes()
+            self._update_estimate()
+
+        self._run(work, done, with_progress=True)
 
     def retranscribe(self, ep: EpisodeRow, ask: bool = True) -> None:
         """Rehacer un episodio desde cero: descarga, Whisper, risas y resumen."""
@@ -1085,12 +1179,14 @@ class PodcastsPage(QWidget):
             log.error("Podcasts: %r", error)
 
     def busy(self) -> bool:
-        return self.queue.busy()
+        return self.queue.busy() or self._dl_cancel is not None
 
     def shutdown(self) -> None:
         self._search_timer.stop()
         self._closed = True
         self._net_cancel.cancel()
+        if self._dl_cancel is not None:
+            self._dl_cancel.cancel()
         for sig in (self.queue.progress, self.queue.changed, self.queue.idle):
             try:  # las señales pendientes del hilo ya no deben tocar la biblioteca cerrada
                 sig.disconnect()

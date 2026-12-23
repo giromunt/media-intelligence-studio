@@ -76,11 +76,20 @@ def kill_tree(proc: subprocess.Popen) -> None:
         return
     try:
         if IS_WINDOWS:
+            # taskkill /T se lleva también los hijos, pero puede fallar sin avisar (proceso
+            # recién creado, por ejemplo). Si sigue vivo, TerminateProcess directo: si no,
+            # quien lee su salida se queda esperando para siempre.
             subprocess.run(
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                 capture_output=True,
+                timeout=15,
                 **popen_kwargs(),
             )
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                log.warning("taskkill no ha cerrado %s; se termina directamente", proc.pid)
+                proc.kill()
         else:
             import signal
 

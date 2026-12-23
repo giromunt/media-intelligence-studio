@@ -1102,5 +1102,21 @@
  "Último fragmento transcrito": "Últim fragment transcrit",
  "✓ Modelo rápido «{model}» descargado. Con el motor «Automático» se usa siempre.": "✓ Model ràpid «{model}» baixat. Amb el motor «Automàtic» es fa servir sempre.",
  "✓ Modelos descargados.": "✓ Models baixats.",
- "Leyendo el archivo del programa: página {v}": "Llegint l'arxiu del programa: pàgina {v}"
+ "Leyendo el archivo del programa: página {v}": "Llegint l'arxiu del programa: pàgina {v}",
+ "Carpeta de los mp3 de podcasts": "Carpeta dels mp3 de pòdcasts",
+ "Con errores: {v}": "Amb errors: {v}",
+ "Descarga detenida.": "Descàrrega aturada.",
+ "Descarga los mp3 de los episodios marcados en la carpeta de audio, sin transcribirlos. Si después los indexas, se aprovecha el mp3 descargado.": "Baixa els mp3 dels episodis marcats a la carpeta d'àudio, sense transcriure'ls. Si després els indexes, s'aprofita l'mp3 baixat.",
+ "Descargando {v} de {v2}: «{v3}»": "Baixant {v} de {v2}: «{v3}»",
+ "Descargando {v} de {v2}: «{v3}» · {v4} %": "Baixant {v} de {v2}: «{v3}» · {v4} %",
+ "Descargar el mp3 sin transcribir": "Baixa l'mp3 sense transcriure",
+ "Descargar el mp3 sin transcribir ({v})": "Baixa l'mp3 sense transcriure ({v})",
+ "Descargar {v} mp3 sin transcribir ({v2})": "Baixa {v} mp3 sense transcriure ({v2})",
+ "Los episodios marcados ya tienen el mp3 descargado.": "Els episodis marcats ja tenen l'mp3 baixat.",
+ "Puede ser una carpeta compartida del NAS (por ejemplo \\\\NAS\\Podcasts o una unidad de red). Cada podcast tiene su subcarpeta. Los mp3 que ya estaban descargados se quedan donde estaban.": "Pot ser una carpeta compartida del NAS (per exemple \\\\NAS\\Podcasts o una unitat de xarxa). Cada pòdcast té la seva subcarpeta. Els mp3 que ja estaven baixats es queden on eren.",
+ "Se descargarán {v} mp3 ({v2}) de la web del podcast a:\n{v3}\n\nNo se transcriben. Continuar?": "Es baixaran {v} mp3 ({v2}) de la web del pòdcast a:\n{v3}\n\nNo es transcriuen. Continuar?",
+ "Solo descargar el mp3": "Només baixar l'mp3",
+ "tamaño desconocido": "mida desconeguda",
+ "{v} mp3 descargado(s) en {v2}": "{v} mp3 baixat(s) a {v2}",
+ "«Audio» dentro de la carpeta de cada podcast": "«Àudio» dins la carpeta de cada pòdcast"
 }

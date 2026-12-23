@@ -1102,5 +1102,21 @@
  "Último fragmento transcrito": "Last transcribed fragment",
  "✓ Modelo rápido «{model}» descargado. Con el motor «Automático» se usa siempre.": "✓ Fast model «{model}» downloaded. It is always used with the «Automatic» engine.",
  "✓ Modelos descargados.": "✓ Models downloaded.",
- "Leyendo el archivo del programa: página {v}": "Reading the programme archive: page {v}"
+ "Leyendo el archivo del programa: página {v}": "Reading the programme archive: page {v}",
+ "Carpeta de los mp3 de podcasts": "Podcast mp3 folder",
+ "Con errores: {v}": "With errors: {v}",
+ "Descarga detenida.": "Download stopped.",
+ "Descarga los mp3 de los episodios marcados en la carpeta de audio, sin transcribirlos. Si después los indexas, se aprovecha el mp3 descargado.": "Downloads the mp3 of the ticked episodes to the audio folder, without transcribing them. If you index them later, the downloaded mp3 is reused.",
+ "Descargando {v} de {v2}: «{v3}»": "Downloading {v} of {v2}: “{v3}”",
+ "Descargando {v} de {v2}: «{v3}» · {v4} %": "Downloading {v} of {v2}: “{v3}” · {v4} %",
+ "Descargar el mp3 sin transcribir": "Download the mp3 without transcribing",
+ "Descargar el mp3 sin transcribir ({v})": "Download the mp3 without transcribing ({v})",
+ "Descargar {v} mp3 sin transcribir ({v2})": "Download {v} mp3 files without transcribing ({v2})",
+ "Los episodios marcados ya tienen el mp3 descargado.": "The ticked episodes already have their mp3 downloaded.",
+ "Puede ser una carpeta compartida del NAS (por ejemplo \\\\NAS\\Podcasts o una unidad de red). Cada podcast tiene su subcarpeta. Los mp3 que ya estaban descargados se quedan donde estaban.": "It can be a shared folder on the NAS (for example \\\\NAS\\Podcasts or a network drive). Each podcast gets its own subfolder. mp3 files already downloaded stay where they were.",
+ "Se descargarán {v} mp3 ({v2}) de la web del podcast a:\n{v3}\n\nNo se transcriben. Continuar?": "{v} mp3 files ({v2}) will be downloaded from the podcast's website to:\n{v3}\n\nThey won't be transcribed. Continue?",
+ "Solo descargar el mp3": "Download mp3 only",
+ "tamaño desconocido": "unknown size",
+ "{v} mp3 descargado(s) en {v2}": "{v} mp3 file(s) downloaded to {v2}",
+ "«Audio» dentro de la carpeta de cada podcast": "“Audio” inside each podcast's folder"
 }

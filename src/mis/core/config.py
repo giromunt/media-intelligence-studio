@@ -47,6 +47,7 @@ class Settings:
     podcast_check_on_start: bool = True  # al abrir, buscar episodios nuevos y actualizar escuchas (v0.11)
     podcast_auto_index_new: bool = False  # poner en cola los episodios nuevos que encuentre (v0.11)
     podcast_export_dir: str = ""  # vacío = Documentos\Media Intelligence Studio\Podcasts
+    podcast_audio_dir: str = ""  # mp3 descargados; vacío = «Audio» junto a las transcripciones (v0.12)
 
     # --- Traducción (Ollama local) ---
     translation_engine: str = "ollama"

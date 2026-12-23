@@ -57,10 +57,25 @@ def keeps_audio(settings: Settings, ep: EpisodeRow) -> bool:
     return bool(settings.podcast_keep_audio or ep.keep_audio)
 
 
+def audio_root(settings: Settings, podcast_title: str) -> Path:
+    """Carpeta de los mp3 de un podcast.
+
+    Por defecto, «Audio» junto a las transcripciones. Con ``podcast_audio_dir`` (por ejemplo
+    una carpeta compartida del NAS) queda ``<carpeta>\\<podcast>``.
+    """
+    name = readable_name(podcast_title, 80, "Podcast")
+    if (settings.podcast_audio_dir or "").strip():
+        return Path(settings.podcast_audio_dir.strip()) / name
+    return export_root(settings) / name / "Audio"
+
+
 def kept_audio_path(settings: Settings, podcast_title: str, ep: EpisodeRow) -> Path:
-    """mp3 que se conserva: junto a las transcripciones, fácil de encontrar."""
-    folder = export_root(settings) / readable_name(podcast_title, 80, "Podcast") / "Audio"
-    return folder / f"{readable_name(short_title(ep.title, podcast_title))}{audio_suffix(ep.audio_url)}"
+    """mp3 que se conserva: en la carpeta de audio del podcast, con el título del episodio."""
+    return audio_root(settings, podcast_title) / f"{readable_name(short_title(ep.title, podcast_title))}{audio_suffix(ep.audio_url)}"
+
+
+def has_local_audio(ep: EpisodeRow) -> bool:
+    return bool(ep.local_audio) and Path(ep.local_audio).is_file()
 
 
 def episode_audio_path(settings: Settings, ep: EpisodeRow) -> Path:
@@ -70,25 +85,53 @@ def episode_audio_path(settings: Settings, ep: EpisodeRow) -> Path:
     return episode_dir(settings, ep) / "audio" / f"{ep.id} {name}{audio_suffix(ep.audio_url)}"
 
 
-def download_audio(lib: Library, settings: Settings, ep: EpisodeRow, cancel=None, progress=None) -> Path:
-    """Descarga (o recupera) el mp3 de un episodio para conservarlo."""
+def fetch_audio(ep: EpisodeRow, dest: Path, probe: Callable[[Path], float], cancel=None, progress=None) -> float:
+    """Descarga el audio entero en ``dest`` y devuelve su duración.
+
+    El enlace del RSS de iVoox pasa por un servidor de anuncios que, en algunos episodios,
+    entrega solo los primeros ~12 min. El de escucha de la web da el mp3 entero: se prueba
+    primero y, si falla o sale corto, el siguiente. Nunca se deja un mp3 cortado.
+    """
+    duration = 0.0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for url in audio_urls(ep):
+        try:
+            dl.download(url, dest, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120,
+                        headers={"User-Agent": feeds.USER_AGENT})
+        except MISError as exc:
+            log.warning("Episodio %s: %s falla (%s)", ep.id, url, exc.message)
+            continue
+        duration = probe(dest)
+        if not is_short(duration, ep.duration):
+            return duration
+        log.warning("Episodio %s: %s da %.0f s de %.0f s", ep.id, url, duration, ep.duration)
+        dest.unlink(missing_ok=True)
+    raise MISError(tr("El audio descargado está incompleto ({v} de {v2}).", v=_clock(duration),
+                      v2=_clock(ep.duration)) if duration else
+                   tr("No se ha podido descargar el audio del episodio."),
+                   hint=tr("iVoox ha cortado la descarga. Vuelve a intentarlo más tarde."))
+
+
+def download_audio(lib: Library, settings: Settings, ep: EpisodeRow, cancel=None, progress=None,
+                   probe: Callable[[Path], float] | None = None) -> Path:
+    """Solo descargar: deja el mp3 entero en la carpeta de audio del podcast, sin transcribir.
+
+    Si ya estaba descargado (en otra carpeta, por ejemplo antes de cambiar la de audio), se
+    mueve en lugar de volver a bajarlo. El estado del episodio no cambia: se puede indexar
+    después y aprovechará este mp3.
+    """
+    probe = probe or (lambda p: _audio_seconds(settings, p))
     dest = kept_audio_path(settings, ep.podcast_title, ep)
-    if ep.local_audio and Path(ep.local_audio).is_file() and Path(ep.local_audio) != dest:
-        dest.parent.mkdir(parents=True, exist_ok=True)
+    if has_local_audio(ep) and Path(ep.local_audio) != dest:
         import shutil
 
+        dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(ep.local_audio, dest)
-    elif not dest.is_file():
-        last: MISError | None = None
-        for url in audio_urls(ep):
-            try:
-                dl.download(url, dest, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120,
-                            headers={"User-Agent": feeds.USER_AGENT})
-                break
-            except MISError as exc:
-                last = exc
-        if not dest.is_file():
-            raise last or MISError(tr("No se ha podido descargar el audio del episodio."))
+    if dest.is_file() and is_short(probe(dest), ep.duration):
+        log.warning("mp3 cortado del episodio %s: se vuelve a descargar", ep.id)
+        dest.unlink(missing_ok=True)
+    if not dest.is_file():
+        fetch_audio(ep, dest, probe, cancel=cancel, progress=progress)
     lib.set_status(ep.id, ep.status, ep.error, local_audio=str(dest))
     lib.set_keep_audio(ep.id, True)
     lib.set_size(ep.id, dest.stat().st_size)
@@ -338,26 +381,7 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
                 log.warning("Audio incompleto del episodio %s: %.0f s de %.0f s.", ep.id, duration, ep.duration)
                 audio.unlink(missing_ok=True)
             lib.set_status(ep.id, DOWNLOADING)
-            # El enlace del RSS de iVoox pasa por un servidor de anuncios que, en algunos
-            # episodios, entrega solo los primeros ~12 min. El de escucha de la web da el mp3
-            # entero: se prueba primero y, si algo falla, el siguiente.
-            for k, url in enumerate(audio_urls(ep)):
-                try:
-                    dl.download(url, audio, cancel=cancel, progress=progress, label=ep.title[:60], timeout=120,
-                                headers={"User-Agent": feeds.USER_AGENT})
-                except MISError as exc:
-                    log.warning("Episodio %s: %s falla (%s)", ep.id, url, exc.message)
-                    continue
-                duration = probed()
-                if not is_short(duration, ep.duration):
-                    break
-                log.warning("Episodio %s: %s da %.0f s de %.0f s", ep.id, url, duration, ep.duration)
-                audio.unlink(missing_ok=True)
-            if not audio.is_file():
-                raise MISError(tr("El audio descargado está incompleto ({v} de {v2}).", v=_clock(duration),
-                                  v2=_clock(ep.duration)) if duration else
-                               tr("No se ha podido descargar el audio del episodio."),
-                               hint=tr("iVoox ha cortado la descarga. Vuelve a intentarlo más tarde."))
+            duration = fetch_audio(ep, audio, lambda _p: probed(), cancel=cancel, progress=progress)
         lib.set_status(ep.id, DOWNLOADING, local_audio=str(audio))
         duration = duration or ep.duration
         tpath.parent.mkdir(parents=True, exist_ok=True)
@@ -429,5 +453,5 @@ def index_episode(lib: Library, settings: Settings, ep: EpisodeRow, language: st
     return n
 
 
-__all__ = ["forget_transcript", "is_short", "download_audio", "kept_audio_path", "keeps_audio", "index_episode", "export_txt", "export_existing", "txt_path", "export_root", "short_title", "library_path", "podcasts_dir", "episode_audio_path", "transcript_path",
+__all__ = ["audio_root", "fetch_audio", "has_local_audio", "forget_transcript", "is_short", "download_audio", "kept_audio_path", "keeps_audio", "index_episode", "export_txt", "export_existing", "txt_path", "export_root", "short_title", "library_path", "podcasts_dir", "episode_audio_path", "transcript_path",
            "needs_model_download", "pending_steps", "needs_laughs", "needs_summary"]

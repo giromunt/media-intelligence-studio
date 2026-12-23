@@ -330,6 +330,11 @@ class SettingsDialog(QDialog):
         default_export = export_root(type(s)()) if s.podcast_export_dir else export_root(s)
         self.podcast_export = PathField(s.podcast_export_dir, str(default_export), "dir")
         wf.addRow(tr("Carpeta de transcripciones de podcasts"), self.podcast_export)
+        self.podcast_audio = PathField(s.podcast_audio_dir, tr("«Audio» dentro de la carpeta de cada podcast"), "dir")
+        wf.addRow(tr("Carpeta de los mp3 de podcasts"), self.podcast_audio)
+        wf.addRow("", _hint(tr("Puede ser una carpeta compartida del NAS (por ejemplo \\\\NAS\\Podcasts o una unidad "
+                            "de red). Cada podcast tiene su subcarpeta. Los mp3 que ya estaban "
+                            "descargados se quedan donde estaban.")))
         wf.addRow("", _hint(tr("Los episodios suelen durar horas: «small» transcribe unas tres veces más rápido que "
                             "«medium» y basta para buscar temas. Sin los mp3, los resultados se escuchan en línea.")))
         tabs.addTab(scrollable(w), "Whisper")
@@ -873,6 +878,7 @@ class SettingsDialog(QDialog):
         s.podcast_model = self.podcast_model.currentData() or "small"
         s.podcast_keep_audio = self.podcast_keep.isChecked()
         s.podcast_export_dir = self.podcast_export.text()
+        s.podcast_audio_dir = self.podcast_audio.text()
         s.podcast_laughs = self.podcast_laughs.isChecked()
         s.podcast_summaries = self.podcast_summaries.isChecked()
         s.podcast_check_on_start = self.podcast_check.isChecked()
