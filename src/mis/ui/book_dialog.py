@@ -48,7 +48,7 @@ def estimate(settings: Settings, src: str | None, tgt: str, words: int) -> str:
     """Motor que se usará y orden de magnitud del tiempo en CPU (orientativo)."""
     from mis.engines import nmt
 
-    engine, model = nmt.choose(settings, src, tgt)
+    engine, model = nmt.choose(settings, src, tgt, books=True)
     if engine == nmt.ENGINE_NMT:
         return tr("{label}: rápido (minutos).", label = model.label)
     hours = max(1, round(words / 10000))  # ~10.000 palabras por hora con un modelo de 4B en CPU (orientativo)

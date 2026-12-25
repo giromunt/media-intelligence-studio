@@ -839,16 +839,18 @@ class SegmentEditor(QWidget):
 
     def _compare_engines(self) -> None:
         from mis.core.config import Settings
-        from mis.ui.compare_dialog import MAX_ROWS, CompareDialog, alternative
+        from mis.ui.compare_dialog import MAX_ROWS, CompareDialog, EnginePicker, alternatives
 
         if self.job is None or self.orig is None or self.trans is None:
             return
         settings = getattr(self, "settings", None) or Settings()
         lang = self.lang.currentData()
         src = self.job.original_language()
-        name, factory = alternative(settings, src, lang, self.trans.meta.get("engine"))
-        if name is None:
-            QMessageBox.information(self, tr("Otra traducción"), factory)
+        options = alternatives(settings, src, lang, self.trans.meta.get("engine"))
+        if not any(e["ok"] for e in options):
+            QMessageBox.information(self, tr("Otra traducción"),
+                                    "\n".join(e["why"] for e in options if e["why"]) or
+                                    tr("No hay otro motor para este idioma."))
             return
         rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()}) or \
             sorted({i.row() for i in self.table.selectionModel().selectedIndexes()})
@@ -865,7 +867,11 @@ class SegmentEditor(QWidget):
         from mis.jobs.pipeline import merge_glossaries
 
         glossary = merge_glossaries(parse_glossary(settings.glossary), parse_glossary(self.job.options.glossary))
-        dlg = CompareDialog(settings, src, lang, name, factory, rows, originals, current,
+        picker = EnginePicker(options, self)
+        if picker.exec() != QDialog.DialogCode.Accepted or not picker.selected():
+            return
+        engines = [(e["name"], e["factory"]) for e in picker.selected()]
+        dlg = CompareDialog(settings, src, lang, engines, None, rows, originals, current,
                             self.job.doc_time_offset(), glossary, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.chosen:
             for r, text in dlg.chosen.items():

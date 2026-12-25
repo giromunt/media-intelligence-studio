@@ -465,11 +465,25 @@ def assemble(segs: list[Segment], groups: list[list[int]], translated: list[str]
 # ---------------------------------------------------------------------------
 
 ENGINE_AUTO, ENGINE_NMT, ENGINE_LLM = "auto", "nmt", "ollama"
+ENGINE_TGEMMA, ENGINE_SALAMANDRA = "translategemma", "salamandrata"  # traductores de frase en Ollama (v0.13)
+SENTENCE_LLM = (ENGINE_TGEMMA, ENGINE_SALAMANDRA)
 
 
-def choose(settings: Settings, src: str | None, tgt: str) -> tuple[str, NMTModel | None]:
-    """Motor para traducir de ``src`` a ``tgt``: ``("nmt", modelo)`` o ``("ollama", None)``."""
+def choose(settings: Settings, src: str | None, tgt: str, books: bool = False):
+    """Motor para traducir de ``src`` a ``tgt``.
+
+    Devuelve ``("nmt", modelo)``, ``("ollama", None)`` o, si se ha elegido uno de los
+    traductores de frase de Ollama, ``("translategemma" | "salamandrata", LLMModel)``.
+    Los libros no usan estos últimos (``books=True``): siguen con Aina o Gemma como si
+    estuviera en «Automático», sin fallar.
+    """
     pref = (settings.translation_engines or {}).get(tgt, ENGINE_AUTO)
+    if pref in SENTENCE_LLM:
+        from mis.engines import llmtrans
+
+        if not books and tgt in llmtrans.TARGETS:
+            return pref, llmtrans.model_for(settings, pref)
+        pref = ENGINE_AUTO
     m = find(src, tgt)
     if pref == ENGINE_LLM or m is None:
         return ENGINE_LLM, None

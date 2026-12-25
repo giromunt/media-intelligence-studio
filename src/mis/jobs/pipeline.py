@@ -191,7 +191,7 @@ class BookStagesMixin:
         source = Path(job.source)
         stem = output_stem(job)
         key = fingerprint("book-translate", file_identity(source), src, targets, glossary,
-                          [list(map(str, nmt.choose(s, src, t))) for t in targets], s.ollama_model)
+                          [list(map(str, nmt.choose(s, src, t, books=True))) for t in targets], s.ollama_model)
         outs = [job.outputs_dir / f"{stem}.{t}.epub" for t in targets]
         if self._reusable(Stage.TRANSLATE, key, outs):
             self._set_stage(Stage.TRANSLATE, StageState.DONE, tr("Reutilizado"))
@@ -721,6 +721,12 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             if eng == nmt.ENGINE_NMT:
                 keys[lang] = fingerprint("translate-nmt", src_texts, lang, model.repo, nmt.info(model).get("revision"),
                                          glossary, s.spellcheck_translations)
+            elif eng in nmt.SENTENCE_LLM:  # huella propia: motor, modelo y digest del modelo en Ollama
+                from mis.engines import llmtrans
+
+                keys[lang] = fingerprint("translate-llm", src_texts, lang, eng, model.tag,
+                                         llmtrans.LLMSentenceTranslator(s, model).digest(), glossary,
+                                         s.spellcheck_translations)
             else:  # (misma huella que en versiones anteriores)
                 keys[lang] = fingerprint("translate", src_texts, lang, s.ollama_model, glossary,
                                          s.translation_batch_size, s.spellcheck_translations)
@@ -739,6 +745,12 @@ class Pipeline(AnalysisStagesMixin, BookStagesMixin):
             eng, model = engines[lang]
             if eng == nmt.ENGINE_NMT:
                 translator = nmt.NMTTranslator(s, model)
+                translator.check_ready()
+                label = model.label
+            elif eng in nmt.SENTENCE_LLM:
+                from mis.engines import llmtrans
+
+                translator = llmtrans.LLMSentenceTranslator(s, model)
                 translator.check_ready()
                 label = model.label
             else:
