@@ -19,7 +19,6 @@ jobs:
     timeout-minutes: 120
     env:
       PYTHONUTF8: "1"
-      MIS_DATA_DIR: ${{ runner.temp }}/misdata
       GH_TOKEN: ${{ github.token }}
       SALAMANDRA_URL: https://huggingface.co/BSC-LT/salamandraTA-7B-instruct-GGUF/resolve/main/salamandraTA_7B_v3_q4_k_m.gguf
     steps:
@@ -60,6 +59,8 @@ jobs:
           BIN=$(dirname "$(find . -name llama-server -type f | head -1)")
           echo "LLAMA_BIN=$RUNNER_TEMP/llama/$BIN" >> "$GITHUB_ENV"
       - name: Comparar
+        env:
+          MIS_DATA_DIR: ${{ runner.temp }}/misdata
         run: |
           export LD_LIBRARY_PATH="$LLAMA_BIN:$LD_LIBRARY_PATH"
           "$LLAMA_BIN/llama-server" --version || true
