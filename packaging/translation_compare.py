@@ -106,6 +106,7 @@ def main() -> int:
     ap.add_argument("--llamacpp", default="")
     ap.add_argument("--translategemma", default="translategemma:4b")
     ap.add_argument("--salamandra-ollama", default="")
+    ap.add_argument("--salamandra-ollama-chatml", default="")
     ap.add_argument("--out", default="translation-compare.md")
     a = ap.parse_args()
 
@@ -135,8 +136,13 @@ def main() -> int:
         results.append(run_llm("SalamandraTA 7B (llama.cpp)", lambda p: llamacpp_chat(a.llamacpp, p),
                                salamandra_prompt, texts))
     if a.salamandra_ollama:
-        results.append(run_llm("SalamandraTA 7B (Ollama)",
+        results.append(run_llm("SalamandraTA 7B (Ollama, plantilla del GGUF)",
                                lambda p: ollama_chat(a.ollama, a.salamandra_ollama, p), salamandra_prompt, texts))
+        _post(f"{a.ollama}/api/generate", {"model": a.salamandra_ollama, "keep_alive": 0})
+    if a.salamandra_ollama_chatml:
+        results.append(run_llm("SalamandraTA 7B (Ollama, ChatML a mano)",
+                               lambda p: ollama_chat(a.ollama, a.salamandra_ollama_chatml, p), salamandra_prompt,
+                               texts))
 
     # Por subtítulo, repartido como en la aplicación
     per_seg = {}

@@ -53,11 +53,29 @@ jobs:
           ollama create salamandrata-gguf -f "$RUNNER_TEMP/gguf/Modelfile"
           echo "--- Plantilla que usa Ollama ---"
           ollama show salamandrata-gguf --modelfile | sed -n '/TEMPLATE/,/^"""$/p' | head -60
+          # Mismo archivo con la plantilla ChatML de la ficha puesta a mano
+          cat > "$RUNNER_TEMP/gguf/Modelfile.chatml" <<EOT
+          FROM $RUNNER_TEMP/gguf/salamandraTA_7B_v3_q4_k_m.gguf
+          TEMPLATE """{{- range .Messages }}<|im_start|>{{ .Role }}
+          {{ .Content }}<|im_end|>
+          {{ end }}<|im_start|>assistant
+          """
+          PARAMETER stop <|im_end|>
+          EOT
+          sed -i 's/^          //' "$RUNNER_TEMP/gguf/Modelfile.chatml"
+          cat "$RUNNER_TEMP/gguf/Modelfile.chatml"
+          ollama create salamandrata-chatml -f "$RUNNER_TEMP/gguf/Modelfile.chatml"
       - name: llama.cpp (binario oficial)
         run: |
           mkdir -p "$RUNNER_TEMP/llama"
-          gh release download -R ggml-org/llama.cpp --pattern "*bin-ubuntu-x64.zip" -D "$RUNNER_TEMP/llama"
-          cd "$RUNNER_TEMP/llama" && unzip -q *.zip && ls
+          gh release view -R ggml-org/llama.cpp --json tagName,assets -q '.tagName, (.assets[].name)' | grep -i ubuntu
+          ASSET=$(gh release view -R ggml-org/llama.cpp --json assets -q '.assets[].name' \
+                  | grep -i "ubuntu" | grep -i "x64" | grep -viE "vulkan|rocm|cuda|sycl|openvino|s390|arm" | head -1)
+          echo "Binario: $ASSET"
+          gh release download -R ggml-org/llama.cpp --pattern "$ASSET" -D "$RUNNER_TEMP/llama"
+          cd "$RUNNER_TEMP/llama"
+          case "$ASSET" in *.zip) unzip -q "$ASSET" ;; *) tar xf "$ASSET" ;; esac
+          ls -R | head -40
           BIN=$(dirname "$(find . -name llama-server -type f | head -1)")
           echo "LLAMA_BIN=$RUNNER_TEMP/llama/$BIN" >> "$GITHUB_ENV"
       - name: Comparar
@@ -74,7 +92,8 @@ jobs:
               -d '{"messages":[{"role":"user","content":"Translate the following text from English into Catalan.\nEnglish: Hello. \nCatalan:"}]}' || true
           echo
           python packaging/translation_compare.py --ollama http://127.0.0.1:11434 \
-              --llamacpp http://127.0.0.1:8080 --salamandra-ollama salamandrata-gguf
+              --llamacpp http://127.0.0.1:8080 --salamandra-ollama salamandrata-gguf \
+              --salamandra-ollama-chatml salamandrata-chatml
       - name: Registros de llama.cpp y Ollama
         if: always()
         run: |
