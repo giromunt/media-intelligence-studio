@@ -36,6 +36,8 @@ jobs:
       - name: Ollama
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
+          # sin systemd en el ejecutor: se arranca a mano
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
           for i in $(seq 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
           ollama --version
           ollama pull translategemma:4b
@@ -73,9 +75,11 @@ jobs:
           echo
           python packaging/translation_compare.py --ollama http://127.0.0.1:11434 \
               --llamacpp http://127.0.0.1:8080 --salamandra-ollama salamandrata-gguf
-      - name: Registro de llama.cpp
+      - name: Registros de llama.cpp y Ollama
         if: always()
-        run: tail -40 "$RUNNER_TEMP/llama-server.log" || true
+        run: |
+          tail -40 "$RUNNER_TEMP/llama-server.log" || true
+          tail -40 "$RUNNER_TEMP/ollama.log" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
