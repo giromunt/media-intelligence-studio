@@ -68,9 +68,10 @@ jobs:
       - name: llama.cpp (binario oficial)
         run: |
           mkdir -p "$RUNNER_TEMP/llama"
-          gh release view -R ggml-org/llama.cpp --json tagName,assets -q '.tagName, (.assets[].name)' | grep -i ubuntu
-          ASSET=$(gh release view -R ggml-org/llama.cpp --json assets -q '.assets[].name' \
-                  | grep -i "ubuntu" | grep -i "x64" | grep -viE "vulkan|rocm|cuda|sycl|openvino|s390|arm" | head -1)
+          gh release view -R ggml-org/llama.cpp --json tagName,assets -q '.tagName, (.assets[].name)' > assets.txt || true
+          cat assets.txt
+          ASSET=$(grep -iE "ubuntu|linux" assets.txt | grep -iE "x64|x86_64|amd64" \
+                  | grep -viE "vulkan|rocm|cuda|sycl|openvino|s390|arm|aarch" | head -1 || true)
           echo "Binario: $ASSET"
           gh release download -R ggml-org/llama.cpp --pattern "$ASSET" -D "$RUNNER_TEMP/llama"
           cd "$RUNNER_TEMP/llama"
