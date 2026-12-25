@@ -413,40 +413,51 @@ class NMTTranslator:
         if on_log:
             on_log(tr("{label}: {v} segmentos agrupados en {v2} frases.", label = self.model.label, v = len(segs), v2 = len(groups)))
         translated = self.translate_texts(sources, cancel, progress)
-        out_texts: list[str] = [""] * len(segs)
-        flags: list[list[str]] = [[] for _ in segs]
-        from mis.engines.translator import quality_flags, spelling_flag
+        out = assemble(segs, groups, translated, glossary, cfg)
+        self.spell_stats = out.meta.pop("_spell")
+        out.meta.update({"engine": "nmt", "model": self.model.repo, "revision": info(self.model).get("revision"),
+                         "source_language": cfg.source_lang, "groups": len(groups)})
+        return out
 
-        for g, tgt in zip(groups, translated):
-            parts = split_proportional(tgt, [len(segs[i].text.strip()) for i in g])
-            for i, part in zip(g, parts):
-                out_texts[i] = part
-            src_group = " ".join(segs[i].text for i in g)
-            missing = [b for a, b in glossary if _term_re(a).search(src_group) and not _term_re(b).search(tgt)]
-            for i in g:
-                f = quality_flags(segs[i].text, out_texts[i]) if len(g) == 1 else (
-                    ["vacío"] if not out_texts[i].strip() else [])
-                if missing:
-                    f.append(f"{FLAG_GLOSSARY}: " + ", ".join(missing[:3]))
-                flags[i] = f
-            if len(g) > 1:  # cifras: se comprueban en la frase completa
-                from mis.engines.translator import FLAG_NUMBERS, _numbers
 
-                if _numbers(src_group) != _numbers(tgt):
-                    flags[g[0]].append(FLAG_NUMBERS)
-        checked = cfg.spellcheck and spelling.available(cfg.target_lang)
-        self.spell_stats = {"checked": checked, "fixed": 0, "flagged": 0}
-        if checked:
-            protected = [b for _a, b in glossary]
-            for i, text in enumerate(out_texts):
-                issues = spelling.check(text, cfg.target_lang, segs[i].text, protected, suggest=False)
-                if issues:
-                    flags[i].append(spelling_flag([x.word for x in issues]))
-                    self.spell_stats["flagged"] += 1
-        new = [Segment(s.start, s.end, t, f) for s, t, f in zip(segs, out_texts, flags)]
-        meta = {"engine": "nmt", "model": self.model.repo, "revision": info(self.model).get("revision"),
-                "source_language": cfg.source_lang, "groups": len(groups)}
-        return SubtitleDocument(new, cfg.target_lang, meta)
+def assemble(segs: list[Segment], groups: list[list[int]], translated: list[str], glossary, cfg) -> SubtitleDocument:
+    """Reparte la traducción de cada frase entre sus segmentos y marca lo que hay que revisar.
+
+    Común a Aina y a los traductores de frase de Ollama (``llmtrans``), para que todos
+    reciban y devuelvan lo mismo. ``meta["_spell"]`` lleva el resumen de la ortografía.
+    """
+    out_texts: list[str] = [""] * len(segs)
+    flags: list[list[str]] = [[] for _ in segs]
+    from mis.engines.translator import quality_flags, spelling_flag
+
+    for g, tgt in zip(groups, translated):
+        parts = split_proportional(tgt, [len(segs[i].text.strip()) for i in g])
+        for i, part in zip(g, parts):
+            out_texts[i] = part
+        src_group = " ".join(segs[i].text for i in g)
+        missing = [b for a, b in glossary if _term_re(a).search(src_group) and not _term_re(b).search(tgt)]
+        for i in g:
+            f = quality_flags(segs[i].text, out_texts[i]) if len(g) == 1 else (
+                ["vacío"] if not out_texts[i].strip() else [])
+            if missing:
+                f.append(f"{FLAG_GLOSSARY}: " + ", ".join(missing[:3]))
+            flags[i] = f
+        if len(g) > 1:  # cifras: se comprueban en la frase completa
+            from mis.engines.translator import FLAG_NUMBERS, _numbers
+
+            if _numbers(src_group) != _numbers(tgt):
+                flags[g[0]].append(FLAG_NUMBERS)
+    checked = cfg.spellcheck and spelling.available(cfg.target_lang)
+    stats = {"checked": checked, "fixed": 0, "flagged": 0}
+    if checked:
+        protected = [b for _a, b in glossary]
+        for i, text in enumerate(out_texts):
+            issues = spelling.check(text, cfg.target_lang, segs[i].text, protected, suggest=False)
+            if issues:
+                flags[i].append(spelling_flag([x.word for x in issues]))
+                stats["flagged"] += 1
+    new = [Segment(s.start, s.end, t, f) for s, t, f in zip(segs, out_texts, flags)]
+    return SubtitleDocument(new, cfg.target_lang, {"_spell": stats})
 
 
 # ---------------------------------------------------------------------------
