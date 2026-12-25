@@ -183,6 +183,18 @@ def check_catalan_translator(settings: Settings) -> Check:
     pref = (settings.translation_engines or {}).get("ca", "auto")
     if pref == "ollama":
         return Check("nmt_ca", name, OK, message=tr("Desactivado: el catalán se traduce con el modelo de Ollama."))
+    if pref in nmt.SENTENCE_LLM:  # TranslateGemma o SalamandraTA en Ollama (los libros siguen con Aina o Gemma)
+        from mis.engines import llmtrans
+
+        m = llmtrans.model_for(settings, pref)
+        books = tr("Aina") if ready else settings.ollama_model
+        if llmtrans.is_installed(settings, m):
+            return Check("nmt_ca", tr("Traductor al catalán ({label})", label=m.label), OK,
+                         message=tr("Subtítulos con {label} en Ollama. Los libros siguen con {v}.", label=m.label,
+                                    v=books))
+        return Check("nmt_ca", tr("Traductor al catalán ({label})", label=m.label), WARN,
+                     message=tr("Elegido, pero {label} no está en Ollama (o Ollama no está en marcha).", label=m.label),
+                     hint=tr("Descárgalo en Ajustes › Traducción ({v}).", v=m.size_text))
     if not nmt.package_available():
         return Check("nmt_ca", name, WARN, message=tr("No instalado."), hint=tools.repair_hint())
     if ready:

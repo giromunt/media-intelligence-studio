@@ -343,7 +343,7 @@ class SettingsDialog(QDialog):
         # Traducción
         trw = QWidget()
         trf = QFormLayout(trw)
-        from mis.engines import nmt
+        from mis.engines import llmtrans, nmt
 
         trf.addRow("", _hint(tr("Hay traductores especializados que funcionan en este equipo y son mucho más rápidos que "
                              "el modelo de Ollama: Aina (Projecte Aina) para el catalán y OPUS-MT (Universidad de "
@@ -358,6 +358,9 @@ class SettingsDialog(QDialog):
             combo.addItem(tr("Automático (el especializado si está descargado)"), "auto")
             combo.addItem(tr("Siempre el traductor especializado"), "nmt")
             combo.addItem(tr("Siempre el modelo de Ollama"), "ollama")
+            if tgt_l in llmtrans.TARGETS:  # opciones para comparar con Aina (no cambian «Automático»)
+                combo.addItem(tr("TranslateGemma (en Ollama, para comparar)"), nmt.ENGINE_TGEMMA)
+                combo.addItem(tr("SalamandraTA 7B (en Ollama, para comparar)"), nmt.ENGINE_SALAMANDRA)
             combo.setCurrentIndex(max(0, combo.findData((s.translation_engines or {}).get(tgt_l, "auto"))))
             self.engine_combos[tgt_l] = combo
             trf.addRow(tr("Traducir al {lang_name} con", lang_name = lang_name), combo)
@@ -376,8 +379,11 @@ class SettingsDialog(QDialog):
                 self._nmt_rows[m.pair] = (m, lab, btn)
                 bl.addWidget(flow_row(lab, btn, hspacing=8))
             trf.addRow(tr("Traductores al {lang_name}", lang_name = lang_name), box)
+            if tgt_l in llmtrans.TARGETS:
+                self._build_llm_rows(trf, s)
         self.ca_engine = self.engine_combos["ca"]
         self._refresh_nmt()
+        self._refresh_llm()
         self.ollama_url = QLineEdit(s.ollama_url)
         trf.addRow(tr("Dirección de Ollama"), self.ollama_url)
         self.ollama_model = QLineEdit(s.ollama_model)
@@ -598,6 +604,97 @@ class SettingsDialog(QDialog):
                         + ("" if ready else tr(" · unos {size}", size = size)))
             btn.setText(tr("Descargar"))
             btn.setVisible(not ready)
+
+    # --- traductores de frase en Ollama (TranslateGemma, SalamandraTA) -------------
+    def _build_llm_rows(self, form: QFormLayout, s: Settings) -> None:
+        from mis.engines import llmtrans
+
+        self._ram_gb = llmtrans.total_ram_gb()  # se mide en el equipo: 12B solo con más de 16 GB
+        self._llm_tasks: dict = {}
+        self._llm_rows: dict = {}
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 6)
+        bl.setSpacing(4)
+        for m in llmtrans.tgemma_choices(self._ram_gb) + [llmtrans.SALAMANDRA]:
+            lab = QLabel()
+            lab.setWordWrap(True)
+            btn = QPushButton()
+            btn.setProperty("kind", "flat")
+            btn.clicked.connect(lambda _c=False, m=m: self._download_llm(m))
+            self._llm_rows[m.tag] = (m, lab, btn)
+            bl.addWidget(flow_row(lab, btn, hspacing=8))
+        form.addRow(tr("Para comparar con Aina"), box)
+        self.tgemma_model = QComboBox()
+        for m in llmtrans.tgemma_choices(self._ram_gb):
+            self.tgemma_model.addItem(m.label, m.tag)
+        self.tgemma_model.setCurrentIndex(max(0, self.tgemma_model.findData(s.translategemma_model)))
+        self.tgemma_model.setEnabled(self.tgemma_model.count() > 1)
+        form.addRow(tr("Modelo de TranslateGemma"), self.tgemma_model)
+        ram = f"{self._ram_gb:.0f}" if self._ram_gb else "?"
+        form.addRow("", _hint(tr("Se ejecutan en Ollama, en este equipo, frase a frase como Aina. «Automático» sigue "
+                                 "usando Aina y los libros también. Este equipo tiene {v} GB de memoria: el modelo de "
+                                 "12B solo se ofrece con más de 16 GB.", v=ram)))
+
+    def _refresh_llm(self) -> None:
+        from mis.core.errors import MISError
+        from mis.engines import llmtrans
+
+        if not getattr(self, "_llm_rows", None):
+            return
+        try:
+            client = llmtrans.Ollama(self.settings.ollama_url, timeout=3)
+            names = {m.get("name") for m in client.tags()}
+            running = True
+        except MISError:
+            names, running = set(), False
+        for tag, (m, lab, btn) in self._llm_rows.items():
+            if tag in self._llm_tasks:
+                continue
+            ready = tag in names
+            text = f"{'✓ ' if ready else ''}{m.label} · {m.size_text} · " + tr("licencia {v}", v=m.license)
+            if not running:
+                text += " · " + tr("Ollama no está en marcha")
+            lab.setText(text)
+            btn.setText(tr("Descargar"))
+            btn.setVisible(not ready)
+            btn.setEnabled(running)
+
+    def _download_llm(self, m) -> None:
+        from mis.engines import llmtrans
+
+        task = self._llm_tasks.get(m.tag)
+        if task is not None:
+            task.token.cancel()
+            return
+        if m.engine == llmtrans.ENGINE_SALAMANDRA:
+            origin = tr("el archivo GGUF oficial desde huggingface.co (BSC-LT) y se pasa a Ollama; después se borra "
+                        "la copia descargada")
+        else:
+            origin = tr("desde la biblioteca de Ollama (ollama.com)")
+        if QMessageBox.question(
+            self, tr("Descargar traductor"),
+            tr("Se descargará {label} ({size}): {origin}. Licencia {license}.\n\nSolo se descarga el modelo: tus "
+               "textos se traducen en este equipo y no salen de él.\n\n¿Descargar ahora?", label=m.label,
+               size=m.size_text, origin=origin, license=m.license),
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        _m, lab, btn = self._llm_rows[m.tag]
+        settings = copy.deepcopy(self.settings)
+        settings.ollama_url = self.ollama_url.text().strip() or settings.ollama_url
+        task = _Task(lambda tok, prog: llmtrans.download_model(settings, m, tok, prog), self)
+        task.step.connect(lab.setText)
+
+        def done(ok, msg, tag=m.tag):
+            self._llm_tasks.pop(tag, None)
+            self._refresh_llm()
+            if not ok and msg:
+                QMessageBox.warning(self, tr("Traductor"), msg)
+
+        task.done.connect(done)
+        self._llm_tasks[m.tag] = task
+        btn.setText(tr("Cancelar"))
+        task.start()
 
     def _download_nmt(self, m) -> None:
         from mis.engines import nmt
@@ -822,7 +919,8 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, tr("Descarga del modelo"), message)
 
     def reject(self) -> None:
-        for t in (self._fw_thread, self._spk_task, self._upd_task, self._ytdlp_task, *self._nmt_tasks.values()):
+        for t in (self._fw_thread, self._spk_task, self._upd_task, self._ytdlp_task, *self._nmt_tasks.values(),
+                  *getattr(self, "_llm_tasks", {}).values()):
             if t is not None:
                 t.token.cancel()
                 t.wait(10000)
@@ -893,6 +991,8 @@ class SettingsDialog(QDialog):
         s.translation_temperature = self.temp.value()
         s.translation_engines = {**(s.translation_engines or {}),
                                  **{k: c.currentData() for k, c in self.engine_combos.items()}}
+        if getattr(self, "tgemma_model", None) is not None:
+            s.translategemma_model = self.tgemma_model.currentData() or s.translategemma_model
         s.glossary = self.glossary.toPlainText()
         s.max_line_chars = self.max_chars.value()
         s.max_lines = self.max_lines.value()

@@ -1,0 +1,112 @@
+name: Comparación de traductores
+
+# Trabajo aparte: solo cuando cambia la propia comparación (o a mano), no en cada push.
+on:
+  push:
+    branches: ["dev/**"]
+    paths:
+      - "packaging/translation_compare.py"
+      - ".github/workflows/translation-compare.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Aina, TranslateGemma y SalamandraTA (inglés → catalán)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      SALAMANDRA_URL: https://huggingface.co/BSC-LT/salamandraTA-7B-instruct-GGUF/resolve/main/salamandraTA_7B_v3_q4_k_m.gguf
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencias de Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install ctranslate2 sentencepiece spylls lxml
+          pip install -e . --no-deps
+      - name: Máquina
+        run: nproc && free -g && lscpu | grep -E "Model name|^CPU\(s\)"
+      - name: Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          # sin systemd en el ejecutor: se arranca a mano
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
+          ollama --version
+          ollama pull translategemma:4b
+          ollama show translategemma:4b
+      - name: SalamandraTA (GGUF oficial v3, Q4_K_M)
+        run: |
+          mkdir -p "$RUNNER_TEMP/gguf"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/gguf/salamandraTA_7B_v3_q4_k_m.gguf" "$SALAMANDRA_URL"
+          ls -l "$RUNNER_TEMP/gguf"
+          sha256sum "$RUNNER_TEMP/gguf/salamandraTA_7B_v3_q4_k_m.gguf"
+          # Ollama con el mismo archivo: plantilla que Ollama deduce del GGUF
+          printf 'FROM %s\n' "$RUNNER_TEMP/gguf/salamandraTA_7B_v3_q4_k_m.gguf" > "$RUNNER_TEMP/gguf/Modelfile"
+          ollama create salamandrata-gguf -f "$RUNNER_TEMP/gguf/Modelfile"
+          echo "--- Plantilla que usa Ollama ---"
+          ollama show salamandrata-gguf --modelfile | sed -n '/TEMPLATE/,/^"""$/p' | head -60
+          # Mismo archivo con la plantilla ChatML de la ficha puesta a mano
+          cat > "$RUNNER_TEMP/gguf/Modelfile.chatml" <<EOT
+          FROM $RUNNER_TEMP/gguf/salamandraTA_7B_v3_q4_k_m.gguf
+          TEMPLATE """{{- range .Messages }}<|im_start|>{{ .Role }}
+          {{ .Content }}<|im_end|>
+          {{ end }}<|im_start|>assistant
+          """
+          PARAMETER stop <|im_end|>
+          EOT
+          sed -i 's/^          //' "$RUNNER_TEMP/gguf/Modelfile.chatml"
+          cat "$RUNNER_TEMP/gguf/Modelfile.chatml"
+          ollama create salamandrata-chatml -f "$RUNNER_TEMP/gguf/Modelfile.chatml"
+      - name: llama.cpp (binario oficial)
+        run: |
+          mkdir -p "$RUNNER_TEMP/llama"
+          # La versión marcada como «última» puede no llevar binarios: se busca la primera reciente que sí
+          for TAG in $(gh release list -R ggml-org/llama.cpp -L 40 --json tagName -q '.[].tagName'); do
+            gh release view -R ggml-org/llama.cpp "$TAG" --json assets -q '.assets[].name' > assets.txt || continue
+            ASSET=$(grep -iE "ubuntu|linux" assets.txt | grep -iE "x64|x86_64|amd64" \
+                    | grep -viE "vulkan|rocm|cuda|sycl|openvino|s390|arm|aarch" | head -1 || true)
+            [ -n "$ASSET" ] && break
+          done
+          echo "Versión: $TAG"
+          echo "Binario: $ASSET"
+          gh release download -R ggml-org/llama.cpp "$TAG" --pattern "$ASSET" -D "$RUNNER_TEMP/llama"
+          cd "$RUNNER_TEMP/llama"
+          case "$ASSET" in *.zip) unzip -q "$ASSET" ;; *) tar xf "$ASSET" ;; esac
+          ls -R | head -40
+          BIN=$(dirname "$(find . -name llama-server -type f | head -1)")
+          echo "LLAMA_BIN=$RUNNER_TEMP/llama/$BIN" >> "$GITHUB_ENV"
+      - name: Comparar
+        env:
+          MIS_DATA_DIR: ${{ runner.temp }}/misdata
+        run: |
+          export LD_LIBRARY_PATH="$LLAMA_BIN:$LD_LIBRARY_PATH"
+          "$LLAMA_BIN/llama-server" --version || true
+          "$LLAMA_BIN/llama-server" -m "$RUNNER_TEMP/gguf/salamandraTA_7B_v3_q4_k_m.gguf" --jinja -c 4096 \
+              --host 127.0.0.1 --port 8080 > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          for i in $(seq 120); do curl -sf http://127.0.0.1:8080/health && break; sleep 2; done
+          echo "--- Plantilla que aplica llama.cpp ---"
+          curl -s http://127.0.0.1:8080/apply-template -H "Content-Type: application/json" \
+              -d '{"messages":[{"role":"user","content":"Translate the following text from English into Catalan.\nEnglish: Hello. \nCatalan:"}]}' || true
+          echo
+          python packaging/translation_compare.py --ollama http://127.0.0.1:11434 \
+              --llamacpp http://127.0.0.1:8080 --salamandra-ollama salamandrata-gguf \
+              --salamandra-ollama-chatml salamandrata-chatml
+      - name: Registros de llama.cpp y Ollama
+        if: always()
+        run: |
+          tail -40 "$RUNNER_TEMP/llama-server.log" || true
+          tail -40 "$RUNNER_TEMP/ollama.log" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparacion-traductores
+          path: translation-compare.md
+          if-no-files-found: ignore

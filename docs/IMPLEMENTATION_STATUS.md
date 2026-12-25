@@ -338,3 +338,17 @@ El usuario redefinió el alcance de la 0.3 (4 nov 2026): edición mínima y form
 - **pendiente** Detección de idioma: el vídeo (castellano) se detectó como catalán (0,97); los subtítulos están en castellano pero etiquetados «Català». Conviene indicar el idioma del audio en Opciones.
 
 **Comprobación 0.9.1 en el PC (11 dic 2026):** la transcripción del episodio 113 cubre 00:00:00–01:00:26 (1.657 segmentos, 10.546 palabras, sin huecos de más de 67 s). El mp3 se borró tras indexar (carpeta `audio` vacía). Al abrir la 0.9.1 se creó `113 - Charla del maratón Vincent Finch.txt` (56.137 caracteres) y se abre con doble clic. Al final del episodio Whisper repite «INSELECTUAL» sobre la música de cierre.
+
+## v0.13 (rama `dev/v0.13`): TranslateGemma y SalamandraTA para comparar con Aina
+
+| Función | Estado | Notas |
+|---|---|---|
+| Comparación en la CI (12 subtítulos) | probado | Flujo aparte `translation-compare.yml` (solo cuando cambia la comparación o a mano). Ejecutor de GitHub, CPU de 4 núcleos: Aina 0,7 s; TranslateGemma 4B 41,9 s; SalamandraTA 43,6 s (llama.cpp) y 43,1 s (Ollama), sin contar la carga. SalamandraTA: el mismo GGUF v3 Q4_K_M da el mismo texto en Ollama que en llama.cpp (también con ChatML a mano) |
+| Traductores de frase en Ollama (`engines/llmtrans.py`) | pruebas automáticas | Misma interfaz que `NMTTranslator`; `sentence_groups` + una petición por frase + `split_proportional` (común en `nmt.assemble`), temperatura 0, sin JSON. TranslateGemma con el formato de su ficha de Ollama; SalamandraTA con sus plantillas de frase y de terminología |
+| Glosario | pruebas automáticas | TranslateGemma: como Aina (sustituir antes y comprobar después). SalamandraTA: «Required Terminology» / «Source Text» con los términos presentes en la frase, y comprobación después |
+| Ajustes › Traducción | pruebas automáticas · pendiente en el PC | Dos opciones nuevas para el catalán; botón «Descargar» con tamaño, licencia, progreso y cancelar (API de Ollama, sin PowerShell). TranslateGemma 12B solo si el equipo tiene más de 16 GB (se mide con `GlobalMemoryStatusEx`) |
+| Huellas | pruebas automáticas | `translate-llm` con motor, modelo y digest; Aina y Gemma sin cambios (comprobado en la prueba) |
+| Libros y diagnóstico | pruebas automáticas | Los libros siguen con Aina o Gemma aunque se elija un motor nuevo; el diagnóstico informa del motor elegido y de si está en Ollama |
+| Editor › «Otra traducción…» con varios motores | pruebas automáticas · pendiente en el PC | Se marcan los motores; una columna por motor con el tiempo sin la carga y CPU/GPU (aviso de `OLLAMA_IGPU_ENABLE=1` si un modelo de Ollama corre en CPU); una elección por fila, se aplica como edición con deshacer; de uno en uno, descargando cada modelo de la memoria |
+| Descarga real de los modelos en Windows | pendiente | Probado contra un Ollama simulado; la descarga de 3,3 GB / 4,9 GB / 8,1 GB no se ha hecho en el PC |
+

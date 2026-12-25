@@ -272,7 +272,7 @@ class BookTranslator:
         self.settings = settings
         self.src, self.tgt, self.title = src, tgt, title
         self.glossary = list(glossary or [])
-        self.engine, self.model = nmt.choose(settings, src, tgt)
+        self.engine, self.model = nmt.choose(settings, src, tgt, books=True)
         self._client = client
         self.stats = {"units": 0, "reused": 0, "markup_projected": 0, "failed": 0}
 

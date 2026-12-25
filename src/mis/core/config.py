@@ -59,7 +59,8 @@ class Settings:
     spellcheck_translations: bool = True
     translation_timeout_s: int = 300
     glossary: str = ""  # una entrada por línea: término = traducción
-    translation_engines: dict = field(default_factory=dict)  # idioma -> auto | nmt | ollama (v0.6)
+    translation_engines: dict = field(default_factory=dict)  # idioma -> auto | nmt | ollama | translategemma | salamandrata
+    translategemma_model: str = "translategemma:4b"  # translategemma:12b solo con más de 16 GB de RAM (v0.13)
 
     # --- Análisis (resúmenes, informes, capturas) ---
     analysis_model: str = ""  # vacío = el modelo de traducción
